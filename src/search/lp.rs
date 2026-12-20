@@ -668,7 +668,9 @@ impl LinearProgram {
         // State vectors in scaled coordinates.
         let mut x = vec![0.0; n];
         let mut y = vec![0.0; m];
-        if let Some((wx, wy)) = warm {
+        // A parent basis may precede newly added cuts or columns. A stale
+        // warm start is optional, so use a cold start on shape mismatch.
+        if let Some((wx, wy)) = warm.filter(|(x, y)| x.len() == n && y.len() == m) {
             for j in 0..n {
                 x[j] = (wx[j] * dc[j]).clamp(slx[j], sux[j]);
             }
@@ -1209,6 +1211,32 @@ pub fn make_deadline(limit: Option<Duration>) -> Option<Instant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_warm_start_falls_back_to_cold_after_adding_a_cut() {
+        let lp = LinearProgram::from_triplets(
+            2,
+            2,
+            0.,
+            vec![-3., -2.],
+            vec![0.; 2],
+            vec![10.; 2],
+            vec![f64::NEG_INFINITY; 2],
+            vec![4., 5.],
+            vec![false; 2],
+            vec![],
+            vec![(0, 0, 1.), (0, 1, 1.), (1, 0, 2.), (1, 1, 1.)],
+        );
+        let short = &[0.][..];
+        let full = &[1., 3.][..];
+        let cold = lp.solve_rpdhg(None, None, None, 1e-7, 20000, None);
+        for hint in [(full, short), (short, full)] {
+            let r = lp.solve_rpdhg(None, None, Some(hint), 1e-7, 20000, None);
+            assert_eq!(r.status, LpStatus::Optimal);
+            assert_eq!(r.x, cold.x);
+            assert_eq!(r.y, cold.y);
+        }
+    }
 
     #[test]
     fn rpdhg_solves_small_lp_with_safe_dual_bound() {

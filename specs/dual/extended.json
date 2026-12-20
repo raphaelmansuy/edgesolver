@@ -1,0 +1,18 @@
+{
+  "pg5_34": {
+    "sha256": "308af9b3ba0703bdd29725574ea91da2fc9a84b356481086552135435c852d43",
+    "added_rows": 2500,
+    "auxiliary": 0,
+    "objective": -14367.04016992225,
+    "residual": 1.779199010343291e-11,
+    "solver": "1.16.1"
+  },
+  "k16x240b": {
+    "sha256": "f143388581113bc4c2d50032a501c7d0c817f5b211b72e9576d4e4f40a0ca665",
+    "added_rows": 14672,
+    "auxiliary": 7200,
+    "objective": 9912.85660097302,
+    "residual": 6.963318810448982e-13,
+    "solver": "1.16.1"
+  }
+}
