@@ -519,3 +519,230 @@ fn parity_checks_integer_reconstruction_and_work_limits() {
         assert!(parity::solve(&lp, Some(Instant::now()), 8).is_none());
     }
 }
+
+#[test]
+fn projected_equipment_and_route_bounds_respect_all_small_integer_optima() {
+    // Two parallel arcs, two commodities, two capacities per arc.
+    // Enumerate both split decisions and every binary equipment plan.
+    for seed in 0..24 {
+        let a = 1 + seed % 3;
+        let b = 1 + seed % 4;
+        let mut coo = vec![];
+        let mut cost = vec![];
+        for e in 0..2 {
+            for k in 0..2 {
+                let j = 2 * e + k;
+                coo.extend([(2 * k, j, -1.), (2 * k + 1, j, 1.), (4 + e, j, 1.)]);
+                cost.push((1 + (seed + e * 3) % 5) as f64);
+            }
+            coo.extend([(4 + e, 4 + 2 * e, -2.), (4 + e, 5 + 2 * e, -5.)]);
+        }
+        cost.extend((0..4).map(|i| (3 + (13 * i + seed) % 9) as f64));
+        let mut rhs = vec![-(a as f64), a as f64, -(b as f64), b as f64, -INF, -INF];
+        let mut upper = rhs.clone();
+        upper[4..].fill(0.);
+        let mut lp = LinearProgram::from_triplets(
+            8,
+            6,
+            -7.,
+            cost,
+            vec![0.; 8],
+            vec![INF, INF, INF, INF, 1., 1., 1., 1.],
+            rhs.clone(),
+            upper,
+            vec![true; 8],
+            vec![],
+            coo,
+        );
+        let mut optimum = INF;
+        for mask in 0..16 {
+            for x in 0..=a {
+                for y in 0..=b {
+                    let mut point = vec![x as f64, y as f64, (a - x) as f64, (b - y) as f64];
+                    point.extend((0..4).map(|i| ((mask >> i) & 1) as f64));
+                    let (v, z) = eval_primal(&lp, &point);
+                    if v == 0. {
+                        optimum = optimum.min(z);
+                    }
+                }
+            }
+        }
+        let mut result = incumbent(&lp, vec![a as f64, 0., 0., b as f64, 1., 1., 1., 1.]);
+        let design = capacity::Design::detect(&lp).unwrap();
+        assert!(matches!(
+            Refinement::select(&lp, 100),
+            Refinement::Design(_)
+        ));
+        design.improve(&lp, &mut result, None);
+        assert_eq!(eval_primal(&lp, &result.x), (0., result.primal_obj));
+        assert!(result.primal_obj >= optimum);
+        assert!(result.dual_bound > lp.c0 && result.dual_bound <= optimum + 1e-9);
+        lp.is_int[4] = false;
+        assert!(capacity::Design::detect(&lp).is_none());
+        lp.is_int[4] = true;
+        rhs[1] += 1.;
+        lp.lc[1] = rhs[1];
+        lp.uc[1] = rhs[1];
+        assert!(capacity::Design::detect(&lp).is_none());
+    }
+}
+
+#[test]
+fn opposite_flows_share_capacity_and_require_reversed_endpoints() {
+    for d in 1..=10 {
+        let v = d as f64;
+        let mut lp = LinearProgram::from_triplets(
+            4,
+            3,
+            0.,
+            vec![0., 0., 3., 7.],
+            vec![0.; 4],
+            vec![INF, INF, 1., 2.],
+            vec![-v, v, -INF],
+            vec![-v, v, 0.],
+            vec![true; 4],
+            vec![],
+            vec![
+                (0, 0, -1.),
+                (0, 1, 1.),
+                (1, 0, 1.),
+                (1, 1, -1.),
+                (2, 0, 1.),
+                (2, 1, 1.),
+                (2, 2, -3.),
+                (2, 3, -7.),
+            ],
+        );
+        let mut best = INF;
+        for a in 0..=1 {
+            for b in 0..=2 {
+                if a * 3 + b * 7 >= d {
+                    best = best.min((3 * a + 7 * b) as f64);
+                }
+            }
+        }
+        let mut result = incumbent(&lp, vec![v, 0., 1., 2.]);
+        let selected = Refinement::select(&lp, 10);
+        assert!(matches!(selected, Refinement::Shared(_)));
+        selected.apply(&lp, &mut result, None, 10);
+        assert!(result.dual_bound >= v - 1e-7 && result.dual_bound <= best + 1e-9);
+        lp.row_val[1] = -1.;
+        assert!(capacity::Shared::detect(&lp).is_none());
+    }
+}
+
+#[test]
+fn strict_layer_order_excludes_the_free_two_cycle() {
+    // Columns 0,1 enter from outside, 2,3 leave, 4,5 form a zero-cost
+    // cycle. The final columns are the potentials of the two layers.
+    let mut lp = LinearProgram::from_triplets(
+        8,
+        6,
+        0.,
+        vec![3., 3., 2., 2., 0., 0., 0., 0.],
+        vec![0.; 8],
+        vec![1.; 8],
+        vec![1., 1., 0., 0., -1., -1.],
+        vec![1., 1., 0., 0., INF, INF],
+        vec![true; 8],
+        vec![],
+        vec![
+            (0, 0, 1.),
+            (0, 5, 1.),
+            (1, 1, 1.),
+            (1, 4, 1.),
+            (2, 0, -1.),
+            (2, 5, -1.),
+            (2, 2, 1.),
+            (2, 4, 1.),
+            (3, 1, -1.),
+            (3, 4, -1.),
+            (3, 3, 1.),
+            (3, 5, 1.),
+            (4, 4, -2.),
+            (4, 6, -1.),
+            (4, 7, 1.),
+            (5, 5, -2.),
+            (5, 7, -1.),
+            (5, 6, 1.),
+        ],
+    );
+    let best = (0..256)
+        .map(|m| (0..8).map(|j| ((m >> j) & 1) as f64).collect::<Vec<_>>())
+        .map(|x| eval_primal(&lp, &x))
+        .filter(|&(v, _)| v == 0.)
+        .map(|(_, z)| z)
+        .fold(INF, f64::min);
+    let mut result = incumbent(&lp, vec![1., 1., 1., 1., 0., 0., 0., 0.]);
+    let selected = Refinement::select(&lp, 10);
+    assert!(matches!(selected, Refinement::Routes(_)));
+    selected.apply(&lp, &mut result, None, 10);
+    assert_eq!(best, 5.);
+    assert!((result.dual_bound - best).abs() < 1e-7);
+    lp.lc[4] = -2.;
+    assert!(ordered_routes::Routes::detect(&lp).is_none());
+}
+
+#[test]
+fn early_neighborhood_releases_time_without_double_counting_nodes() {
+    let lp = LinearProgram::from_triplets(
+        2,
+        1,
+        0.,
+        vec![1., 2.],
+        vec![0.; 2],
+        vec![INF; 2],
+        vec![3.],
+        vec![INF],
+        vec![true; 2],
+        vec![],
+        vec![(0, 0, 2.), (0, 1, 1.)],
+    );
+    let mut plan = Refinement::Neighborhood;
+    let end = Instant::now() + std::time::Duration::from_secs(1);
+    assert!(plan.start_neighborhood(&lp, Some(end), 10).is_none());
+    let r = plan
+        .start_neighborhood(&lp, Some(end), 2 * neighborhood::MAX_NODES)
+        .unwrap();
+    assert_eq!(r.primal_obj, 2.);
+    assert!(r.nodes > 0 && r.nodes <= neighborhood::MAX_NODES);
+    assert_eq!(r.dual_bound, -INF);
+    assert!(matches!(plan, Refinement::None));
+    assert_eq!(plan.search_deadline(end), end);
+}
+
+#[test]
+fn exhausted_callback_never_returns_a_rejected_incumbent() {
+    let lp = LinearProgram::from_triplets(
+        1,
+        1,
+        0.,
+        vec![1.],
+        vec![0.],
+        vec![2.],
+        vec![1.],
+        vec![INF],
+        vec![true],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let empty = solve_mip(&lp, true, 0, None, 0);
+    assert_eq!((empty.status, empty.nodes), (Status::Unknown, 0));
+    for budget in [1, 2] {
+        let r = solve_mip_with_callback(&lp, true, 0, None, budget, |z, _| {
+            if z < 2. {
+                CallbackAction::AddLazyCuts(vec![(vec![(0, 1.)], 2., INF)])
+            } else {
+                CallbackAction::Accept
+            }
+        });
+        assert!(r.nodes <= budget);
+        if budget == 1 {
+            assert_eq!(r.status, Status::Unknown);
+            assert!(r.primal_obj.is_infinite() && r.violation > 0.);
+        } else {
+            assert_eq!(r.status, Status::Optimal);
+            assert_eq!(r.primal_obj, 2.);
+        }
+    }
+}

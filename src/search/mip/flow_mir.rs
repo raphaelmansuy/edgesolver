@@ -170,47 +170,9 @@ pub(super) fn bound(
     result: &mut super::MipResult,
     deadline: Option<std::time::Instant>,
 ) {
-    if !matches!(
-        result.status,
-        super::Status::Feasible | super::Status::Unknown
-    ) {
-        return;
-    }
-    let mut active = lp.clone();
-    let mut warm = None;
-    for _ in 0..20 {
-        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-            break;
-        }
-        let Some(sr) =
-            super::solve_dual_simplex(&active, None, None, warm.as_ref(), 3000, false, deadline)
-        else {
-            break;
-        };
-        result.lp_iters += sr.sol.iterations as u64;
-        if sr.sol.status != super::LpStatus::Optimal {
-            break;
-        }
-        let lb = sr.sol.safe_dual_bound;
-        if std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1") {
-            eprintln!(
-                "flow m={} lb={} pivots={}",
-                active.num_cons, lb, sr.sol.iterations
-            );
-        }
-        result.retain_bound(lb);
-        if active.num_cons + 14 > 650 {
-            break;
-        }
-        let mut cuts = vec![];
-        network.separate(&sr.sol.x, &mut cuts);
-        let cuts = super::filter_cuts(cuts, &sr.sol.x, 14);
-        if cuts.is_empty() {
-            break;
-        }
-        warm = sr.basis.map(|b| {
-            b.with_basic_slacks(lp.num_vars, active.num_cons..active.num_cons + cuts.len())
-        });
-        active = active.with_extra_rows(&cuts);
-    }
+    super::cut_pool::optimize((20, 14), lp.clone(), result, deadline, |x| {
+        let mut rows = Vec::new();
+        network.separate(x, &mut rows);
+        rows
+    });
 }

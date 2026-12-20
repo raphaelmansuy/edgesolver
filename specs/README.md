@@ -8,6 +8,10 @@
 
 [General MILP search and regression analysis](56-general-milp.md) compares the merged baseline with the revised engine, HiGHS and SCIP across two seeds.
 
+[MILP dual progress](58-milp-dual-progress.md) covers flow cuts, activation pricing and dense incumbent recovery.
+
+[Capacity and routing bounds](59-milp-capacity-and-routing.md) derives the network relaxations and compares their bounds and feasible solutions with HiGHS and SCIP.
+
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 
 | Read in order | Decision | Evidence |

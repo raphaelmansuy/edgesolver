@@ -17,6 +17,7 @@ from campaign import linear, linear_models
 def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
+    labels = sys.argv[1:] or ["dense", "portfolio"]
     items = []
     rng = random.Random(41237)
     with tempfile.TemporaryDirectory() as folder:
@@ -34,9 +35,7 @@ def main():
                 name = f"{original}-jitter-{pct}"
                 path = Path(folder) / (name + ".mps")
                 assert m.writeModel(str(path)) != hs.HighsStatus.kError
-                binaries = [(k, "tmp/general/" + k) for k in ["dense", "portfolio"]] + [
-                    ("highs", None)
-                ]
+                binaries = [(k, "tmp/general/" + k) for k in labels] + [("highs", None)]
                 items.append((name, path, 2, 2, binaries[:: (-1) ** len(items)], False))
         with ProcessPoolExecutor(max_workers=2) as pool:
             for i, row in enumerate(pool.map(linear, items)):

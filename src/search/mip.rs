@@ -5,12 +5,15 @@
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
 mod activation;
+mod capacity;
+mod cut_pool;
 mod exchange;
 mod flow_mir;
 mod lots;
 mod neighborhood;
 #[cfg(test)]
 mod oracles;
+mod ordered_routes;
 mod packing;
 mod parity;
 mod recourse;
@@ -2062,7 +2065,7 @@ pub fn solve_mip_with_callback(
             integer_obj,
             seed.wrapping_add(round as u64),
             deadline,
-            max_nodes,
+            max_nodes - tot_nodes,
         );
         tot_nodes += res.nodes;
         tot_iters += res.lp_iters;
@@ -2082,14 +2085,28 @@ pub fn solve_mip_with_callback(
                 return res;
             }
             CallbackAction::AddLazyCuts(lazy_rows) => {
-                if lazy_rows.is_empty() || deadline.is_some_and(|d| Instant::now() >= d) {
+                if lazy_rows.is_empty() {
                     return res;
+                }
+                // The caller rejected this point. Its objective is no
+                // longer an upper bound, even if the old model was solved.
+                if tot_nodes >= max_nodes
+                    || round == 63
+                    || deadline.is_some_and(|d| Instant::now() >= d)
+                {
+                    return MipResult {
+                        nodes: tot_nodes,
+                        lp_iters: tot_iters,
+                        fj_moves: tot_fj,
+                        dual_bound: res.dual_bound,
+                        ..MipResult::unknown(orig_lp.num_vars)
+                    };
                 }
                 cur_lp = cur_lp.with_extra_rows(&lazy_rows);
             }
         }
     }
-    solve_mip(&cur_lp, integer_obj, seed, deadline, max_nodes)
+    unreachable!("the last callback round always returns")
 }
 
 /// Solve an LP or MILP end-to-end with Industrial Presolve + Ruiz Equilibration +
@@ -2132,6 +2149,19 @@ pub(crate) fn default_method(lp: &LinearProgram) -> &'static str {
 }
 
 impl MipResult {
+    fn unknown(n: usize) -> Self {
+        Self {
+            status: Status::Unknown,
+            x: vec![0.; n],
+            primal_obj: f64::INFINITY,
+            dual_bound: f64::NEG_INFINITY,
+            violation: f64::INFINITY,
+            nodes: 0,
+            lp_iters: 0,
+            fj_moves: 0,
+        }
+    }
+
     fn retain_bound(&mut self, lb: f64) {
         if lb.is_finite() && lb <= self.primal_obj {
             self.dual_bound = self.dual_bound.max(lb);
@@ -2142,6 +2172,9 @@ impl MipResult {
 /// Select at most one time-bounded refinement on the original model.
 /// Search and refinement share a deadline and the same node budget.
 enum Refinement {
+    Routes(Box<ordered_routes::Routes>),
+    Shared(capacity::Shared),
+    Design(Box<capacity::Design>),
     Pricing(activation::Pricing),
     Network(flow_mir::Network),
     Neighborhood,
@@ -2160,14 +2193,50 @@ impl Refinement {
         if let Some(net) = flow_mir::Network::detect(lp) {
             return Self::Network(net);
         }
+        if let Some(design) = capacity::Design::detect(lp) {
+            return Self::Design(Box::new(design));
+        }
+        if let Some(net) = capacity::Shared::detect(lp) {
+            return Self::Shared(net);
+        }
+        if let Some(routes) = ordered_routes::Routes::detect(lp) {
+            return Self::Routes(Box::new(routes));
+        }
         if neighborhood::eligible(lp) {
             return Self::Neighborhood;
         }
         recourse::column(lp).map_or(Self::None, Self::Recourse)
     }
 
+    // Spend only actual local work. A post-search reservation strands
+    // time when the neighborhood finishes early. Keep a full tree node
+    // available, and never use the local dual or a local cutoff globally.
+    fn start_neighborhood(
+        &mut self,
+        orig_lp: &LinearProgram,
+        deadline: Option<Instant>,
+        max_nodes: u64,
+    ) -> Option<MipResult> {
+        let end = deadline?;
+        if !matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES {
+            return None;
+        }
+        let mut candidate = MipResult::unknown(orig_lp.num_vars);
+        let reserve = end.saturating_duration_since(self.search_deadline(end));
+        std::mem::replace(self, Self::None).apply(
+            orig_lp,
+            &mut candidate,
+            Some((Instant::now() + reserve).min(end)),
+            max_nodes,
+        );
+        Some(candidate)
+    }
+
     fn search_deadline(&self, end: Instant) -> Instant {
         let (divisor, cap_ms) = match self {
+            Self::Routes(_) => (40, 40),
+            Self::Shared(_) => (6, 315),
+            Self::Design(_) => (10, 180),
             Self::Pricing(_) => (20, 60),
             Self::Network(_) => (8, 240),
             Self::Neighborhood => (5, 420),
@@ -2189,6 +2258,9 @@ impl Refinement {
             return;
         }
         match self {
+            Self::Routes(r) => r.improve(result, end),
+            Self::Shared(s) => s.improve(lp, result, end),
+            Self::Design(d) => d.improve(lp, result, end),
             Self::Pricing(p) => p.improve(lp, result, end),
             Self::Network(net) => flow_mir::bound(lp, &net, result, end),
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
@@ -2205,7 +2277,13 @@ pub(crate) fn solve_profiled(
     deadline: Option<Instant>,
     max_nodes: u64,
 ) -> (MipResult, &'static str) {
-    if max_nodes > 0 && deadline.is_none_or(|d| Instant::now() < d) {
+    if max_nodes == 0 {
+        return (
+            MipResult::unknown(orig_lp.num_vars),
+            default_method(orig_lp),
+        );
+    }
+    if deadline.is_none_or(|d| Instant::now() < d) {
         if let Some(result) = terminal_tree::solve(orig_lp, deadline) {
             return (result, "directed-terminal-tree");
         }
@@ -2216,22 +2294,33 @@ pub(crate) fn solve_profiled(
             return (result, "binary-packing-mitm");
         }
     }
-    let independent = if max_nodes > 0 {
-        lots::bound(orig_lp, deadline)
-    } else {
-        None
-    };
-    let refinement = Refinement::select(orig_lp, max_nodes);
+    let independent = lots::bound(orig_lp, deadline);
+    let mut refinement = Refinement::select(orig_lp, max_nodes);
+    let local = refinement.start_neighborhood(orig_lp, deadline, max_nodes);
+    let spent = local.as_ref().map_or(0, |r| r.nodes);
     let search_deadline = deadline.map(|d| refinement.search_deadline(d));
     let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
         seed,
         search_deadline,
-        max_nodes,
+        max_nodes - spent,
         f64::INFINITY,
         12,
     );
+    if let Some(candidate) = local {
+        result.nodes += candidate.nodes;
+        result.lp_iters += candidate.lp_iters;
+        if matches!(result.status, Status::Feasible | Status::Unknown)
+            && candidate.status == Status::Feasible
+            && (result.status == Status::Unknown || candidate.primal_obj < result.primal_obj)
+        {
+            result.status = Status::Feasible;
+            result.primal_obj = candidate.primal_obj;
+            result.violation = candidate.violation;
+            result.x = candidate.x;
+        }
+    }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
     exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
@@ -3554,6 +3643,7 @@ fn solve_mip_core(
             };
         }
         if allow_rins
+            && max_nodes > 1
             && restarts_left > 0
             && free_ints_before >= 12
             && deadline.is_none_or(|d| Instant::now() < d)
@@ -3573,7 +3663,7 @@ fn solve_mip_core(
                     integer_obj,
                     seed.wrapping_add(0x9e37_79b9),
                     deadline,
-                    max_nodes,
+                    max_nodes - 1, // the current root counts as one node
                     eff_ub,
                     restarts_left - 1,
                 );
