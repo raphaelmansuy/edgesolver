@@ -386,9 +386,22 @@ pub fn solve_ipm(
         }
 
         // Helper closure: solve linear system `M * out = rhs` using factored Sparse LDL^T or Dense Cholesky!
+        // The predictor and corrector use the same factor. Sparse residual
+        // assembly is a full extra memory pass. Reserve it for systems with
+        // substantial pivot spread or block pivoting.
+        let refine = sparse_num.as_ref().is_some_and(|num| {
+            let (lo, hi) = num.d.iter().fold((f64::INFINITY, 0_f64), |(lo, hi), v| {
+                (lo.min(v.abs()), hi.max(v.abs()))
+            });
+            lo <= 0. || hi >= lo * 1e6 || num.num_perm.is_some()
+        });
         let mut solve_normal = |rhs_in: &[f64], out: &mut [f64], work: &mut [f64]| {
             if let (Some(sym), Some(num)) = (&sym_ldl, &sparse_num) {
-                refinement.solve(sym, num, &sparse_triplets, &diag_reg, rhs_in, out, work);
+                if refine {
+                    refinement.solve(sym, num, &sparse_triplets, &diag_reg, rhs_in, out, work);
+                } else {
+                    sym.solve(num, rhs_in, out, work);
+                }
             } else {
                 cholesky_solve(&dense_chol, m_std, rhs_in, out);
             }

@@ -6,6 +6,8 @@
 
 [Roadmap experiments and head-to-head results](55-measured-roadmap.md) documents the native solver changes, paired comparisons, regressions and remaining work.
 
+[General MILP search and regression analysis](56-general-milp.md) compares the merged baseline with the revised engine, HiGHS and SCIP across two seeds.
+
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 
 | Read in order | Decision | Evidence |

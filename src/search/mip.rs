@@ -4,10 +4,12 @@
 //!   (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025)
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+mod exchange;
 mod lots;
 #[cfg(test)]
 mod oracles;
 mod packing;
+mod recourse;
 mod terminal_tree;
 use super::{
     clauses::WatchedClauseDb,
@@ -995,12 +997,11 @@ fn fbbt(lp: &LinearProgram, lx: &mut [f64], ux: &mut [f64]) -> bool {
 }
 
 /// Reduced-cost variable fixing using a mathematically safe dual vector `y`.
-/// Always recomputes `safe_lb = lp.safe_dual_bound(y, lx, ux)` on the EXACT same `y` and `[lx, ux]`
-/// so reduced costs and bound can never desynchronize.
+/// A fallback bound at a different multiplier does not justify fixing
+/// using r(y). Only use the certificate at the given vector and box.
 fn reduced_cost_fix(
     lp: &LinearProgram,
     y: &[f64],
-    _hint_lb: f64,
     incumbent_ub: f64,
     lx: &mut [f64],
     ux: &mut [f64],
@@ -1008,30 +1009,32 @@ fn reduced_cost_fix(
     if !incumbent_ub.is_finite() {
         return true;
     }
-    let safe_lb = lp.safe_dual_bound(y, lx, ux);
+    if y.len() != lp.num_cons || !y.iter().all(|v| v.is_finite()) {
+        return true;
+    }
+    let safe_lb = lp.safe_dual_bound_raw(y, lx, ux);
     if !safe_lb.is_finite() {
         return true;
     }
-    let gap = incumbent_ub - safe_lb;
+    let gap = (incumbent_ub - safe_lb).next_up();
     if gap < -1e-9 {
         return false;
     }
-    let (r, err) = lp.safe_reduced_costs(y);
+
     for j in 0..lp.num_vars {
         if !lp.is_int[j] || ux[j] - lx[j] <= 1e-12 {
             continue;
         }
-        let r_lo = r[j] - err[j];
-        let r_hi = r[j] + err[j];
+        let (r_lo, r_hi) = lp.reduced_interval(j, y);
         if r_lo > 1e-9 && lx[j].is_finite() {
-            let max_step = ((gap + 1e-9) / r_lo).floor();
-            let new_hi = lx[j] + max_step;
+            let max_step = ((gap + 1e-9) / r_lo).next_up();
+            let new_hi = (lx[j] + max_step).next_up().floor();
             if new_hi < ux[j] {
                 ux[j] = new_hi;
             }
         } else if r_hi < -1e-9 && ux[j].is_finite() {
-            let max_step = ((gap + 1e-9) / (-r_hi)).floor();
-            let new_lo = ux[j] - max_step;
+            let max_step = ((gap + 1e-9) / (-r_hi)).next_up();
+            let new_lo = (ux[j] - max_step).next_down().ceil();
             if new_lo > lx[j] {
                 lx[j] = new_lo;
             }
@@ -1074,28 +1077,10 @@ impl Pseudocosts {
         }
     }
 
-    fn merge_delta(&mut self, before: &Self, after: &Self) {
-        let n = self.sum_down.len();
-        for j in 0..n {
-            let dd = after.cnt_down[j].saturating_sub(before.cnt_down[j]);
-            if dd > 0 {
-                self.cnt_down[j] = self.cnt_down[j].saturating_add(dd);
-                self.sum_down[j] += after.sum_down[j] - before.sum_down[j];
-            }
-            let du = after.cnt_up[j].saturating_sub(before.cnt_up[j]);
-            if du > 0 {
-                self.cnt_up[j] = self.cnt_up[j].saturating_add(du);
-                self.sum_up[j] += after.sum_up[j] - before.sum_up[j];
-            }
+    fn merge_probes(&mut self, log: &mut ProbeLog) {
+        for (j, up, gain, step) in log.samples.drain(..) {
+            self.record(j, up, gain, step);
         }
-        self.tot_down += after.tot_down - before.tot_down;
-        self.tot_cnt_down = self
-            .tot_cnt_down
-            .saturating_add(after.tot_cnt_down.saturating_sub(before.tot_cnt_down));
-        self.tot_up += after.tot_up - before.tot_up;
-        self.tot_cnt_up = self
-            .tot_cnt_up
-            .saturating_add(after.tot_cnt_up.saturating_sub(before.tot_cnt_up));
     }
 
     fn record(&mut self, j: usize, is_up: bool, gain: f64, step: f64) {
@@ -1147,6 +1132,22 @@ impl Pseudocosts {
     }
 }
 
+/// One epoch reads the same pseudocost table. Only the observations from
+/// probed columns are returned to the coordinator, in deterministic order.
+#[derive(Default)]
+struct ProbeLog {
+    samples: Vec<(usize, bool, f64, f64)>,
+    iterations: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Branch {
+    column: usize,
+    value: f64,
+    down: f64,
+    up: f64,
+}
+
 struct BbNode {
     lb: f64,
     depth: u16,
@@ -1157,8 +1158,8 @@ struct BbNode {
     warm_x: Option<Vec<f64>>,
     warm_y: Option<Vec<f64>>,
     warm_basis: Option<BasisState>,
-    /// `(branch_var, is_up, frac_step)` for updating Reliability Pseudocosts when this child resolves!
-    branch_info: Option<(usize, bool, f64)>,
+    /// `(branch_var, is_up, frac_step, parent_bound)` for updating Reliability Pseudocosts when this child resolves!
+    branch_info: Option<(usize, bool, f64, f64)>,
     /// Binary branching trail `(var, val == 1)` for Conflict-Driven Nogood Learning!
     bin_trail: Vec<(usize, bool)>,
     /// True ONLY when `bin_trail` captures EVERY non-global bound tightening from root to this node!
@@ -2146,15 +2147,28 @@ pub(crate) fn solve_profiled(
     } else {
         None
     };
+    let recourse = recourse::column(orig_lp);
+    let search_deadline = deadline.map(|d| {
+        if recourse.is_some() {
+            d - (d.saturating_duration_since(Instant::now()) / 30)
+                .min(std::time::Duration::from_millis(60))
+        } else {
+            d
+        }
+    });
     let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
         seed,
-        deadline,
+        search_deadline,
         max_nodes,
         f64::INFINITY,
         12,
     );
+    if let Some(y) = recourse {
+        recourse::polish(orig_lp, y, &mut result, deadline);
+    }
+    exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
         if let Some((obj, x)) = plan.incumbent
             && (obj < result.primal_obj
@@ -2172,6 +2186,19 @@ pub(crate) fn solve_profiled(
         }
         return (result, "lot-relaxation-mip");
     }
+    // Apply a scaled reporting tolerance only to the final original
+    // model. Keep the actual dual bound, including any residual gap.
+    if result.status == Status::Feasible && result.dual_bound.is_finite() {
+        if result.dual_bound > result.primal_obj + 1e-7 {
+            result.dual_bound = f64::NEG_INFINITY;
+        } else if result.violation <= 1e-7
+            && (result.primal_obj - result.dual_bound).abs()
+                <= 1e-7 * result.primal_obj.abs().max(1.)
+        {
+            result.status = Status::Optimal;
+        }
+    }
+    super::lattice::tighten_optimum(orig_lp, &mut result);
     (result, default_method(orig_lp))
 }
 
@@ -2866,6 +2893,7 @@ fn solve_mip_core(
     }
 
     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+    let gap_tol = if integer_obj { 0.5 } else { 1e-7 };
     let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
     if trace {
         let fractional = root_lp
@@ -2891,7 +2919,7 @@ fn solve_mip_core(
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
             || active_lp.num_cons >= lp.num_cons + max_total_cuts
-            || (is_restart && root_lb >= cutoff_ub - if integer_obj { 0.5 } else { 1e-5 })
+            || (is_restart && root_lb >= cutoff_ub - gap_tol)
         {
             break;
         }
@@ -2940,18 +2968,9 @@ fn solve_mip_core(
         let next_lp = active_lp.with_extra_rows(&cuts);
         let m_new = next_lp.num_cons;
         // Extend parent dual-feasible BasisState by making the `m_new - m_old` new cut slacks basic!
-        let ext_basis = root_basis.as_ref().map(|pb| {
-            let mut b = pb.basis.clone();
-            let mut st = pb.status.clone();
-            for r in m_old..m_new {
-                b.push(n + r);
-                st.push(super::simplex::VarStatus::Basic(r));
-            }
-            BasisState {
-                basis: b,
-                status: st,
-            }
-        });
+        let ext_basis = root_basis
+            .as_ref()
+            .map(|pb| pb.with_basic_slacks(n, m_old..m_new));
         let mut warm_y = root_lp.y.clone();
         warm_y.resize(m_new, 0.0);
         let (next_sol, next_basis, next_gmi, _) = solve_node_lp(
@@ -3059,9 +3078,11 @@ fn solve_mip_core(
             root_lb = root_lb.max(tighten_lb(root_lp.safe_dual_bound));
         }
     }
+    // An unfinished relaxation can have an integral-looking iterate or
+    // even the all-zero fallback. No fractional variable is not a proof.
+    let mut unresolved = f64::INFINITY;
     let mut global_lb = root_lb;
 
-    let gap_tol = if integer_obj { 0.5 } else { 1e-5 };
     let is_closed = |lb: f64, ub: f64, viol: f64| -> bool {
         viol <= 1e-7 && lb.is_finite() && ub <= lb + gap_tol
     };
@@ -3389,6 +3410,18 @@ fn solve_mip_core(
         }
     }
 
+    if allow_rins && !is_restart && best_viol <= 1e-7 && !is_closed(global_lb, best_obj, best_viol)
+    {
+        let until = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 40).min(std::time::Duration::from_millis(20))
+        });
+        if let Some((x, obj)) = exchange::polish(lp, &best_x, best_obj, until) {
+            best_x = x;
+            best_obj = obj;
+        }
+    }
+
     if is_closed(global_lb, best_obj, best_viol) {
         return MipResult {
             status: Status::Optimal,
@@ -3430,14 +3463,8 @@ fn solve_mip_core(
         let free_ints_before: usize = (0..n)
             .filter(|&j| lp.is_int[j] && root_ux[j] - root_lx[j] > 0.5)
             .count();
-        if !reduced_cost_fix(
-            &active_lp,
-            &root_lp.y,
-            root_lp.safe_dual_bound,
-            eff_ub,
-            &mut root_lx,
-            &mut root_ux,
-        ) || !fbbt(&active_lp, &mut root_lx, &mut root_ux)
+        if !reduced_cost_fix(&active_lp, &root_lp.y, eff_ub, &mut root_lx, &mut root_ux)
+            || !fbbt(&active_lp, &mut root_lx, &mut root_ux)
         {
             return MipResult {
                 status: if best_viol <= 1e-7 {
@@ -3551,7 +3578,8 @@ fn solve_mip_core(
     // executes in O(n) bound-scaling with ZERO matrix allocations or 10-pass Ruiz re-scaling!
     let active_eq = Equilibration::maybe_build(&active_lp);
     // Pick initial branching variable from root LP via Reliability Strong Branching + Free Probing!
-    match pick_branch_var_strong(
+    let mut log = ProbeLog::default();
+    let chosen = pick_branch_var_strong(
         &active_lp,
         active_eq.as_ref(),
         &root_lp.x,
@@ -3563,9 +3591,13 @@ fn solve_mip_core(
         best_viol <= 1e-7,
         gap_tol,
         integer_obj,
-        &mut pseudocosts,
+        &pseudocosts,
+        &mut log,
         deadline,
-    ) {
+    );
+    total_lp_iters += std::mem::take(&mut log.iterations);
+    pseudocosts.merge_probes(&mut log);
+    match chosen {
         Err(()) => {
             // Root pruned completely by strong-branch probing => PROVEN OPTIMAL!
             return MipResult {
@@ -3587,7 +3619,7 @@ fn solve_mip_core(
                 fj_moves,
             };
         }
-        Ok(Some((bvar, fval))) => {
+        Ok(Some(branch)) => {
             push_children(
                 &active_lp,
                 &sym_group,
@@ -3603,8 +3635,7 @@ fn solve_mip_core(
                 root_basis.as_ref(),
                 &[],
                 best_viol > 1e-7,
-                bvar,
-                fval,
+                branch,
             );
         }
         Ok(None) => {
@@ -3628,6 +3659,8 @@ fn solve_mip_core(
                     bin_trail: Vec::new(),
                     trail_complete: false,
                 });
+            } else {
+                unresolved = root_lb;
             }
         }
     }
@@ -3712,18 +3745,9 @@ fn solve_mip_core(
                 let m_old = active_lp.num_cons;
                 let loc_lp = active_lp.with_extra_rows(&lcuts);
                 let m_new = loc_lp.num_cons;
-                let ext_b = node_basis.as_ref().map(|pb| {
-                    let mut b = pb.basis.clone();
-                    let mut st = pb.status.clone();
-                    for r in m_old..m_new {
-                        b.push(n + r);
-                        st.push(super::simplex::VarStatus::Basic(r));
-                    }
-                    BasisState {
-                        basis: b,
-                        status: st,
-                    }
-                });
+                let ext_b = node_basis
+                    .as_ref()
+                    .map(|pb| pb.with_basic_slacks(n, m_old..m_new));
                 let (lsol, _, _, _) = solve_node_lp(
                     &loc_lp,
                     None,
@@ -3743,8 +3767,8 @@ fn solve_mip_core(
                 node_lb = node_lb.max(tighten_lb(lsol.safe_dual_bound));
             }
         }
-        if let Some((bv, is_up, step)) = node.branch_info {
-            pseudocosts.record(bv, is_up, node_lb - node.lb, step);
+        if let Some((bv, is_up, step, parent)) = node.branch_info {
+            pseudocosts.record(bv, is_up, node_lb - parent, step);
         }
         if best_viol <= 1e-7 && node_lb >= best_obj - gap_tol {
             continue;
@@ -3766,18 +3790,11 @@ fn solve_mip_core(
         }
         if best_viol <= 1e-7 {
             node.trail_complete = false;
-            if !reduced_cost_fix(
-                &active_lp,
-                &sol.y,
-                sol.safe_dual_bound,
-                best_obj,
-                &mut cur_lx,
-                &mut cur_ux,
-            ) {
+            if !reduced_cost_fix(&active_lp, &sol.y, best_obj, &mut cur_lx, &mut cur_ux) {
                 continue;
             }
         }
-        match pick_branch_var_strong(
+        let chosen = pick_branch_var_strong(
             &active_lp,
             active_eq.as_ref(),
             &sol.x,
@@ -3789,11 +3806,15 @@ fn solve_mip_core(
             best_viol <= 1e-7,
             gap_tol,
             integer_obj,
-            &mut pseudocosts,
+            &pseudocosts,
+            &mut log,
             deadline,
-        ) {
+        );
+        total_lp_iters += std::mem::take(&mut log.iterations);
+        pseudocosts.merge_probes(&mut log);
+        match chosen {
             Err(()) => continue,
-            Ok(Some((bvar, fval))) => {
+            Ok(Some(branch)) => {
                 push_children(
                     &active_lp,
                     &sym_group,
@@ -3809,8 +3830,7 @@ fn solve_mip_core(
                     node_basis.as_ref(),
                     &node.bin_trail,
                     node.trail_complete,
-                    bvar,
-                    fval,
+                    branch,
                 );
             }
             Ok(None) => {
@@ -3835,6 +3855,7 @@ fn solve_mip_core(
                         trail_complete: false,
                     });
                 } else {
+                    unresolved = unresolved.min(node_lb);
                     let (v, o) = eval_primal(lp, &sol.x);
                     if v <= 1e-6 && (best_viol > 1e-7 || o < best_obj - 1e-9) {
                         best_x = sol.x;
@@ -3857,11 +3878,12 @@ fn solve_mip_core(
             .min(4);
         let mut dive_bandit = BanditSelector::new(3, 1.1, 0.95);
         struct EpochOut {
+            unresolved: f64,
             lp_iters: u64,
             fj_moves: u64,
             incumbent: Option<(f64, Vec<f64>)>,
             children: Vec<BbNode>,
-            pc_after: Option<Pseudocosts>,
+            probes: ProbeLog,
             branch_rec: Option<(usize, bool, f64, f64)>,
             learned_trail: Option<Vec<(usize, bool)>>,
             farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
@@ -3911,11 +3933,12 @@ fn solve_mip_core(
                 for (my_node, dive_mode, mut node) in batch {
                     handles.push(scope.spawn(move || {
                         let mut out = EpochOut {
+                            unresolved: f64::INFINITY,
                             lp_iters: 0,
                             fj_moves: 0,
                             incumbent: None,
                             children: Vec::new(),
-                            pc_after: None,
+                            probes: ProbeLog::default(),
                             branch_rec: None,
                             learned_trail: None,
                             farkas_proof: None,
@@ -3984,18 +4007,9 @@ fn solve_mip_core(
                                 let m_old = active_lp_ref.num_cons;
                                 let loc_lp = active_lp_ref.with_extra_rows(&lcuts);
                                 let m_new = loc_lp.num_cons;
-                                let ext_b = node_basis.as_ref().map(|pb| {
-                                    let mut b = pb.basis.clone();
-                                    let mut st = pb.status.clone();
-                                    for r in m_old..m_new {
-                                        b.push(n + r);
-                                        st.push(super::simplex::VarStatus::Basic(r));
-                                    }
-                                    BasisState {
-                                        basis: b,
-                                        status: st,
-                                    }
-                                });
+                                let ext_b = node_basis
+                                    .as_ref()
+                                    .map(|pb| pb.with_basic_slacks(n, m_old..m_new));
                                 let (lsol, _, _, _) = solve_node_lp(
                                     &loc_lp,
                                     None,
@@ -4015,8 +4029,8 @@ fn solve_mip_core(
                                 node_lb = node_lb.max(tighten_lb(lsol.safe_dual_bound));
                             }
                         }
-                        if let Some((bv, is_up, step)) = node.branch_info {
-                            out.branch_rec = Some((bv, is_up, node_lb - node.lb, step));
+                        if let Some((bv, is_up, step, parent)) = node.branch_info {
+                            out.branch_rec = Some((bv, is_up, node_lb - parent, step));
                         }
                         let mut ub_now = cur_ub;
                         if ub_now.is_finite() && node_lb >= ub_now - gap_tol {
@@ -4147,7 +4161,6 @@ fn solve_mip_core(
                             || reduced_cost_fix(
                                 active_lp_ref,
                                 &sol.y,
-                                sol.safe_dual_bound,
                                 ub_now,
                                 &mut w_lx,
                                 &mut w_ux,
@@ -4155,7 +4168,6 @@ fn solve_mip_core(
                         if !ok_rc {
                             return out;
                         }
-                        let mut local_pc = pc_snap.clone();
                         let br = pick_branch_var_strong(
                             active_lp_ref,
                             active_eq_ref,
@@ -4168,14 +4180,15 @@ fn solve_mip_core(
                             ub_now.is_finite(),
                             gap_tol,
                             integer_obj,
-                            &mut local_pc,
+                            pc_snap,
+                            &mut out.probes,
                             deadline,
                         );
-                        out.pc_after = Some(local_pc);
+                        out.lp_iters += out.probes.iterations;
                         let mut local_heap: BinaryHeap<BbNode> = BinaryHeap::new();
                         match br {
                             Err(()) => {}
-                            Ok(Some((bvar, fval))) => {
+                            Ok(Some(branch)) => {
                                 push_children(
                                     active_lp_ref,
                                     sym_ref,
@@ -4191,8 +4204,7 @@ fn solve_mip_core(
                                     node_basis.as_ref(),
                                     &node.bin_trail,
                                     node.trail_complete,
-                                    bvar,
-                                    fval,
+                                    branch,
                                 );
                             }
                             Ok(None) => {
@@ -4215,6 +4227,7 @@ fn solve_mip_core(
                                         trail_complete: false,
                                     });
                                 } else {
+                                    out.unresolved = node_lb;
                                     let (v, o) = eval_primal(lp, &sol.x);
                                     if v <= 1e-6 && o < ub_now - 1e-9 {
                                         out.incumbent = Some((o, sol.x));
@@ -4230,8 +4243,8 @@ fn solve_mip_core(
             });
 
             // Strict deterministic `0..outcomes.len()` Epoch Merge!
-            let pc_before = pseudocosts.clone();
-            for o in outcomes {
+            for mut o in outcomes {
+                unresolved = unresolved.min(o.unresolved);
                 total_lp_iters += o.lp_iters;
                 fj_moves += o.fj_moves;
                 if let Some((co, cx)) = o.incumbent
@@ -4244,9 +4257,7 @@ fn solve_mip_core(
                 if let Some((bv, is_up, gain, step)) = o.branch_rec {
                     pseudocosts.record(bv, is_up, gain, step);
                 }
-                if let Some(after) = o.pc_after {
-                    pseudocosts.merge_delta(&pc_before, &after);
-                }
+                pseudocosts.merge_probes(&mut o.probes);
                 if let Some(tr) = o.learned_trail {
                     conflicts.learn(tr);
                 }
@@ -4270,17 +4281,22 @@ fn solve_mip_core(
         }
     }
 
-    let exhausted = heap.is_empty();
-    let final_lb = if exhausted && best_viol <= 1e-7 {
-        best_obj
-    } else if let Some(top) = heap.peek() {
-        global_lb.max(top.lb).min(if best_viol <= 1e-7 {
+    let exhausted = heap.is_empty() && unresolved == f64::INFINITY;
+    let frontier = heap
+        .peek()
+        .map_or(f64::INFINITY, |node| node.lb.max(global_lb));
+    let final_lb = if exhausted {
+        if best_viol <= 1e-7 {
+            best_obj
+        } else {
+            global_lb
+        }
+    } else {
+        frontier.min(unresolved).min(if best_viol <= 1e-7 {
             best_obj
         } else {
             f64::INFINITY
         })
-    } else {
-        global_lb
     };
 
     let status = match (exhausted, best_viol <= 1e-7) {
@@ -4320,9 +4336,10 @@ fn pick_branch_var_strong(
     has_incumbent: bool,
     gap_tol: f64,
     integer_obj: bool,
-    pseudocosts: &mut Pseudocosts,
+    pseudocosts: &Pseudocosts,
+    log: &mut ProbeLog,
     deadline: Option<Instant>,
-) -> std::result::Result<Option<(usize, f64)>, ()> {
+) -> std::result::Result<Option<Branch>, ()> {
     let mut fracs: Vec<(f64, usize, f64, f64, f64)> = Vec::new();
     for j in 0..lp.num_vars {
         if !lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
@@ -4340,7 +4357,12 @@ fn pick_branch_var_strong(
         return Ok(None);
     }
     if fracs.len() == 1 {
-        return Ok(Some((fracs[0].1, fracs[0].2)));
+        return Ok(Some(Branch {
+            column: fracs[0].1,
+            value: fracs[0].2,
+            down: node_lb,
+            up: node_lb,
+        }));
     }
     fracs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
@@ -4355,8 +4377,14 @@ fn pick_branch_var_strong(
     };
 
     let mut best: Option<(usize, f64, f64)> = None;
-    let mut trial_lx = lx.to_vec();
-    let mut trial_ux = ux.to_vec();
+    let mut trial_lx = Vec::new();
+    let mut trial_ux = Vec::new();
+    // Small dense children are cheap to reoptimize. Keep siblings
+    // adjacent in this regime, even before finding an incumbent.
+    let inherit = !has_incumbent && lp.num_cons > 128;
+    let mut floor = node_lb;
+    let mut certified = None;
+
     let mut probed = 0usize;
 
     // Live Batched GPU `SpMM` Strong Branching (`EDGESOLVER_GPU=1` on large LPs `m >= 512`):
@@ -4396,10 +4424,10 @@ fn pick_branch_var_strong(
                     let dl = node_lb.max(tighten(lp.c0 + sbs[2 * k]));
                     let ul = node_lb.max(tighten(lp.c0 + sbs[2 * k + 1]));
                     if dl.is_finite() {
-                        pseudocosts.record(j, false, dl - node_lb, fd);
+                        log.samples.push((j, false, dl - node_lb, fd));
                     }
                     if ul.is_finite() {
-                        pseudocosts.record(j, true, ul - node_lb, fu);
+                        log.samples.push((j, true, ul - node_lb, fu));
                     }
                     let sc = (dl - node_lb).max(1e-6) * (ul - node_lb).max(1e-6);
                     if best.is_none_or(|b| sc > b.2) {
@@ -4422,7 +4450,7 @@ fn pick_branch_var_strong(
             if fl >= ux[j] - 1e-9 || cl <= lx[j] + 1e-9 {
                 continue;
             }
-            let probe_lp = |tlx: &[f64], tux: &[f64]| -> f64 {
+            let mut probe_lp = |tlx: &[f64], tux: &[f64]| -> f64 {
                 let sr = if lp.num_cons <= 128 {
                     solve_dual_simplex(lp, Some(tlx), Some(tux), basis, 30, false, deadline)
                 } else {
@@ -4438,6 +4466,7 @@ fn pick_branch_var_strong(
                     )
                 };
                 if let Some(sr) = sr {
+                    log.iterations += sr.sol.iterations as u64;
                     if sr.sol.status == LpStatus::Infeasible {
                         f64::INFINITY
                     } else {
@@ -4448,6 +4477,10 @@ fn pick_branch_var_strong(
                 }
             };
 
+            if trial_lx.is_empty() {
+                trial_lx.resize(lx.len(), 0.);
+                trial_ux.resize(ux.len(), 0.);
+            }
             trial_lx.copy_from_slice(lx);
             trial_ux.copy_from_slice(ux);
             trial_ux[j] = fl;
@@ -4466,11 +4499,20 @@ fn pick_branch_var_strong(
                 probe_lp(&trial_lx, &trial_ux)
             };
 
+            // The two children cover the parent. Their weaker bound
+            // remains valid even if another variable wins the score.
+            // Before the first incumbent, concentrate on the cheapest
+            // certified branch. Once an incumbent exists, using probe
+            // estimates in the queue delayed useful sibling dives in the
+            // paired experiments. Keep best-bound order from solved LPs.
+            if inherit {
+                floor = floor.max(down_lb.min(up_lb));
+            }
             if down_lb.is_finite() {
-                pseudocosts.record(j, false, down_lb - node_lb, fd);
+                log.samples.push((j, false, down_lb - node_lb, fd));
             }
             if up_lb.is_finite() {
-                pseudocosts.record(j, true, up_lb - node_lb, fu);
+                log.samples.push((j, true, up_lb - node_lb, fu));
             }
 
             let down_dead =
@@ -4497,6 +4539,9 @@ fn pick_branch_var_strong(
             let d1 = (up_lb - node_lb).max(1e-6);
             let prod = d0 * d1;
             if best.is_none_or(|b| prod > b.2) {
+                if inherit {
+                    certified = Some((j, down_lb, up_lb));
+                }
                 best = Some((j, v, prod));
             }
         } else if best.is_none_or(|b| ps_score > b.2) {
@@ -4504,14 +4549,25 @@ fn pick_branch_var_strong(
         }
     }
 
+    let choose = |(j, v)| {
+        let (_, down, up) = certified
+            .filter(|(col, _, _)| *col == j)
+            .unwrap_or((j, floor, floor));
+        Branch {
+            column: j,
+            value: v,
+            down: floor.max(down),
+            up: floor.max(up),
+        }
+    };
     if let Some((j, v, _)) = best
         && ux[j] - lx[j] > 1e-9
         && v.floor() < ux[j] - 1e-9
         && (v.floor() + 1.0).max(v.ceil()) > lx[j] + 1e-9
     {
-        Ok(Some((j, v)))
+        Ok(Some(choose((j, v))))
     } else {
-        Ok(pick_branch_var(lp, x, lx, ux))
+        Ok(pick_branch_var(lp, x, lx, ux).map(choose))
     }
 }
 
@@ -5348,9 +5404,14 @@ fn push_children(
     warm_basis: Option<&BasisState>,
     parent_trail: &[(usize, bool)],
     parent_complete: bool,
-    bvar: usize,
-    fval: f64,
+    branch: Branch,
 ) {
+    let Branch {
+        column: bvar,
+        value: fval,
+        down,
+        up,
+    } = branch;
     let fl = fval.floor();
     let cl = (fl + 1.0).max(fval.ceil());
     let is_bin = lp.is_int[bvar] && lp.lx[bvar] >= -1e-9 && lp.ux[bvar] <= 1.0 + 1e-9;
@@ -5386,13 +5447,13 @@ fn push_children(
                 tr.push((bvar, false));
             }
             heap.push(BbNode {
-                lb: parent_lb,
+                lb: down,
                 depth: child_depth,
                 bound_diffs: encode_bound_diffs(global_lx, global_ux, &child_lx, &child_ux),
                 warm_x: keep_warm.then(|| warm_x.to_vec()),
                 warm_y: keep_warm.then(|| warm_y.to_vec()),
                 warm_basis: warm_basis.cloned(),
-                branch_info: Some((bvar, false, fd)),
+                branch_info: Some((bvar, false, fd, parent_lb)),
                 bin_trail: tr,
                 trail_complete: down_complete,
             });
@@ -5412,13 +5473,13 @@ fn push_children(
                 tr.push((bvar, true));
             }
             heap.push(BbNode {
-                lb: parent_lb,
+                lb: up,
                 depth: child_depth,
                 bound_diffs: encode_bound_diffs(global_lx, global_ux, &child_lx, &child_ux),
                 warm_x: keep_warm.then(|| warm_x.to_vec()),
                 warm_y: keep_warm.then(|| warm_y.to_vec()),
                 warm_basis: warm_basis.cloned(),
-                branch_info: Some((bvar, true, fu)),
+                branch_info: Some((bvar, true, fu, parent_lb)),
                 bin_trail: tr,
                 trail_complete: can_extend,
             });

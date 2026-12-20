@@ -21,6 +21,16 @@ pub struct BasisState {
     pub status: Vec<VarStatus>, // length n+m
 }
 
+impl BasisState {
+    /// Extend the existing factorization's index set with basic row slacks.
+    pub(super) fn with_basic_slacks(&self, n: usize, rows: std::ops::Range<usize>) -> Self {
+        let mut next = self.clone();
+        next.basis.extend(rows.clone().map(|r| n + r));
+        next.status.extend(rows.map(VarStatus::Basic));
+        next
+    }
+}
+
 pub struct SimplexResult {
     pub sol: LpSolution,
     pub basis: Option<BasisState>,

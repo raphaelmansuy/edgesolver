@@ -333,6 +333,16 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         }
     }
 
+    if lp.is_int.contains(&true) {
+        for (i, row) in rows.iter_mut().enumerate() {
+            super::lattice::tighten_row(&lp.is_int, &lx, &ux, row, &mut lc[i], &mut uc[i]);
+            row.retain(|&(_, v)| v != 0.);
+            if lc[i] > uc[i] {
+                return PresolveOutcome::Infeasible;
+            }
+        }
+    }
+
     for _pass in 0..8 {
         let mut changed = false;
 
