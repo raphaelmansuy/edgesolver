@@ -10,8 +10,6 @@ Runs on genuine NVIDIA H100 80GB Linux silicon:
 import pathlib
 import modal
 
-CUDA_SRC = (pathlib.Path(__file__).resolve().parent.parent / "accelerators" / "cuda" / "hpr_lp.cu").read_text()
-
 image = (
     modal.Image.from_registry("nvidia/cuda:12.4.1-devel-ubuntu22.04", add_python="3.11")
     .pip_install("highspy>=1.10.0", "numpy>=1.26.0")
@@ -196,6 +194,12 @@ def run_h100_suite(cuda_src: str) -> dict:
 @app.local_entrypoint()
 def main():
     import json
-    res = run_h100_suite.remote(CUDA_SRC)
+    cuda_src = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "accelerators"
+        / "cuda"
+        / "hpr_lp.cu"
+    ).read_text()
+    res = run_h100_suite.remote(cuda_src)
     print("\n=== VERIFIED MODAL H100 SUMMARY ===")
     print(json.dumps(res, indent=2))

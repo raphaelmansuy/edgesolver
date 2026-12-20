@@ -1,6 +1,8 @@
 # EdgeSolver
 
-**A unified, multi-paradigm CPU + GPU mathematical optimization engine written in pure safe Rust (`#![forbid(unsafe_code)]`) with zero external math dependencies.**
+**EdgeSolver is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
+
+See the [December 2026 assessment](specs/53-first-principles-assessment.md) and the [repairs, new measurements and research priorities](specs/54-result-integrity-and-frontier.md). The strongest measured use case is fixed-route job-shop scheduling.
 
 [![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)
@@ -16,15 +18,13 @@ EdgeSolver brings **seven optimization worlds** into a single cohesive, cross-fe
 4. **Constraint Programming & Scheduling (CP / FlatZinc / JSSP)** — Lazy-domain CDCL / Lazy Clause Generation (LCG) with Hall-interval `AllDifferent`, Time-Table + Energetic `Cumulative`, `Disjunctive`, `Circuit`, `Diffn`, `Regular` (DFA), `LexLessEq`, `CountEq`, embedded 512-row `LinearLpTheory`, Galloping Core-Guided Lower-Bound Certifier, and `wave_n6` 1M-operation scheduling.
 5. **Continuous Nonlinear Programming (NLP & AC-OPF)** — Reverse-mode & compiled SIMD `TemplateBlock` 1st/2nd-order HVP automatic differentiation, 8-column register-tiled supernodal parallel-subtree $LDL^T$ Newton-KKT barrier solver, and Active-Set SQP crossover (solves 100k-variable AC-OPF in ~6.6 s).
 6. **Global Nonconvex MINLP** — Factorable McCormick, Meyer–Floudas trilinear `x·y·z`, odd-cube `x³`, even-quartic `x⁴/x⁶`, fractional `x/y`, trig `sin/cos`, Shor SDP spectral cuts, perspective cones, Ryoo–Sahinidis zero-cost Marginal Reduced-Cost Range Reduction, Batched GPU `SpMM` OBBT, and deterministic parallel spatial Branch-and-Cut.
-7. **Cross-Vendor GPU Acceleration (Optional)** — Isolated binary IPC accelerators (`edgesolver-cuda`, `edgesolver-wgpu`, `edgesolver-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM` with exact CPU `f64` Neumaier–Shcherbina safe dual certification and live GPU → Simplex `1e-12` Vertex Crossover.
+7. **Cross-Vendor GPU Acceleration (Optional)** — Isolated binary IPC accelerators (`edgesolver-cuda`, `edgesolver-wgpu`, `edgesolver-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM` with CPU bound evaluation and optional simplex crossover.
 
 ---
 
 ## Why EdgeSolver?
 
-Commercial and academic solvers are traditionally trapped inside a single paradigm: MILP solvers lack a native 2-Watched-Literal CDCL engine; CP solvers lack a hypersparse Dual Simplex + polyhedral cut separator; global MINLP solvers run single-LP CPU OBBT instead of batched GPU `SpMM`.
-
-EdgeSolver shares **one DRY/SOLID mathematical kernel** across all seven paradigms:
+Use a single model interface for scheduling, routing and numerical optimization. The engines share model data, search infrastructure and parts of the LP relaxation code. Each has its own conditions for accepting a result.
 
 ```
                       ┌──────────────────────────────────────────┐
@@ -56,7 +56,8 @@ EdgeSolver shares **one DRY/SOLID mathematical kernel** across all seven paradig
               (HPR-LP 2.0 + Batched SpMM OBBT / Strong Branching + CPU f64 Cert)
 ```
 
-Every dual bound emitted by EdgeSolver is independently verified on CPU using **outward-rounded Neumaier–Shcherbina error bounds**, ensuring sound global lower bounds even when solving on GPU or with ill-conditioned/unbounded variables.
+The LP bound evaluator encloses reduced costs and rounds sums downward. A numerical status still depends on parsing, presolve, relaxations and search. Use an independently checked proof for decisions requiring exact optimality. GPU status codes alone cannot certify infeasibility.
+
 
 ---
 
@@ -64,7 +65,7 @@ Every dual bound emitted by EdgeSolver is independently verified on CPU using **
 
 ### Prerequisites
 - **Rust 1.88+** (edition 2024) — no external C/C++/Fortran libraries required.
-- Optional: **Python 3.10+ & NumPy** for zero-copy Python bindings, **NVIDIA CUDA Toolkit (`nvcc`)** for `edgesolver-cuda`, or **Vulkan/Metal/DX12** GPU for `edgesolver-wgpu`.
+- Optional: **Python 3.10+ & NumPy** for Python bindings, **NVIDIA CUDA Toolkit (`nvcc`)** for `edgesolver-cuda`, or **Vulkan/Metal/DX12** GPU for `edgesolver-wgpu`.
 
 ### Build & Run in 30 Seconds
 
@@ -138,7 +139,7 @@ You can also try the built-in examples right away:
 
 ### Tutorial 2: Solving MILPs (`.mps` / `.lp`), Exporting VIPR Proofs & Finding Minimal IIS
 
-EdgeSolver parses standard **MPS** and **CPLEX LP** files directly, outputs JSON with verified primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
+EdgeSolver parses standard **MPS** and **CPLEX LP** files directly, outputs JSON with numerical primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
 
 #### 1. Solve a `.lp` file
 
@@ -169,11 +170,15 @@ End
 ./target/release/edgesolver my_problem.mps hxTimeLimit=10 --proof certificate.vipr
 ```
 
-EdgeSolver emits a standard VIPR 1.0 certificate capturing the exact Branch-and-Bound tree, Farkas dual multipliers, and assumptions, and verifies the certificate internally.
+The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for export. Build with `--no-default-features` to omit these dependencies. The Rust method is now `cert.to_vipr_string(&lp) -> Result<String, String>`. Use `export_vipr(&lp, true)` when the parser negated a maximization objective.
+
+`--proof` requires a new output path. It solves once and attempts a bounded branch replay with the remaining solve budget. Rational reconstruction and writing add time. The exporter checks a primal witness, every linear combination and the complementary splits. It returns an error for incomplete proofs, nonzero objective offsets or failed rational reconstruction. The proof describes the **parsed model** with each finite coefficient interpreted as its shortest round-trip decimal. Compare that model to the source independently. Check the file with [viprchk](https://github.com/scipopt/vipr).
+
+An `Unbounded` result on the supported continuous LP path includes a feasible base point and an improving coordinate ray. General recession directions may remain unresolved. `Unknown` gives no feasible-solution guarantee. The C ABI uses status 4 for `Unbounded`.
 
 #### 3. Diagnose an Infeasible Model with Minimal IIS (`--iis`)
 
-When a customer model unexpectedly returns `Infeasible`, run `--iis` to pinpoint the **exact minimal subset of conflicting rows and variable bounds**:
+When a customer model unexpectedly returns `Infeasible`, run `--iis` to look for conflicting rows and bounds. Check the returned conflict before relying on its minimality.
 
 ```bash
 ./target/release/edgesolver infeasible_model.mps --iis
@@ -181,9 +186,9 @@ When a customer model unexpectedly returns `Infeasible`, run `--iis` to pinpoint
 
 ---
 
-### Tutorial 3: Zero-Copy Python NumPy CSR Binding & Modeling SDK
+### Tutorial 3: Native Python NumPy CSR Binding & Modeling SDK
 
-EdgeSolver ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/edgesolver`) that pass **NumPy CSR memory pointers directly into Rust with zero text/MPS serialization**, alongside a high-level Pythonic modeling SDK (`python/edgesolver_sdk.py`) and Pyomo wrapper (`python/edgesolver_pyomo.py`).
+EdgeSolver ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/edgesolver`) that pass NumPy CSR pointers into Rust, which copies them into owned sparse model storage, alongside a high-level Pythonic modeling SDK (`python/edgesolver_sdk.py`) and Pyomo wrapper (`python/edgesolver_pyomo.py`).
 
 #### Build the Native Shared Library
 
@@ -328,7 +333,7 @@ assert_eq!(sol.objective, Some(20)); // x = [1, 2, 3, 4]
 
 ### Tutorial 6: Global Nonconvex MINLP & Smooth Nonlinear Optimization (NLP)
 
-EdgeSolver automatically lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into exact convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
+EdgeSolver automatically lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
 
 ```rust
 use std::{collections::BTreeMap, time::Duration};
@@ -391,7 +396,7 @@ EDGESOLVER_GPU=1 \
 EDGESOLVER_GPU_BIN=./accelerators/wgpu/target/release/edgesolver-wgpu \
   ./target/release/edgesolver large_lp.mps hxTimeLimit=15
 
-# Add EDGESOLVER_GPU_CROSSOVER=1 to polish the GPU interior point to an exact 1e-12 basic vertex!
+# Add EDGESOLVER_GPU_CROSSOVER=1 to request a simplex crossover attempt.
 EDGESOLVER_GPU=1 EDGESOLVER_GPU_CROSSOVER=1 \
 EDGESOLVER_GPU_BIN=./accelerators/wgpu/target/release/edgesolver-wgpu \
   ./target/release/edgesolver large_lp.mps hxTimeLimit=15
@@ -429,8 +434,8 @@ EdgeSolver also supports **lazy-cut / user-cut callbacks** (`edgesolver::mip::so
 
 `libedgesolver_capi.{so,dylib,dll}` exports:
 - `edgesolver_version()`
-- `edgesolver_solve_csr_f64(...)` — zero-copy CSR LP/MILP solver
-- `edgesolver_compute_iis_csr_json(...)` — zero-copy Minimal IIS conflict refiner
+- `edgesolver_solve_csr_f64(...)` — native CSR LP/MILP solver
+- `edgesolver_compute_iis_csr_json(...)` — native IIS conflict refiner
 - `edgesolver_solve_hxm_json(...)` / `edgesolver_solve_mps_json(...)`
 - `edgesolver_free_string(ptr)`
 
@@ -440,19 +445,18 @@ EdgeSolver includes a built-in JSON-RPC 2.0 Language Server (`edgesolver --lsp`)
 
 ---
 
-## Verified Benchmarks & Honest Status (December 2026)
+## Benchmark evidence · December 2026
 
-All measurements below were independently verified on Apple Silicon (CPU + WebGPU/Metal) against installed open-source SOTA baselines (**HiGHS 1.16.1**, **OR-Tools CP-SAT 9.15.6755**, **PyVRP 0.14.1**). Full phase-by-phase logs are archived in [`specs/README.md`](specs/README.md).
+The [baseline report](specs/53-first-principles-assessment.md) records the revision, CPU, time budgets, external references and six failures found during replay. The [follow-up](specs/54-result-integrity-and-frontier.md) separates corrected results from the original measurements. [Raw data and commands](specs/assessment/) support recalculation.
 
-| Domain | Benchmark Suite | Measured EdgeSolver Result | Honest Positioning & Known Gaps |
-|---|---|---|---|
-| **Job-Shop Scheduling** | 15 JSPLIB vs. 4t OR-Tools CP-SAT 9.15; 1M-op `LTA81/85/88` | **9W / 2T / 15** vs. 4t CP-SAT 9.15; beats published Hexaly 16 on `LTA81/85/88` (`wave_n6`) | Very strong on pure JSSP; optional-interval & RCPSP globals vs. OptalCP are next. |
-| **Heuristic VRP** | 7 Uchoa Set X vs. PyVRP 0.14.1; 30k-stop hard-TW VRPTW | **4W / 1T / 7** vs. PyVRP 0.14.1; 30k VRPTW verified in `2.23 s` | Competitive with SOTA on CVRP/VRPTW; rich VRP extensions (PDPTW/LIFO, multi-depot) are next. |
-| **Exact VRP (BPC)** | 27 Augerat Set A (`32–80` stops) + Set X `X-n106-k14` / `X-n115-k10` | **1.07% mean gap** & **7/27 exact `0.00%`** on Set A; `X-n106-k14` `5.86%` gap in `2 s`; `X-n115-k10` `16.77%` in `3 s` | Strong at 30–80 stops; closing 150–300 stop exact proofs vs. VRPSolver needs Bucket-Arc RCF + `lm-R1C` inside large-`Q` bucket pricing. |
-| **MILP** | 31 real MIPLIB 2017 @ `2.0 s` vs. 4t HiGHS 1.16.1 | **Dual 16/31 (`7W/9T`)**, **Primal 15/31 (`8W/7T`)**, **0/31 unsound**; cracks `enlight_hard`, `ic97_potential`, `neos-3024952-loue` where HiGHS finds `None` | Competitive with open-source on small/medium instances; scaling to all 240 MIPLIB vs. Gurobi 13 / COPT 9.0 requires deeper presolve, delta-tree memory, and FP 2.0. |
-| **Continuous NLP** | 100k-var AC-OPF; 16³ 3D PDE KKT | **100k-var AC-OPF in `6.6 s`**; `3.73e-14` KKT residual on 3D PDE (`TemplateBlock` HVP + 8-col supernodal $LDL^T$) | Needs full CUTEst & PGLib-OPF sweep for numerical edge-case hardening vs. KNITRO 16 / IPOPT+HSL. |
-| **Global MINLP** | Bilinear, trilinear, `x³`, `x⁴/x⁶`, pooling & trig MINLPs | Proves exact global optimality with Ryoo–Sahinidis RC tightening + Shor SDP + GPU OBBT | Needs full 200+ MINLPLib benchmark sweep & automatic DAG convexity/DC detection vs. BARON 24. |
-| **GPU LP** | 100k×200k (1M nnz) LP; 64-LP `SpMM`; GPU→Simplex Crossover | `1.8–3.2 s` on Apple Silicon; `17.3 ms` 64-LP `SpMM` (`0.27 ms/LP`); **`7.98e-12` gap** live vertex crossover | CUDA FP64 (`accelerators/cuda/hpr_lp.cu`) needs live H100/B200 Mittelmann LP validation & persistent CUDA Graph sessions vs. NVIDIA cuOpt 26.06. |
+| Workload | Evidence and limits |
+|---|---|
+| Fixed-route job shops | Independent feasibility and makespan replay on 15 small and medium cases and 10 million-operation cases. Published large-instance comparisons use different hardware. |
+| Routing | Seven Set X instances at three seeds. The comparison uses distance alone. Fleet-first models require a separate evaluation. |
+| LP and MILP | 31 cached MIPLIB inputs plus their continuous relaxations. Two seconds per solve measures early progress. |
+| CP, NLP, global MINLP and GPU | Regression cases exercise selected mechanisms. Broad competitive rankings remain unestablished. |
+
+For HXM models with intervals and lists and no routes, an explicit time budget without an iteration cap now permits up to five million probes per second of budget, with a minimum of 100,000. Set `hxIterationLimit` to retain a specific work cap.
 
 ---
 
