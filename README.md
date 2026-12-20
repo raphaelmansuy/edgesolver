@@ -12,7 +12,9 @@ See the [December 2026 assessment](specs/53-first-principles-assessment.md) and 
 
 ![EdgeSolver: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
 
-> **Featured Article:** [**Neuro-Symbolic AI Agents: Combining LLMs with EdgeSolver for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-edgesolver.md) — architectural patterns (MCP servers, self-healing `--iis` loops, shadow-price co-pilots) and 10 high-leverage business verticals.
+> **Featured Articles:**
+> - [**Neuro-Symbolic AI Agents: Combining LLMs with EdgeSolver for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-edgesolver.md) — MCP servers, self-healing `--iis` loops, shadow-price co-pilots, and 10 high-leverage business verticals.
+> - [**Formally Verified Optimization: Pairing EdgeSolver with Lean 4**](docs/articles/lean4-formally-verified-optimization-edgesolver.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md)) — Zero-trust VIPR/Farkas Lean 4 checkers, machine-checked cut/envelope proofs, `lean-edgesolver` C-ABI oracle tactics, and verified AI-agent policy guardrails.
 
 EdgeSolver brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
 
