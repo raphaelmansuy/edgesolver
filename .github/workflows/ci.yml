@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-core:
+    name: Rust Core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run full release test suite
+        run: cargo test --locked --release
+      - name: Build release binary
+        run: cargo build --locked --release
+      - name: CLI smoke test
+        run: ./target/release/edgesolver examples/packing.hxm inFileName=data/packing.txt
+
+  c-abi-and-python:
+    name: C-ABI & Zero-Copy Python Bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/c-abi -> target
+      - name: Check formatting & Clippy (edgesolver-capi)
+        run: |
+          cargo fmt --check --manifest-path bindings/c-abi/Cargo.toml
+          cargo clippy --locked --manifest-path bindings/c-abi/Cargo.toml --all-targets -- -D warnings
+      - name: Build release shared library
+        run: cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify zero-copy NumPy CSR & IIS bindings
+        run: |
+          python3 -m pip install --upgrade pip numpy
+          PYTHONPATH=python python3 - << 'EOF'
+          import numpy as np
+          import edgesolver
+
+          res = edgesolver.solve_csr(
+              c=np.array([-3.0, -2.0]),
+              lx=np.array([0.0, 0.0]),
+              ux=np.array([2.0, 3.0]),
+              row_ptr=np.array([0, 2], dtype=np.uint32),
+              col_idx=np.array([0, 1], dtype=np.uint32),
+              row_val=np.array([1.0, 1.0]),
+              lc=np.array([-np.inf]),
+              uc=np.array([4.0]),
+              is_int=np.array([1, 1], dtype=np.uint8),
+          )
+          assert res["status"] == "Optimal", res
+          assert abs(res["objective"] - (-10.0)) < 1e-6, res
+          assert res["violation"] < 1e-7, res
+
+          iis = edgesolver.compute_iis_csr(
+              lx=np.array([0.0, 0.0]),
+              ux=np.array([1.0, 1.0]),
+              row_ptr=np.array([0, 2, 4], dtype=np.uint32),
+              col_idx=np.array([0, 1, 0, 1], dtype=np.uint32),
+              row_val=np.array([1.0, 1.0, 1.0, 1.0]),
+              lc=np.array([2.5, -np.inf]),
+              uc=np.array([np.inf, 1.5]),
+          )
+          assert iis is not None
+          print("C-ABI + Python CSR & IIS verified:", res, iis)
+          EOF
+
+  wgpu-accelerator:
+    name: WebGPU Accelerator Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: accelerators/wgpu -> target
+      - name: Check formatting & Clippy (edgesolver-wgpu)
+        run: |
+          cargo fmt --check --manifest-path accelerators/wgpu/Cargo.toml
+          cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings

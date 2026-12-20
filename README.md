@@ -2,6 +2,8 @@
 
 **A unified, multi-paradigm CPU + GPU mathematical optimization engine written in pure safe Rust (`#![forbid(unsafe_code)]`) with zero external math dependencies.**
 
+[![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
 [![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
@@ -508,6 +510,26 @@ cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets
 cargo test --locked --release
 cargo build --locked --release
 python3 scripts/vendor.py --check-quality
+```
+
+---
+
+## Community, Contributing & Citation
+
+- **Questions & Modeling Discussions:** [GitHub Discussions](https://github.com/raphaelmansuy/edgesolver/discussions)
+- **Bug Reports & Benchmark Gaps:** [GitHub Issues](https://github.com/raphaelmansuy/edgesolver/issues)
+- **Contributing Guidelines:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md)
+- **Citing EdgeSolver:** Click **"Cite this repository"** in the GitHub sidebar or use [`CITATION.cff`](CITATION.cff):
+
+```bibtex
+@software{mansuy2026edgesolver,
+  author  = {Mansuy, Raphael},
+  title   = {EdgeSolver: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust},
+  version = {0.2.0},
+  year    = {2026},
+  url     = {https://github.com/raphaelmansuy/edgesolver},
+  license = {AGPL-3.0-or-later}
+}
 ```
 
 ---

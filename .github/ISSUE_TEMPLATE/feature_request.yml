@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new global constraint, cut family, file format feature, binding, or API improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case & Motivation
+      description: What optimization problem or workflow are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / API
+      description: Describe the desired behavior, mathematical formulation, or interface.
+    validations:
+      required: true

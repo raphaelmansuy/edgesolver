@@ -1,0 +1,44 @@
+name: Bug Report / Soundness Issue
+description: Report a crash, wrong answer, primal infeasibility, or unsound dual bound in EdgeSolver.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: paradigm
+    attributes:
+      label: Solver Paradigm / Frontend
+      options:
+        - MILP (.mps / .lp / Rust API)
+        - LP (Simplex / IPM / rPDHG)
+        - Vehicle Routing (CVRP / VRPTW / BPC)
+        - Constraint Programming / Scheduling (.fzn / CpModel / JSSP)
+        - Continuous NLP / AC-OPF (.nl / .hxm)
+        - Global Nonconvex MINLP
+        - GPU Accelerator (CUDA / WGPU / Metal)
+        - Python / C-ABI / VS Code LSP
+    validations:
+      required: true
+  - type: checkboxes
+    id: soundness
+    attributes:
+      label: Soundness / Correctness Flags
+      options:
+        - label: Unsound dual bound (LB > known feasible UB for minimization)
+        - label: Primal violation > 1e-6 on a solution reported as Feasible/Optimal
+        - label: Crash / panic / hang
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction
+      description: Paste the smallest `.hxm`, `.mps`, `.lp`, `.fzn`, `.nl`, Rust, or Python snippet that triggers the issue, plus exact CLI flags.
+      placeholder: |
+        ./target/release/edgesolver model.mps hxTimeLimit=5
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, CPU/GPU, Rust version (`rustc --version`), and git commit (`git rev-parse --short HEAD`).
+    validations:
+      required: true

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use EdgeSolver in research, benchmarks, or production systems, please cite it using the metadata below."
+title: "EdgeSolver: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust"
+version: 0.2.0
+date-released: 2026-12-20
+license: AGPL-3.0-or-later
+repository-code: "https://github.com/raphaelmansuy/edgesolver"
+url: "https://github.com/raphaelmansuy/edgesolver"
+authors:
+  - family-names: "Mansuy"
+    given-names: "Raphael"
+keywords:
+  - mathematical-optimization
+  - operations-research
+  - mixed-integer-linear-programming
+  - linear-programming
+  - constraint-programming
+  - vehicle-routing-problem
+  - nonlinear-optimization
+  - minlp
+  - branch-and-cut
+  - rust
+  - gpu

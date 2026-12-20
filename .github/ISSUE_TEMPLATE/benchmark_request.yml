@@ -1,0 +1,30 @@
+name: Benchmark / Performance Gap Report
+description: Submit a real instance where EdgeSolver trails SOTA (Gurobi, COPT, HiGHS, VRPSolver, PyVRP, BARON, CP-SAT, cuOpt).
+title: "[Benchmark]: "
+labels: ["performance", "benchmark"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Benchmark Category
+      options:
+        - MIPLIB 2017 / Industrial MILP
+        - CVRPLIB / VRPTW (Exact or Heuristic)
+        - MiniZinc / JSPLIB / Scheduling
+        - MINLPLib / Nonconvex MINLP
+        - Mittelmann LP / GPU LP
+        - CUTEst / AC-OPF / NLP
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: Head-to-Head Numbers
+      description: Include instance name, time limit, threads, EdgeSolver UB/LB/nodes, and baseline solver UB/LB/time on identical hardware.
+    validations:
+      required: true
+  - type: textarea
+    id: link
+    attributes:
+      label: Public Instance URL or Minimal Synthetic Reproducer
+      description: Link to the official public benchmark file (e.g., MIPLIB, CVRPLIB, MINLPLib) or attach a minimal model.
