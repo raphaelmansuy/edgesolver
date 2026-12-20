@@ -4,11 +4,15 @@
 //!   (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025)
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+mod activation;
 mod exchange;
+mod flow_mir;
 mod lots;
+mod neighborhood;
 #[cfg(test)]
 mod oracles;
 mod packing;
+mod parity;
 mod recourse;
 mod terminal_tree;
 use super::{
@@ -2127,6 +2131,73 @@ pub(crate) fn default_method(lp: &LinearProgram) -> &'static str {
     }
 }
 
+impl MipResult {
+    fn retain_bound(&mut self, lb: f64) {
+        if lb.is_finite() && lb <= self.primal_obj {
+            self.dual_bound = self.dual_bound.max(lb);
+        }
+    }
+}
+
+/// Select at most one time-bounded refinement on the original model.
+/// Search and refinement share a deadline and the same node budget.
+enum Refinement {
+    Pricing(activation::Pricing),
+    Network(flow_mir::Network),
+    Neighborhood,
+    Recourse(usize),
+    None,
+}
+
+impl Refinement {
+    fn select(lp: &LinearProgram, max_nodes: u64) -> Self {
+        if max_nodes == 0 || !lp.is_int.contains(&true) {
+            return Self::None;
+        }
+        if let Some(prices) = activation::Pricing::detect(lp) {
+            return Self::Pricing(prices);
+        }
+        if let Some(net) = flow_mir::Network::detect(lp) {
+            return Self::Network(net);
+        }
+        if neighborhood::eligible(lp) {
+            return Self::Neighborhood;
+        }
+        recourse::column(lp).map_or(Self::None, Self::Recourse)
+    }
+
+    fn search_deadline(&self, end: Instant) -> Instant {
+        let (divisor, cap_ms) = match self {
+            Self::Pricing(_) => (20, 60),
+            Self::Network(_) => (8, 240),
+            Self::Neighborhood => (5, 420),
+            Self::Recourse(_) => (30, 60),
+            Self::None => return end,
+        };
+        end - (end.saturating_duration_since(Instant::now()) / divisor)
+            .min(std::time::Duration::from_millis(cap_ms))
+    }
+
+    fn apply(
+        self,
+        lp: &LinearProgram,
+        result: &mut MipResult,
+        end: Option<Instant>,
+        max_nodes: u64,
+    ) {
+        if end.is_some_and(|d| Instant::now() >= d) {
+            return;
+        }
+        match self {
+            Self::Pricing(p) => p.improve(lp, result, end),
+            Self::Network(net) => flow_mir::bound(lp, &net, result, end),
+            Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
+            Self::Recourse(y) => recourse::polish(lp, y, result, end),
+            Self::None => {}
+        }
+    }
+}
+
 pub(crate) fn solve_profiled(
     orig_lp: &LinearProgram,
     integer_obj: bool,
@@ -2138,6 +2209,9 @@ pub(crate) fn solve_profiled(
         if let Some(result) = terminal_tree::solve(orig_lp, deadline) {
             return (result, "directed-terminal-tree");
         }
+        if let Some(result) = parity::solve(orig_lp, deadline, max_nodes) {
+            return (result, "parity-enumeration");
+        }
         if let Some(result) = packing::solve(orig_lp, deadline) {
             return (result, "binary-packing-mitm");
         }
@@ -2147,15 +2221,8 @@ pub(crate) fn solve_profiled(
     } else {
         None
     };
-    let recourse = recourse::column(orig_lp);
-    let search_deadline = deadline.map(|d| {
-        if recourse.is_some() {
-            d - (d.saturating_duration_since(Instant::now()) / 30)
-                .min(std::time::Duration::from_millis(60))
-        } else {
-            d
-        }
-    });
+    let refinement = Refinement::select(orig_lp, max_nodes);
+    let search_deadline = deadline.map(|d| refinement.search_deadline(d));
     let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
@@ -2165,9 +2232,7 @@ pub(crate) fn solve_profiled(
         f64::INFINITY,
         12,
     );
-    if let Some(y) = recourse {
-        recourse::polish(orig_lp, y, &mut result, deadline);
-    }
+    refinement.apply(orig_lp, &mut result, deadline, max_nodes);
     exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
         if let Some((obj, x)) = plan.incumbent
@@ -2893,6 +2958,7 @@ fn solve_mip_core(
     }
 
     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+    let mut discarded_cut_lb = f64::NEG_INFINITY;
     let gap_tol = if integer_obj { 0.5 } else { 1e-7 };
     let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
     if trace {
@@ -2916,6 +2982,7 @@ fn solve_mip_core(
         (lp.num_cons / 2).clamp(128, 420)
     };
     let max_cut_rounds = if is_restart { 3 } else { 26 };
+
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
             || active_lp.num_cons >= lp.num_cons + max_total_cuts
@@ -3010,11 +3077,11 @@ fn solve_mip_core(
             );
         }
         if improved {
+            root_lb = root_lb.max(next_lb);
             active_lp = next_lp;
             root_lp = next_sol;
             root_basis = next_basis;
             gmi_pool = next_gmi;
-            root_lb = root_lb.max(next_lb);
             // Mid-Loop Lean Cut-Aging (SCIP/HiGHS discipline): every 4 rounds, drop slack
             // non-binding cuts so the LP basis stays compact (15–48 active cuts, not 500)!
             if (_cut_round & 3) == 3
@@ -3047,6 +3114,11 @@ fn solve_mip_core(
                 }
             }
         } else {
+            // A valid bound survives dropping these rows. Keep it out of
+            // pseudocosts and queue priorities for the retained LP basis.
+            if next_lb.is_finite() {
+                discarded_cut_lb = next_lb;
+            }
             break;
         }
     }
@@ -3537,9 +3609,12 @@ fn solve_mip_core(
                     eff_ub
                 };
                 let final_lb = if sub.dual_bound.is_finite() {
-                    global_lb.max(sub.dual_bound.min(final_ub))
-                } else {
                     global_lb
+                        .max(sub.dual_bound)
+                        .max(discarded_cut_lb)
+                        .min(final_ub)
+                } else {
+                    global_lb.max(discarded_cut_lb).min(final_ub)
                 };
                 let closed = sub.status == Status::Optimal
                     || (best_viol <= 1e-7 && is_closed(final_lb, best_obj, 0.0));
@@ -4292,11 +4367,14 @@ fn solve_mip_core(
             global_lb
         }
     } else {
-        frontier.min(unresolved).min(if best_viol <= 1e-7 {
-            best_obj
-        } else {
-            f64::INFINITY
-        })
+        frontier
+            .min(unresolved)
+            .max(discarded_cut_lb)
+            .min(if best_viol <= 1e-7 {
+                best_obj
+            } else {
+                f64::INFINITY
+            })
     };
 
     let status = match (exhausted, best_viol <= 1e-7) {

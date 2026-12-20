@@ -323,3 +323,199 @@ fn swap_reprices_the_continuous_variable_and_respects_deadline() {
     assert_eq!(r.primal_obj, 0.);
     assert_eq!(r.dual_bound, -1.);
 }
+
+fn incumbent(lp: &LinearProgram, x: Vec<f64>) -> MipResult {
+    let (violation, primal_obj) = eval_primal(lp, &x);
+    assert_eq!(violation, 0.);
+    MipResult {
+        status: Status::Feasible,
+        x,
+        primal_obj,
+        dual_bound: -INF,
+        violation,
+        nodes: 0,
+        lp_iters: 0,
+        fj_moves: 0,
+    }
+}
+
+#[test]
+fn bounded_search_improves_without_claiming_a_global_bound() {
+    let lp = LinearProgram::from_triplets(
+        2,
+        1,
+        0.,
+        vec![1., 2.],
+        vec![0.; 2],
+        vec![INF; 2],
+        vec![3.],
+        vec![INF],
+        vec![true; 2],
+        vec![],
+        vec![(0, 0, 2.), (0, 1, 1.)],
+    );
+    assert!(matches!(
+        Refinement::select(&lp, 64),
+        Refinement::Neighborhood
+    ));
+    let mut r = incumbent(&lp, vec![0., 3.]);
+    neighborhood::improve(&lp, &mut r, None, 0);
+    assert_eq!(r.nodes, 0);
+    neighborhood::improve(&lp, &mut r, None, 64);
+    assert_eq!(r.primal_obj, 2.);
+    assert!(r.nodes <= 64 && r.lp_iters > 0);
+    assert_eq!(r.status, Status::Feasible);
+    assert_eq!(r.dual_bound, -INF);
+}
+
+#[test]
+fn signed_capacity_cuts_hold_for_every_feasible_flow() {
+    // Two balances share an internal arc. Both signs, mixed capacities,
+    // and multiple arcs using the same gate exercise the aggregated cuts.
+    let mut checked = 0;
+    for a in -3..=3 {
+        for b in -3..=3 {
+            let lp = LinearProgram::from_triplets(
+                5,
+                5,
+                0.,
+                vec![0.; 5],
+                vec![0.; 5],
+                vec![4., 3., 4., 1., 1.],
+                vec![a as f64, b as f64, -INF, -INF, -INF],
+                vec![a as f64, b as f64, 0., 0., 0.],
+                vec![false, false, false, true, true],
+                vec![],
+                vec![
+                    (0, 0, 1.),
+                    (0, 1, -1.),
+                    (1, 1, 1.),
+                    (1, 2, -1.),
+                    (2, 0, 1.),
+                    (2, 3, -4.),
+                    (3, 1, 1.),
+                    (3, 4, -3.),
+                    (4, 2, 1.),
+                    (4, 3, -4.),
+                ],
+            );
+            let network = flow_mir::Network::detect(&lp).unwrap();
+            let mut cuts = Vec::new();
+            for k in 0..32 {
+                let point: Vec<_> = (0..5)
+                    .map(|j| {
+                        if k & (1 << j) == 0 {
+                            0.
+                        } else {
+                            lp.ux[j] * 0.75
+                        }
+                    })
+                    .collect();
+                network.separate(&point, &mut cuts);
+            }
+            for mid in 0..=6 {
+                let m = mid as f64 / 2.;
+                for y in 0..4 {
+                    let x = [
+                        m + a as f64,
+                        m,
+                        m - b as f64,
+                        (y & 1) as f64,
+                        (y >> 1) as f64,
+                    ];
+                    if eval_primal(&lp, &x).0 > 0. {
+                        continue;
+                    }
+                    for (row, lo, hi) in &cuts {
+                        let val: f64 = row.iter().map(|&(j, c)| x[j] * c).sum();
+                        assert!(*lo <= val && val <= *hi);
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 1000);
+}
+
+#[test]
+fn activation_price_respects_integer_optima_and_continuous_gates() {
+    for c in -5..=5 {
+        let mut lp = LinearProgram::from_triplets(
+            3,
+            3,
+            0.,
+            vec![c as f64, -4., 1.],
+            vec![0.; 3],
+            vec![1.; 3],
+            vec![0., -INF, -INF],
+            vec![INF, 0., 1.],
+            vec![true; 3],
+            vec![],
+            vec![
+                (0, 0, -1.),
+                (0, 1, 1.),
+                (0, 2, 1.),
+                (1, 0, -2.),
+                (1, 1, 1.),
+                (1, 2, 1.),
+                (2, 1, 1.),
+                (2, 2, 1.),
+            ],
+        );
+        let mut r = incumbent(&lp, vec![0.; 3]);
+        let p = activation::Pricing::detect(&lp).unwrap();
+        p.improve(&lp, &mut r, None);
+        let optimum = 0f64.min(c as f64 - 4.);
+        assert!(r.dual_bound <= optimum + 1e-9 && r.dual_bound >= optimum - 1e-7);
+        lp.is_int[0] = false;
+        assert!(activation::Pricing::detect(&lp).is_none());
+    }
+}
+
+#[test]
+fn parity_checks_integer_reconstruction_and_work_limits() {
+    for rhs in -3..=3 {
+        let lp = LinearProgram::from_triplets(
+            4,
+            2,
+            7.,
+            vec![2., -3., 1., 0.],
+            vec![0., 0., 0., -1.],
+            vec![1., 1., 1., 2.],
+            vec![rhs as f64, 1.],
+            vec![rhs as f64, 1.],
+            vec![true; 4],
+            vec![],
+            vec![
+                (0, 0, 1.),
+                (0, 1, -1.),
+                (0, 2, 3.),
+                (0, 3, -2.),
+                (1, 0, 1.),
+                (1, 1, 1.),
+            ],
+        );
+        let mut best = INF;
+        for mask in 0..8 {
+            for y in -1..=2 {
+                let (err, obj) = eval_primal(
+                    &lp,
+                    &[
+                        (mask & 1) as f64,
+                        ((mask >> 1) & 1) as f64,
+                        (mask >> 2) as f64,
+                        y as f64,
+                    ],
+                );
+                if err == 0. {
+                    best = best.min(obj);
+                }
+            }
+        }
+        let got = parity::solve(&lp, None, 8);
+        assert_eq!(got.map_or(INF, |r| r.primal_obj), best);
+        assert!(parity::solve(&lp, None, 1).is_none());
+        assert!(parity::solve(&lp, Some(Instant::now()), 8).is_none());
+    }
+}
