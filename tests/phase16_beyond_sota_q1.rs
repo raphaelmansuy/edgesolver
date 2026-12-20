@@ -322,4 +322,23 @@ fn q1_concurrent_bound_bus_proves_hxm_cvrp_optimal() {
     // Exact optimal: 3 pairs (0,1)=5+2+5=12, (2,3)=6+2+6=14, (4,5)=7+2+7=16 => total 42!
     assert_eq!(sol.objectives, vec![42.0]);
     assert_eq!(sol.lower_bound, Some(42));
+
+    // The identical routes now have a fleet-count objective first. No
+    // distance-only certificate may be attached to the fleet objective.
+    let fleet = src.replace(
+        "minimize sum[k in 0...K](dist[k]);",
+        "minimize sum[k in 0...K](count(routes[k]) > 0); minimize sum[k in 0...K](dist[k]);",
+    );
+    let (m, _) = hxm::compile(&fleet, &BTreeMap::new(), None).unwrap();
+    let sol = solve(
+        &m,
+        &Options {
+            threads: 2,
+            time_limit: Some(Duration::from_secs(1)),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(sol.objectives, [3., 42.]);
+    assert_eq!(sol.lower_bound, None);
 }

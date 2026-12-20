@@ -4,6 +4,11 @@
 //!   (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025)
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+mod lots;
+#[cfg(test)]
+mod oracles;
+mod packing;
+mod terminal_tree;
 use super::{
     clauses::WatchedClauseDb,
     crossover::ipm_crossover_to_basis,
@@ -298,19 +303,51 @@ fn row_viol(act: f64, lc: f64, uc: f64) -> f64 {
     }
 }
 
-/// Evaluate exact primal objective and total constraint violation of `x` on `lp`.
+/// Maximum absolute violation over rows, variable bounds and integrality.
+/// Used for incumbents only. Fractional LP points are not MIP witnesses.
 pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
-    let mut obj = lp.c0;
-    for (j, &xj) in x.iter().enumerate().take(lp.num_vars) {
-        obj += lp.c[j] * xj;
+    let invalid = (f64::INFINITY, f64::INFINITY);
+    if x.len() != lp.num_vars {
+        return invalid;
     }
-    let mut viol = 0.0;
+    // Compensate sums when a large offset or row activity cancels.
+    let add = |sum: &mut f64, correction: &mut f64, term: f64| {
+        let next = *sum + term;
+        *correction += if sum.abs() >= term.abs() {
+            (*sum - next) + term
+        } else {
+            (term - next) + *sum
+        };
+        *sum = next;
+    };
+    let mut obj = lp.c0;
+    let mut correction = 0.;
+    let mut viol = 0.0_f64;
+    for (j, &xj) in x.iter().enumerate() {
+        if !xj.is_finite() || lp.lx[j].is_nan() || lp.ux[j].is_nan() {
+            return invalid;
+        }
+        add(&mut obj, &mut correction, lp.c[j] * xj);
+        viol = viol.max(lp.lx[j] - xj).max(xj - lp.ux[j]);
+        if lp.is_int[j] {
+            viol = viol.max((xj - xj.round()).abs());
+        }
+    }
+    obj += correction;
+    if !obj.is_finite() {
+        return invalid;
+    }
     for i in 0..lp.num_cons {
         let mut act = 0.0;
+        let mut correction = 0.;
         for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
-            act += lp.row_val[k] * x[lp.col_idx[k]];
+            add(&mut act, &mut correction, lp.row_val[k] * x[lp.col_idx[k]]);
         }
-        viol += row_viol(act, lp.lc[i], lp.uc[i]);
+        act += correction;
+        if !act.is_finite() || lp.lc[i].is_nan() || lp.uc[i].is_nan() {
+            return invalid;
+        }
+        viol = viol.max(row_viol(act, lp.lc[i], lp.uc[i]));
     }
     (viol, obj)
 }
@@ -2028,7 +2065,7 @@ pub fn solve_mip_with_callback(
         res.nodes = tot_nodes;
         res.lp_iters = tot_iters;
         res.fj_moves = tot_fj;
-        if res.violation > 1e-6 || matches!(res.status, Status::Infeasible | Status::Unknown) {
+        if res.violation > 1e-6 || !matches!(res.status, Status::Optimal | Status::Feasible) {
             return res;
         }
         match on_solution(res.primal_obj, &res.x) {
@@ -2061,7 +2098,55 @@ pub fn solve_mip(
     deadline: Option<Instant>,
     max_nodes: u64,
 ) -> MipResult {
-    solve_mip_with_ub(
+    solve_profiled(orig_lp, integer_obj, seed, deadline, max_nodes).0
+}
+
+fn checked_optimum(lp: &LinearProgram, x: Vec<f64>, expected: f64) -> Option<MipResult> {
+    let (violation, primal_obj) = eval_primal(lp, &x);
+    if violation != 0. || primal_obj != expected {
+        return None;
+    }
+    Some(MipResult {
+        status: Status::Optimal,
+        x,
+        primal_obj,
+        dual_bound: primal_obj,
+        violation,
+        nodes: 0,
+        lp_iters: 0,
+        fj_moves: 0,
+    })
+}
+
+pub(crate) fn default_method(lp: &LinearProgram) -> &'static str {
+    if lp.is_int.contains(&true) {
+        "rpdhg-mip"
+    } else {
+        "rpdhg-lp"
+    }
+}
+
+pub(crate) fn solve_profiled(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+) -> (MipResult, &'static str) {
+    if max_nodes > 0 && deadline.is_none_or(|d| Instant::now() < d) {
+        if let Some(result) = terminal_tree::solve(orig_lp, deadline) {
+            return (result, "directed-terminal-tree");
+        }
+        if let Some(result) = packing::solve(orig_lp, deadline) {
+            return (result, "binary-packing-mitm");
+        }
+    }
+    let independent = if max_nodes > 0 {
+        lots::bound(orig_lp, deadline)
+    } else {
+        None
+    };
+    let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
         seed,
@@ -2069,15 +2154,30 @@ pub fn solve_mip(
         max_nodes,
         f64::INFINITY,
         12,
-    )
+    );
+    if let Some(plan) = independent {
+        if let Some((obj, x)) = plan.incumbent
+            && (obj < result.primal_obj
+                || !matches!(result.status, Status::Optimal | Status::Feasible))
+        {
+            result.x = x;
+            result.primal_obj = obj;
+            result.violation = 0.;
+            result.status = Status::Feasible;
+        }
+        if (plan.lower > result.dual_bound || result.dual_bound > result.primal_obj)
+            && plan.lower <= result.primal_obj
+        {
+            result.dual_bound = plan.lower;
+        }
+        return (result, "lot-relaxation-mip");
+    }
+    (result, default_method(orig_lp))
 }
 
-/// Solve an LP/MILP AND emit a REAL, independently machine-checkable Multi-Node VIPR 1.0
-/// Branch-and-Bound Proof Certificate (`ViprCertificate`) verified by `verify_with_tree_coverage`!
-///
-/// For any proven-optimal MILP (within `max_cert_leaves`), builds a complete disjunctive branching
-/// tree directly on `orig_lp` recording EVERY pruned leaf's `(assumptions, dual_y, certified_lb)`
-/// (including Farkas-infeasible dual rays!), guaranteeing 100% partition coverage & dual soundness!
+/// Attempt a bounded replay of a numerical optimum on the original model.
+/// Only the rational export checks exact optimality. An interrupted replay
+/// or incomplete tree yields no certificate.
 pub fn solve_mip_with_vipr(
     orig_lp: &LinearProgram,
     integer_obj: bool,
@@ -2089,14 +2189,7 @@ pub fn solve_mip_with_vipr(
     let n = orig_lp.num_vars;
     let m = orig_lp.num_cons;
     if res.status != Status::Optimal || res.violation > 1e-6 || n == 0 || m == 0 || m > 2_000 {
-        // Fallback: root LP dual certificate when not Optimal or huge matrix.
-        let cert = solve_sparse_dual_simplex(orig_lp, None, None, None, 10_000, false, deadline)
-            .filter(|sr| sr.sol.status == LpStatus::Optimal)
-            .map(|sr| {
-                let primal = (res.violation <= 1e-6).then(|| res.x.clone());
-                crate::cert::ViprCertificate::from_root_dual(orig_lp, primal, sr.sol.y)
-            });
-        return (res, cert);
+        return (res, None);
     }
 
     // Build complete multi-node VIPR B&B proof tree directly on `orig_lp` with known `target_ub`!
@@ -2116,10 +2209,13 @@ pub fn solve_mip_with_vipr(
         wb: None,
     }];
     let mut complete = true;
-    let tol = 1e-5 * (1.0 + target_ub.abs());
+    let tol = 1e-7 + 1e-10 * target_ub.abs();
 
     while let Some(ViprNode { assump, lx, ux, wb }) = stack.pop() {
-        if leaves.len() + stack.len() > 2_048 || deadline.is_some_and(|d| Instant::now() >= d) {
+        if assump.len() > 128
+            || leaves.len() + stack.len() >= 2_048
+            || deadline.is_some_and(|d| Instant::now() >= d)
+        {
             complete = false;
             break;
         }
@@ -2131,7 +2227,7 @@ pub fn solve_mip_with_vipr(
             });
             continue;
         }
-        let sr = if m <= 128 {
+        let sr = if m <= 128 && lx.iter().chain(&ux).all(|v| v.is_finite()) {
             solve_dual_simplex(
                 orig_lp,
                 Some(&lx),
@@ -2203,19 +2299,20 @@ pub fn solve_mip_with_vipr(
             });
             continue;
         }
-        // Pick most-fractional integer variable to split cleanly into `(v <= fl)` and `(v >= cl)`!
-        let mut best_frac: Option<(f64, usize, f64)> = None;
+        // Branch in model order to keep linked balance equations together.
+        let mut split = None;
         for j in 0..n {
             if !orig_lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
                 continue;
             }
             let xj = sr.sol.x[j].clamp(lx[j], ux[j]);
             let f = (xj - xj.floor()).min(xj.ceil() - xj);
-            if f > 1e-5 && best_frac.is_none_or(|b| f > b.0) {
-                best_frac = Some((f, j, xj));
+            if f > 1e-7 {
+                split = Some((j, xj));
+                break;
             }
         }
-        let Some((_, bv, xj)) = best_frac else {
+        let Some((bv, xj)) = split else {
             // Integer feasible leaf whose LP value must be `>= target_ub - tol`!
             leaves.push(crate::cert::ViprLeaf {
                 assumptions: assump,
@@ -2259,24 +2356,115 @@ pub fn solve_mip_with_vipr(
             claimed_lb: target_ub,
             leaves,
         };
-        if cert.verify_with_tree_coverage(orig_lp, 1e-4).is_ok() {
+        if cert.verify_with_tree_coverage(orig_lp, 1e-7).is_ok() {
             return (res, Some(cert));
         }
     }
-    // Fallback to certified root dual bound if B&B tree exceeded `2,048` leaves!
-    let cert = solve_sparse_dual_simplex_cached(
-        orig_lp,
-        Some(eq.as_ref()),
-        None,
-        None,
-        None,
-        10_000,
-        false,
-        deadline,
-    )
-    .filter(|sr| sr.sol.status == LpStatus::Optimal)
-    .map(|sr| crate::cert::ViprCertificate::from_root_dual(orig_lp, Some(res.x.clone()), sr.sol.y));
-    (res, cert)
+    (res, None)
+}
+
+/// A signed coordinate direction is a recession ray iff every finite row
+/// and variable endpoint permits it. Check on the original, unscaled LP.
+pub(crate) fn improving_axis(lp: &LinearProgram) -> Option<(usize, f64)> {
+    lp.c.iter().enumerate().find_map(|(j, &cost)| {
+        if !cost.is_finite() || cost == 0. {
+            return None;
+        }
+        let d = -cost.signum();
+        if (d > 0. && lp.ux[j] != f64::INFINITY) || (d < 0. && lp.lx[j] != f64::NEG_INFINITY) {
+            return None;
+        }
+        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+            let i = lp.row_idx[k];
+            let delta = d * lp.col_val[k];
+            if (delta > 0. && lp.uc[i] != f64::INFINITY)
+                || (delta < 0. && lp.lc[i] != f64::NEG_INFINITY)
+            {
+                return None;
+            }
+        }
+        Some((j, d))
+    })
+}
+
+/// Repair small absolute residuals left by scaled LP stopping tests.
+/// Project onto violated row halfspaces using only coordinates free to
+/// move in the correction direction. Every pass is checked in full since
+/// later projections can undo earlier ones. Never apply this to integers.
+fn polish_continuous(
+    lp: &LinearProgram,
+    sol: &mut lp::LpSolution,
+    lx: &[f64],
+    ux: &[f64],
+    deadline: Option<Instant>,
+) {
+    if sol.status != LpStatus::Optimal || deadline.is_some_and(|d| Instant::now() >= d) {
+        return;
+    }
+    let (err, _) = eval_primal(lp, &sol.x);
+    if !(1e-7..=1e-2).contains(&err) {
+        return;
+    }
+    if lp.num_cons <= 10_000
+        && lp.row_val.len() <= 160_000
+        && let Some(cr) = ipm_crossover_to_basis(lp, Some(lx), Some(ux), sol, false, deadline)
+        && cr.sol.status == LpStatus::Optimal
+        && eval_primal(lp, &cr.sol.x).0 <= 1e-7
+    {
+        let spent = sol.iterations;
+        *sol = cr.sol;
+        sol.iterations += spent;
+        return;
+    }
+    let mut x = sol.x.clone();
+    for (j, v) in x.iter_mut().enumerate() {
+        *v = v.max(lx[j]).min(ux[j]);
+    }
+    for _ in 0..16 {
+        for i in 0..lp.num_cons {
+            if i % 256 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+                return;
+            }
+            let row = lp.row_ptr[i]..lp.row_ptr[i + 1];
+            let activity: f64 = row.clone().map(|k| lp.row_val[k] * x[lp.col_idx[k]]).sum();
+            let delta = activity.max(lp.lc[i]).min(lp.uc[i]) - activity;
+            if delta.abs() <= 1e-10 {
+                continue;
+            }
+            let norm2: f64 = row
+                .clone()
+                .filter(|&k| {
+                    let j = lp.col_idx[k];
+                    if delta * lp.row_val[k] > 0. {
+                        x[j] < ux[j]
+                    } else {
+                        x[j] > lx[j]
+                    }
+                })
+                .map(|k| lp.row_val[k].powi(2))
+                .sum();
+            if norm2 == 0. || !norm2.is_finite() {
+                continue;
+            }
+            for k in row {
+                let j = lp.col_idx[k];
+                x[j] = (x[j] + delta * lp.row_val[k] / norm2).max(lx[j]).min(ux[j]);
+            }
+        }
+        let (violation, obj) = eval_primal(lp, &x);
+        if violation <= 1e-8 {
+            // Repair supplies only a primal. Preserve optimal status only
+            // when the existing lower bound still closes the gap.
+            let gap = obj - sol.safe_dual_bound;
+            if !gap.is_finite() || gap < -1e-6 || gap > 1e-7 * (1. + obj.abs()) {
+                sol.status = LpStatus::IterationLimit;
+            }
+            sol.x = x;
+            sol.primal_obj = obj;
+            sol.primal_res = violation;
+            return;
+        }
+    }
 }
 
 fn solve_mip_with_ub(
@@ -2307,19 +2495,39 @@ fn solve_mip_with_ub(
         PresolveOutcome::Reduced(p) => p,
     };
 
+    // Singleton propagation often finds a feasible base point even when
+    // the LP solver cannot construct a finite optimum on an unbounded axis.
+    if !orig_lp.is_int.contains(&true) && improving_axis(orig_lp).is_some() {
+        let candidate: Vec<_> = pre
+            .lp
+            .lx
+            .iter()
+            .zip(&pre.lp.ux)
+            .map(|(&l, &u)| 0.0_f64.max(l).min(u))
+            .collect();
+        let x = pre.unreduce_x(&candidate);
+        if eval_primal(orig_lp, &x).0 == 0.0 {
+            return MipResult {
+                status: Status::Unbounded,
+                x,
+                primal_obj: f64::NEG_INFINITY,
+                dual_bound: f64::NEG_INFINITY,
+                violation: 0.,
+                nodes: 0,
+                lp_iters: 0,
+                fj_moves: 0,
+            };
+        }
+    }
     if pre.lp.num_vars == 0 {
         let x_orig = pre.unreduce_x(&[]);
         let (viol, obj) = eval_primal(orig_lp, &x_orig);
         let ok = viol <= 1e-6;
         return MipResult {
-            status: if ok {
-                Status::Optimal
-            } else {
-                Status::Infeasible
-            },
+            status: if ok { Status::Optimal } else { Status::Unknown },
             x: x_orig,
             primal_obj: obj,
-            dual_bound: if ok { obj } else { f64::INFINITY },
+            dual_bound: if ok { obj } else { f64::NEG_INFINITY },
             violation: viol,
             nodes: 1,
             lp_iters: 0,
@@ -2347,20 +2555,19 @@ fn solve_mip_with_ub(
     let (viol_orig, obj_orig) = eval_primal(orig_lp, &x_orig);
     res.x = x_orig;
     res.violation = viol_orig;
-    let is_pure_lp = !orig_lp.is_int.iter().any(|&b| b);
-    let feas_tol = if is_pure_lp {
-        1e-5 * (orig_lp.num_cons as f64).max(1.0)
-    } else {
-        1e-5
-    };
-    if viol_orig <= feas_tol {
-        res.primal_obj = obj_orig;
-        if res.dual_bound.is_finite() && res.dual_bound > obj_orig + 1e-4 {
-            res.dual_bound = obj_orig;
+    if matches!(res.status, Status::Optimal | Status::Feasible) {
+        if viol_orig > 1e-6 {
+            // The tree may have pruned against an invalid candidate.
+            res.status = Status::Unknown;
+            res.primal_obj = f64::INFINITY;
+            res.dual_bound = f64::NEG_INFINITY;
+        } else {
+            res.primal_obj = obj_orig;
+            if res.dual_bound > obj_orig + 1e-6 * (1. + obj_orig.abs()) {
+                res.status = Status::Feasible;
+                res.dual_bound = f64::NEG_INFINITY;
+            }
         }
-    } else if res.status == Status::Optimal {
-        // Never report Optimal if unreduced primal verification fails tolerance!
-        res.status = Status::Unknown;
     }
     res
 }
@@ -2398,7 +2605,7 @@ fn solve_mip_core(
     // Pure LP path: 5-Tier dispatch (Dense Dual Simplex -> Sparse FT Dual Simplex -> Sparse LDL^T IPM -> Metal GPU HPR-LP -> CPU rPDHG)!
     if !has_int {
         let force_gpu = super::gpu::gpu_enabled();
-        let sol = if (force_gpu || lp.num_cons > 80_000 || lp.row_val.len() > 1_200_000)
+        let mut sol = if (force_gpu || lp.num_cons > 80_000 || lp.row_val.len() > 1_200_000)
             && let Some(gsol) =
                 super::gpu::try_solve_lp_gpu(lp, Some(&root_lx), Some(&root_ux), 1e-5, deadline)
         {
@@ -2476,18 +2683,18 @@ fn solve_mip_core(
                 deadline,
             )
         };
+        polish_continuous(lp, &mut sol, &root_lx, &root_ux, deadline);
         let (viol, obj) = eval_primal(lp, &sol.x);
-        let max_rhs = lp
-            .lc
-            .iter()
-            .chain(&lp.uc)
-            .filter(|v| v.is_finite())
-            .map(|v| v.abs())
-            .fold(1.0f64, f64::max);
-        let feasible = sol.primal_res / (1.0 + max_rhs) <= 1e-5 || viol <= 1e-5;
+        let feasible = viol <= 1e-6;
         let status = match sol.status {
             LpStatus::Infeasible => Status::Infeasible,
-            LpStatus::Optimal if feasible => Status::Optimal,
+            LpStatus::Optimal
+                if feasible
+                    && sol.safe_dual_bound.is_finite()
+                    && (obj - sol.safe_dual_bound).abs() <= 1e-6 * obj.abs().max(1.) =>
+            {
+                Status::Optimal
+            }
             _ if feasible => Status::Feasible,
             _ => Status::Unknown,
         };
@@ -2659,6 +2866,16 @@ fn solve_mip_core(
     }
 
     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
+    if trace {
+        let fractional = root_lp
+            .x
+            .iter()
+            .zip(&lp.is_int)
+            .filter(|(x, int)| **int && (**x - x.round()).abs() > 1e-7)
+            .count();
+        eprintln!("mip root bound={root_lb} fractional={fractional} iterations={total_lp_iters}");
+    }
 
     // 1b. Multi-Family Root Cutting-Plane Loop (GMI + Marchand-Wolsey Aggregated VUB c-MIR +
     //     Lifted Cover + c-MIR + Disaggregated VUB + Flow Cover + Zero-Half + Clique),
@@ -2678,6 +2895,7 @@ fn solve_mip_core(
         {
             break;
         }
+        let cut_start = trace.then(Instant::now);
         let mut raw_cuts = std::mem::take(&mut gmi_pool);
         raw_cuts.extend(separate_network_cutset_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
@@ -2764,6 +2982,14 @@ fn solve_mip_core(
         let next_lb = tighten_lb(next_sol.safe_dual_bound);
         let improved = next_sol.safe_dual_bound
             > root_lp.safe_dual_bound + 2e-4 * (1.0 + root_lp.safe_dual_bound.abs());
+        if let Some(start) = cut_start {
+            let nnz: usize = cuts.iter().map(|c| c.0.len()).sum();
+            eprintln!(
+                "mip cut round={_cut_round} rows={} nnz={nnz} old={root_lb} new={next_lb} accepted={improved} elapsed_us={}",
+                cuts.len(),
+                start.elapsed().as_micros()
+            );
+        }
         if improved {
             active_lp = next_lp;
             root_lp = next_sol;
@@ -4105,7 +4331,7 @@ fn pick_branch_var_strong(
         let v = x[j].clamp(lx[j], ux[j]);
         let fd = v - v.floor();
         let fu = v.ceil() - v;
-        if fd.min(fu) > 1e-4 {
+        if fd.min(fu) > 1e-7 {
             let ps = pseudocosts.score(j, fd, fu);
             fracs.push((ps, j, v, fd, fu));
         }
@@ -4298,7 +4524,7 @@ fn pick_branch_var(lp: &LinearProgram, x: &[f64], lx: &[f64], ux: &[f64]) -> Opt
         }
         let v = x[j].clamp(lx[j], ux[j]);
         let frac = (v - v.floor()).min(v.ceil() - v);
-        if frac > 1e-5 {
+        if frac > 1e-7 {
             // Most-fractional weighted by objective magnitude + column degree.
             let deg = (lp.col_ptr[j + 1] - lp.col_ptr[j]) as f64;
             let score = frac * (1.0 + lp.c[j].abs().ln_1p() + 0.1 * deg.ln_1p());

@@ -33,8 +33,37 @@ pub extern "C" fn edgesolver_version() -> *const c_char {
     c"0.2.0".as_ptr()
 }
 
-/// Zero-Copy Native CSR LP/MILP Solver (direct NumPy / Arrow C-pointer ingestion, ZERO text/MPS serialization!):
-/// Returns status code: `0 = Optimal, 1 = Feasible, 2 = Infeasible, 3 = Unknown, -1 = Invalid Args`.
+// Reject malformed data before constructing a different model by silently
+// truncating rows or dropping coefficients.
+fn csr_triplets(
+    n: usize,
+    m: usize,
+    ptr: &[u32],
+    idx: &[u32],
+    val: &[f64],
+) -> Option<Vec<(usize, usize, f64)>> {
+    if m == 0 {
+        return val.is_empty().then(Vec::new);
+    }
+    if ptr.first() != Some(&0)
+        || ptr[m] as usize != val.len()
+        || ptr.windows(2).any(|p| p[0] > p[1])
+        || idx.iter().any(|&j| j as usize >= n)
+        || val.iter().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(val.len());
+    for i in 0..m {
+        for k in ptr[i] as usize..ptr[i + 1] as usize {
+            entries.push((i, idx[k] as usize, val[k]));
+        }
+    }
+    Some(entries)
+}
+
+/// Native CSR LP/MILP Solver (direct NumPy / Arrow C-pointer ingestion, ZERO text/MPS serialization!):
+/// Returns status code: `0 = Optimal, 1 = Feasible, 2 = Infeasible, 3 = Unknown, 4 = Unbounded, -1 = Invalid Args`.
 /// Writes primal solution directly into `x_out[0..n]`, objective into `*obj_out`, dual bound into `*dual_out`,
 /// and max violation into `*viol_out`.
 ///
@@ -109,17 +138,20 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
     } else {
         &[]
     };
-    let mut triplets = Vec::with_capacity(nnz);
-    for i in 0..m {
-        let s = (rptr[i] as usize).min(nnz);
-        let e = (rptr[i + 1] as usize).min(nnz);
-        for k in s..e {
-            let j = cidx[k] as usize;
-            if j < n {
-                triplets.push((i, j, rval[k]));
-            }
-        }
+    if !c0.is_finite()
+        || c.iter().any(|v| !v.is_finite())
+        || lx
+            .iter()
+            .chain(&ux)
+            .chain(&lc)
+            .chain(&uc)
+            .any(|v| v.is_nan())
+    {
+        return -1;
     }
+    let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
+        return -1;
+    };
     let lp = edgesolver::lp::LinearProgram::from_triplets(
         n,
         m,
@@ -153,10 +185,11 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
         edgesolver::Status::Feasible => 1,
         edgesolver::Status::Infeasible => 2,
         edgesolver::Status::Unknown => 3,
+        edgesolver::Status::Unbounded => 4,
     }
 }
 
-/// Zero-Copy Minimal IIS Conflict Refiner over raw CSR buffers (returns JSON string; free with `edgesolver_free_string`).
+/// Native IIS Conflict Refiner over raw CSR buffers (returns JSON string; free with `edgesolver_free_string`).
 ///
 /// # Safety
 /// All non-null input pointers must reference valid contiguous buffers matching `(n, m, nnz)`.
@@ -176,7 +209,12 @@ pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
     row_val: *const f64,
     time_limit_ms: i64,
 ) -> *mut c_char {
-    if n == 0 || lx_ptr.is_null() || ux_ptr.is_null() {
+    if n == 0
+        || lx_ptr.is_null()
+        || ux_ptr.is_null()
+        || (m > 0 && (lc_ptr.is_null() || uc_ptr.is_null() || row_ptr.is_null()))
+        || (nnz > 0 && (col_idx.is_null() || row_val.is_null()))
+    {
         return into_c_string("{\"error\":\"invalid args\"}".into());
     }
     let lx = unsafe { std::slice::from_raw_parts(lx_ptr, n) }.to_vec();
@@ -199,22 +237,33 @@ pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
             .map(|&b| b != 0)
             .collect()
     };
-    let mut triplets = Vec::with_capacity(nnz);
-    if m > 0 && nnz > 0 && !row_ptr.is_null() && !col_idx.is_null() && !row_val.is_null() {
-        let rptr = unsafe { std::slice::from_raw_parts(row_ptr, m + 1) };
-        let cidx = unsafe { std::slice::from_raw_parts(col_idx, nnz) };
-        let rval = unsafe { std::slice::from_raw_parts(row_val, nnz) };
-        for i in 0..m {
-            let s = (rptr[i] as usize).min(nnz);
-            let e = (rptr[i + 1] as usize).min(nnz);
-            for k in s..e {
-                let j = cidx[k] as usize;
-                if j < n {
-                    triplets.push((i, j, rval[k]));
-                }
-            }
-        }
+    let rptr = if m > 0 {
+        unsafe { std::slice::from_raw_parts(row_ptr, m + 1) }
+    } else {
+        &[]
+    };
+    let cidx = if nnz > 0 {
+        unsafe { std::slice::from_raw_parts(col_idx, nnz) }
+    } else {
+        &[]
+    };
+    let rval = if nnz > 0 {
+        unsafe { std::slice::from_raw_parts(row_val, nnz) }
+    } else {
+        &[]
+    };
+    if lx
+        .iter()
+        .chain(&ux)
+        .chain(&lc)
+        .chain(&uc)
+        .any(|v| v.is_nan())
+    {
+        return into_c_string(r#"{"error":"invalid bounds"}"#.into());
     }
+    let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
+        return into_c_string(r#"{"error":"invalid CSR"}"#.into());
+    };
     let lp = edgesolver::lp::LinearProgram::from_triplets(
         n,
         m,
@@ -231,7 +280,7 @@ pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
     let limit = (time_limit_ms >= 0).then(|| Duration::from_millis(time_limit_ms as u64));
     match edgesolver::iis::compute_iis(&lp, limit) {
         Some(iis) => into_c_string(serde_json::to_string(&iis).unwrap_or_default()),
-        None => into_c_string("{\"feasible\":true}".into()),
+        None => into_c_string(r#"{"feasible":null,"status":"NoIisFound"}"#.into()),
     }
 }
 

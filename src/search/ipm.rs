@@ -11,7 +11,7 @@
 use super::{
     lp::{LinearProgram, LpSolution, LpStatus},
     presolve::Equilibration,
-    sparse_ldl::SymbolicLdl,
+    sparse_ldl::{Refinement, SymbolicLdl},
 };
 use std::time::Instant;
 
@@ -257,6 +257,7 @@ pub fn solve_ipm(
     } else {
         vec![]
     };
+    let mut refinement = Refinement::default();
     let mut solve_work = vec![0.0f64; m_std];
     let mut diag_reg = vec![0.0f64; m_std];
 
@@ -385,9 +386,9 @@ pub fn solve_ipm(
         }
 
         // Helper closure: solve linear system `M * out = rhs` using factored Sparse LDL^T or Dense Cholesky!
-        let solve_normal = |rhs_in: &[f64], out: &mut [f64], work: &mut [f64]| {
+        let mut solve_normal = |rhs_in: &[f64], out: &mut [f64], work: &mut [f64]| {
             if let (Some(sym), Some(num)) = (&sym_ldl, &sparse_num) {
-                sym.solve(num, rhs_in, out, work);
+                refinement.solve(sym, num, &sparse_triplets, &diag_reg, rhs_in, out, work);
             } else {
                 cholesky_solve(&dense_chol, m_std, rhs_in, out);
             }

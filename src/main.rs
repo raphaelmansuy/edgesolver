@@ -92,6 +92,11 @@ fn run() -> Result<()> {
             _ => return Err(format!("unknown argument {arg}")),
         }
     }
+    if proof_path.is_some()
+        && (compute_iis_flag || !(path.ends_with(".mps") || path.ends_with(".lp")))
+    {
+        return Err("--proof requires an MPS or LP solve without --iis".into());
+    }
     let source = read(&path)?;
     match cmd.as_str() {
         "pmedian" => json(Graph::parse(&source)?.solve(seed, starts.unwrap_or(12))?),
@@ -117,16 +122,19 @@ fn run() -> Result<()> {
             }
             if let Some(ref pp) = proof_path {
                 let dl = mps_time.map(|d| std::time::Instant::now() + d);
-                let (_, cert_opt) = edgesolver::mip::solve_mip_with_vipr(
+                let (res, cert_opt) = edgesolver::mip::solve_mip_with_vipr(
                     &parsed.lp,
                     parsed.integer_obj,
                     mps_seed,
                     dl,
                     50_000,
                 );
-                if let Some(cert) = cert_opt {
-                    fs::write(pp, cert.to_vipr_string()).map_err(|e| format!("{pp}: {e}"))?;
-                }
+                let cert = cert_opt.ok_or("could not establish a complete optimality proof")?;
+                let proof = cert.export_vipr(&parsed.lp, parsed.maximize)?;
+                let mut file = fs::File::create_new(pp).map_err(|e| format!("{pp}: {e}"))?;
+                file.write_all(proof.as_bytes())
+                    .map_err(|e| format!("{pp}: {e}"))?;
+                return json(mps::format_result(&parsed, res));
             }
             json(mps::solve(&parsed, mps_seed, mps_time))
         }

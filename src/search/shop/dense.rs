@@ -289,6 +289,7 @@ pub(super) fn search(run: &mut Run<'_>, prepared: &Prepared, worker: usize) -> R
         scratch: None,
     };
     let mut local = Local {
+        paths: None,
         policy: None,
         forbidden: vec![],
         narrow: false,

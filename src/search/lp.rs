@@ -57,6 +57,64 @@ pub struct LpSolution {
 
 pub type LinearRow = (Vec<(usize, f64)>, f64, f64);
 
+/// Enclose a sum from below without a heuristic error margin. TwoSum
+/// decomposes each finite addition into a rounded result and its exact
+/// residual. Only the correction is accumulated with downward rounding.
+struct LowerSum {
+    sum: f64,
+    correction: f64,
+}
+
+impl LowerSum {
+    fn new(sum: f64) -> Self {
+        Self {
+            sum,
+            correction: 0.,
+        }
+    }
+    fn add(&mut self, term: f64) {
+        let sum = self.sum + term;
+        if !sum.is_finite() {
+            self.sum = f64::NEG_INFINITY;
+            return;
+        }
+        let b = sum - self.sum;
+        let error = (self.sum - (sum - b)) + (term - b);
+        if error != 0. {
+            self.correction = (self.correction + error).next_down();
+        }
+        self.sum = sum;
+    }
+    fn lower(self) -> f64 {
+        if !self.sum.is_finite() || !self.correction.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if self.correction == 0. {
+            self.sum
+        } else {
+            (self.sum + self.correction).next_down()
+        }
+    }
+}
+
+// For normal products above 2^-969, even the low bit of the exact
+// significand product is representable. Below that range an FMA residual
+// may itself underflow, so widen unconditionally (except for exact zero).
+fn product_down(a: f64, b: f64) -> f64 {
+    if a == 0. || b == 0. {
+        return 0.;
+    }
+    let p = a * b;
+    if !p.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if p.abs() < f64::from_bits(54_u64 << 52) || a.mul_add(b, -p) < 0. {
+        p.next_down()
+    } else {
+        p
+    }
+}
+
 impl LinearProgram {
     /// Build a sparse LP from COO triplets `(row, col, val)`, merging duplicate entries.
     #[allow(clippy::too_many_arguments)]
@@ -212,7 +270,17 @@ impl LinearProgram {
     /// `0 +/- err` to straddle zero (`-inf`), automatically tests BOTH downward `(1 - s) * y` and
     /// upward `(1 + s) * y` dual-ray perturbations through the exact same zero-trust verifier!
     pub fn safe_dual_bound(&self, y: &[f64], lx: &[f64], ux: &[f64]) -> f64 {
+        if lx.len() != self.num_vars
+            || ux.len() != self.num_vars
+            || y.len() != self.num_cons
+            || !self.c0.is_finite()
+        {
+            return f64::NEG_INFINITY;
+        }
         let trivial = self.zero_dual_bound(lx, ux);
+        if y.iter().all(|&v| v == 0.) || y.iter().any(|v| !v.is_finite()) {
+            return trivial;
+        }
         let base = self.safe_dual_bound_raw(y, lx, ux);
         if base.is_finite() || base == f64::INFINITY {
             return base.max(trivial);
@@ -237,99 +305,82 @@ impl LinearProgram {
     /// Exact outward-rounded Lagrangian dual bound at `y = 0` (`O(n)` zero-allocation!).
     /// Guarantees `safe_dual_bound` is NEVER weaker than the trivial variable-box objective bound!
     fn zero_dual_bound(&self, lx: &[f64], ux: &[f64]) -> f64 {
-        const EPS: f64 = f64::EPSILON;
-        let mut lb = self.c0;
-        let mut abs_sum = self.c0.abs();
-        for j in 0..self.num_vars {
-            let cj = self.c[j];
-            if cj == 0.0 {
+        let mut sum = LowerSum::new(self.c0);
+        for (j, &c) in self.c.iter().enumerate() {
+            if c == 0. {
                 continue;
             }
-            let bound = if cj > 0.0 { lx[j] } else { ux[j] };
-            if !bound.is_finite() {
-                return f64::NEG_INFINITY;
-            }
-            let term = cj * bound;
-            lb += term;
-            abs_sum += term.abs();
+            sum.add(product_down(c, if c > 0. { lx[j] } else { ux[j] }));
         }
-        let err = 8.0 * EPS * abs_sum * (self.num_vars as f64 + 1.0).sqrt();
-        lb - err
+        sum.lower()
+    }
+
+    // Enclose c - A^T y by rounding each fused multiply-add outwards.
+    // This avoids a length-dependent error model and intermediate products.
+    fn reduced_interval(&self, j: usize, y: &[f64]) -> (f64, f64) {
+        let mut lo = self.c[j];
+        let mut hi = lo;
+        for k in self.col_ptr[j]..self.col_ptr[j + 1] {
+            let v = y[self.row_idx[k]];
+            if v == 0. {
+                continue;
+            }
+            let a = -self.col_val[k];
+            lo = a.mul_add(v, lo).next_down();
+            hi = a.mul_add(v, hi).next_up();
+        }
+        (lo, hi)
     }
 
     fn safe_dual_bound_raw(&self, y: &[f64], lx: &[f64], ux: &[f64]) -> f64 {
-        const EPS: f64 = f64::EPSILON;
-        let mut lb = self.c0;
-        let mut abs_sum = self.c0.abs();
-        for (i, &yi) in y.iter().enumerate().take(self.num_cons) {
-            if yi == 0.0 {
+        let mut sum = LowerSum::new(self.c0);
+        for (i, &v) in y.iter().enumerate() {
+            if v == 0. {
                 continue;
             }
-            if !yi.is_finite() {
-                return f64::NEG_INFINITY;
-            }
-            let term = if yi > 0.0 {
-                if !self.lc[i].is_finite() {
-                    return f64::NEG_INFINITY;
-                }
-                yi * self.lc[i]
-            } else {
-                if !self.uc[i].is_finite() {
-                    return f64::NEG_INFINITY;
-                }
-                yi * self.uc[i]
-            };
-            lb += term;
-            abs_sum += term.abs();
+            sum.add(product_down(
+                v,
+                if v > 0. { self.lc[i] } else { self.uc[i] },
+            ));
         }
         for j in 0..self.num_vars {
-            let s = self.col_ptr[j];
-            let e = self.col_ptr[j + 1];
-            let mut aty = 0.0;
-            let mut aty_abs = 0.0;
-            for k in s..e {
-                let p = self.col_val[k] * y[self.row_idx[k]];
-                aty += p;
-                aty_abs += p.abs();
+            let (rlo, rhi) = self.reduced_interval(j, y);
+            let (l, u) = (lx[j], ux[j]);
+            if !rlo.is_finite()
+                || !rhi.is_finite()
+                || l.is_nan()
+                || u.is_nan()
+                || (!l.is_finite() && rhi > 0.)
+                || (!u.is_finite() && rlo < 0.)
+            {
+                return f64::NEG_INFINITY;
             }
-            let r = self.c[j] - aty;
-            let deg = (e - s) as f64 + 2.0;
-            let err = (2.0 * deg * EPS) * (self.c[j].abs() + aty_abs);
-            let r_lo = r - err;
-            let r_hi = r + err;
-            // Conservative minimum of r_true * x_j over x_j in [lx[j], ux[j]] and r_true in [r_lo, r_hi].
-            let lo = lx[j];
-            let hi = ux[j];
-            if lo > hi {
+            if l > u {
                 return f64::INFINITY;
             }
-            let contrib = if !lo.is_finite() && r_hi > 0.0 || !hi.is_finite() && r_lo < 0.0 {
-                return f64::NEG_INFINITY;
+            // At each x endpoint the minimizing residual is selected by sign.
+            // An infinite endpoint with no adverse sign can contribute zero
+            // conservatively (including a free variable with zero residual).
+            let left = if l.is_finite() {
+                product_down(if l < 0. { rhi } else { rlo }, l)
             } else {
-                let mut m = f64::INFINITY;
-                for rv in [r_lo, r_hi] {
-                    if lo.is_finite() {
-                        m = m.min(rv * lo);
-                    } else if rv == 0.0 {
-                        m = m.min(0.0);
-                    }
-                    if hi.is_finite() {
-                        m = m.min(rv * hi);
-                    } else if rv == 0.0 {
-                        m = m.min(0.0);
-                    }
-                }
-                m
+                0.
             };
-            if !contrib.is_finite() {
-                return f64::NEG_INFINITY;
-            }
-            lb += contrib;
-            abs_sum += contrib.abs();
+            let right = if u.is_finite() {
+                product_down(if u < 0. { rhi } else { rlo }, u)
+            } else {
+                0.
+            };
+            let term = if !l.is_finite() && u.is_finite() {
+                right
+            } else if !u.is_finite() && l.is_finite() {
+                left
+            } else {
+                left.min(right)
+            };
+            sum.add(term);
         }
-        // Final conservative ulp cushion for summation order.
-        let margin = 16.0 * EPS * abs_sum + 1e-13 * abs_sum.max(1.0);
-        lb - margin
+        sum.lower()
     }
 
     /// Incrementally update selected variable bounds `(var_idx, new_lo, new_hi)` in O(|updates|)
@@ -360,22 +411,16 @@ impl LinearProgram {
 
     /// Compute reduced costs `r = c - A^T y` and conservative error bounds `delta` for fixing.
     pub fn safe_reduced_costs(&self, y: &[f64]) -> (Vec<f64>, Vec<f64>) {
-        const EPS: f64 = f64::EPSILON;
-        let mut r = vec![0.0; self.num_vars];
-        let mut err = vec![0.0; self.num_vars];
-        for j in 0..self.num_vars {
-            let s = self.col_ptr[j];
-            let e = self.col_ptr[j + 1];
-            let mut aty = 0.0;
-            let mut aty_abs = 0.0;
-            for k in s..e {
-                let p = self.col_val[k] * y[self.row_idx[k]];
-                aty += p;
-                aty_abs += p.abs();
+        let mut r = vec![0.; self.num_vars];
+        let mut err = vec![f64::INFINITY; self.num_vars];
+        if y.len() == self.num_cons {
+            for j in 0..self.num_vars {
+                let (lo, hi) = self.reduced_interval(j, y);
+                if lo.is_finite() && hi.is_finite() {
+                    r[j] = lo.midpoint(hi);
+                    err[j] = (r[j] - lo).max(hi - r[j]).next_up();
+                }
             }
-            r[j] = self.c[j] - aty;
-            let deg = (e - s) as f64 + 2.0;
-            err[j] = (2.0 * deg * EPS) * (self.c[j].abs() + aty_abs) + 1e-13;
         }
         (r, err)
     }

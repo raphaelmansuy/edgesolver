@@ -585,7 +585,52 @@ impl Segment {
     }
 }
 
+// Counts are a search heuristic only. A tight machine arc lies on as
+// many longest paths as there are tight prefixes times tight suffixes.
+// Recompute intermittently, using positive durations as a topological key.
+#[derive(Default)]
+struct CriticalPaths {
+    order: Vec<usize>,
+    counts: Vec<(u32, u32)>,
+}
+impl CriticalPaths {
+    fn sample(&mut self, t: &[Task], p: &Schedule, end: u32) {
+        self.order.clear();
+        self.counts.resize(t.len(), (0, 0));
+        self.counts.fill((0, 0));
+        self.order.extend((0..t.len()).filter(|&j| {
+            p.finish[j] - t[j].duration == end.saturating_sub(p.tail[j]) && p.tail[j] <= end
+        }));
+        self.order.sort_unstable_by_key(|&j| p.finish[j]);
+        for &j in &self.order {
+            let mut n = 0u32;
+            for i in [p.before[j], t[j].prev] {
+                if i != NIL && p.finish[i] == p.finish[j] - t[j].duration {
+                    n = n.saturating_add(self.counts[i].0);
+                }
+            }
+            self.counts[j].0 = n.max(1);
+        }
+        for &j in self.order.iter().rev() {
+            let mut n = 0u32;
+            for i in [p.after[j], t[j].next] {
+                if i != NIL && p.finish[j] == p.finish[i] - t[i].duration {
+                    n = n.saturating_add(self.counts[i].1);
+                }
+            }
+            self.counts[j].1 = n.max(1);
+        }
+    }
+    fn weight(&self, t: &[Task], p: &Schedule, a: usize, b: usize) -> u64 {
+        if a == NIL || b == NIL || p.finish[a] != p.finish[b] - t[b].duration {
+            return 0;
+        }
+        u64::from(self.counts[a].0) * u64::from(self.counts[b].1)
+    }
+}
+
 struct Local {
+    paths: Option<CriticalPaths>,
     policy: Option<bottleneck::Policy>,
     forbidden: Vec<(usize, usize, usize)>,
     narrow: bool,
@@ -640,6 +685,12 @@ impl Local {
         let mut selected = None;
         let mut value = u32::MAX;
         let mut ties = 0;
+        let mut coverage = 0;
+        let sampled = self.paths.as_mut().filter(|_| step % 64 == 31);
+        let sampled = sampled.map(|paths| {
+            paths.sample(t, plan, plan.finish[i]);
+            &*paths
+        });
         let mut consider = |a: usize, b: usize, later: bool, score: u32, rng: &mut Rng| {
             if score > value {
                 return;
@@ -658,7 +709,16 @@ impl Local {
             {
                 return;
             }
-            if score < value {
+            let hit = sampled.map_or(0, |p| {
+                p.weight(t, plan, left, a)
+                    .max(p.weight(t, plan, a, right))
+                    .max(p.weight(t, plan, u, v))
+            });
+            if score == value && hit < coverage {
+                return;
+            }
+            if score < value || hit > coverage {
+                coverage = hit;
                 value = score;
                 ties = 0
             }
@@ -948,6 +1008,11 @@ pub(super) fn search(
 
     let mut plan = Schedule::new(n);
     let mut local = Local {
+        paths: (run.opt.time_limit.is_some()
+            && n <= 2500
+            && tasks.iter().all(|t| t.duration > 0)
+            && std::env::var("EDGESOLVER_CRITICAL_PATHS").is_ok_and(|v| v == "1"))
+        .then(CriticalPaths::default),
         policy: None,
         forbidden: Vec::with_capacity(64),
         narrow: false,

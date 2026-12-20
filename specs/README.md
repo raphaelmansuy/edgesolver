@@ -1,5 +1,11 @@
 # ZZ Solver 0.2 design record
 
+[December 20, 2026 · EdgeSolver first-principles assessment](53-first-principles-assessment.md) compares the release with current solvers, documents six failures and links to the [measured results](assessment/).
+
+[Follow-up · repairs, reruns and research priorities](54-result-integrity-and-frontier.md) tracks the six failures against new code and independent checks.
+
+[Roadmap experiments and head-to-head results](55-measured-roadmap.md) documents the native solver changes, paired comparisons, regressions and remaining work.
+
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 
 | Read in order | Decision | Evidence |

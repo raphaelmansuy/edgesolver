@@ -1,0 +1,5 @@
+instance,cutoff,input_ub,lb,returned_ub,nodes,seconds
+X-n106-k14,singleton,182312,24811,182312,9,2.000
+X-n106-k14,published,26362,24820,26362,10,2.002
+X-n115-k10,singleton,83778,10606,83778,11,3.008
+X-n115-k10,published,12747,10589,12747,11,3.001

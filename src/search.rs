@@ -72,6 +72,7 @@ impl Default for Options {
 pub enum Status {
     Optimal,
     Infeasible,
+    Unbounded,
     Feasible,
     Unknown,
 }
@@ -268,22 +269,18 @@ pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
             + u64::from((i as u64) < opt.iterations % workers as u64);
         options.push(part);
     }
-    // Live Concurrent `BoundBus` 2.0 Primal + Exact Dual-Bound Orchestration!
-    // When running multi-threaded timed solves on integer symmetric CVRPs (`n <= 65`),
-    // launch our Exact Bidirectional Rank-1 Subset-Row BPC Dual Sidecar CONCURRENTLY alongside
-    // the Primal Routing Portfolio so BOTH share bounds in real time and certify `Status::Optimal`!
+    // A distance bound cannot certify the first stage of a fleet-first model.
     let cvrp_bpc_data = opt
         .time_limit
-        .filter(|_| !m.routes.is_empty() && !opt.generic)
+        .filter(|_| !m.routes.is_empty() && m.objectives.len() == 1 && !opt.generic)
         .and_then(|_| vrp::extract_bpc_cvrp(m));
-    let bound_bus = bound_bus::BoundBus::new(0.5);
 
     // Exchange bounds only on timed jobs. Fixed-work portfolios replay exactly.
     let exchange = shop::Exchange::new();
     let shared = opt.time_limit.map(|_| &exchange);
     let mut result = std::thread::scope(|scope| -> Result<_> {
         let mut jobs = Vec::new();
-        let bus_ref = &bound_bus;
+
         // Optional Concurrent Exact Dual-Bound Sidecar Thread!
         let dual_handle = cvrp_bpc_data.as_ref().map(|(n, cost, dem, cap)| {
             let n = *n;
@@ -292,7 +289,7 @@ pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
             scope.spawn(move || -> Option<u32> {
                 let (lb, _, _) =
                     vrp_cg::cvrp_bpc_exact_bound(n, cost, dem, cap, u32::MAX / 2, &[], tl)?;
-                bus_ref.publish_dual(lb as f64);
+
                 Some(lb)
             })
         });
@@ -324,16 +321,10 @@ pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
             }
         }
         let bpc_lb = dual_handle.and_then(|h| h.join().ok().flatten());
-        let (mut run, method, mut exact) = winner.unwrap();
+        let (mut run, method, exact) = winner.unwrap();
         if let Some(lb) = bpc_lb {
             bound = bound.max(Some(lb));
-            // If primary distance objective (last objective on feasible CVRP) equals certified BPC LB => PROVEN OPTIMAL!
-            if run.best.first() == Some(&0.0)
-                && let Some(&dist_obj) = run.best.last()
-                && (dist_obj.round() as u32) <= lb
-            {
-                exact = true;
-            }
+            // Only a bound in the sole objective's units reaches finish().
         }
         run.probes = probes;
         run.starts = starts;
@@ -462,7 +453,7 @@ fn finish(run: Run<'_>, method: &'static str, complete: bool) -> Result<Verified
     let violation = run.best[0];
     let complete = if let Some(lb) = run.bound {
         if violation != 0. || run.best[1] < lb as f64 {
-            return Err("inconsistent job-shop certificate".into());
+            return Err("inconsistent objective bound".into());
         }
         run.best[1] == lb as f64
     } else {

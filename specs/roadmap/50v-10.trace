@@ -1,0 +1,29 @@
+mip root bound=2879.0656868511464 fractional=29 iterations=283
+mip cut round=0 rows=14 nnz=926 old=2879.0656868511464 new=0 accepted=false elapsed_us=172517
+mip root bound=7482.059980273246 fractional=0 iterations=0
+mip root bound=2892.7174234067215 fractional=30 iterations=288
+mip cut round=0 rows=15 nnz=1171 old=2892.7174234067215 new=2993.8975484883586 accepted=true elapsed_us=3474
+mip cut round=1 rows=8 nnz=125 old=2993.8975484883586 new=0 accepted=false elapsed_us=15709
+mip root bound=-0 fractional=14 iterations=149
+mip cut round=0 rows=3 nnz=65 old=-0 new=-0 accepted=false elapsed_us=2971
+mip root bound=7482.059980273246 fractional=0 iterations=0
+mip root bound=3518.3044340356605 fractional=3 iterations=3
+mip cut round=0 rows=3 nnz=6 old=3518.3044340356605 new=3597.2799117846794 accepted=true elapsed_us=20
+mip root bound=3108.718534284279 fractional=23 iterations=46
+mip cut round=0 rows=24 nnz=341 old=3108.718534284279 new=3397.8498014264546 accepted=true elapsed_us=1953
+mip cut round=1 rows=6 nnz=47 old=3397.8498014264546 new=3456.2178775124926 accepted=true elapsed_us=2118
+mip cut round=2 rows=3 nnz=18 old=3456.2178775124926 new=3460.879490672703 accepted=true elapsed_us=1973
+mip root bound=3053.600133064984 fractional=28 iterations=62
+mip cut round=0 rows=24 nnz=455 old=3053.600133064984 new=3373.470417345239 accepted=true elapsed_us=2342
+mip cut round=1 rows=2 nnz=19 old=3373.470417345239 new=3417.7780594318397 accepted=true elapsed_us=2304
+mip cut round=2 rows=1 nnz=10 old=3417.7780594318397 new=3424.8643370788664 accepted=true elapsed_us=2273
+mip root bound=3078.304441387394 fractional=26 iterations=64
+mip cut round=0 rows=21 nnz=572 old=3078.304441387394 new=3338.2023977521385 accepted=true elapsed_us=2011
+mip cut round=1 rows=2 nnz=19 old=3338.2023977521385 new=3389.8262248465103 accepted=true elapsed_us=2221
+mip cut round=2 rows=1 nnz=10 old=3389.8262248465103 new=3397.211220396004 accepted=true elapsed_us=2228
+mip cut round=3 rows=1 nnz=10 old=3397.211220396004 new=3397.3089885788904 accepted=false elapsed_us=2133
+mip root bound=3114.6449935195997 fractional=24 iterations=43
+mip cut round=0 rows=22 nnz=468 old=3114.6449935195997 new=3375.0336673342704 accepted=true elapsed_us=2043
+mip cut round=1 rows=4 nnz=27 old=3375.0336673342704 new=3427.5507856597324 accepted=true elapsed_us=2314
+mip cut round=2 rows=3 nnz=18 old=3427.5507856597324 new=3431.6157172417124 accepted=true elapsed_us=2218
+mip root bound=3102.270475659998 fractional=25 iterations=50

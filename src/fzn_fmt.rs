@@ -67,7 +67,7 @@ pub fn parse(src: &str) -> Result<CpModel> {
     let mut var_arrays: HashMap<String, Vec<usize>> = HashMap::new();
     let mut int_params: HashMap<String, i64> = HashMap::new();
     let mut constraints: Vec<CpConstraint> = Vec::new();
-    let mut objective = CpObjective::Satisfy;
+    let mut objective = None;
 
     // Strip `%` line comments and split by `;` statements!
     let mut cleaned = String::with_capacity(src.len());
@@ -82,11 +82,17 @@ pub fn parse(src: &str) -> Result<CpModel> {
         if stmt.is_empty() {
             continue;
         }
+        if objective.is_some() {
+            return Err("statement after solve".into());
+        }
         if let Some(rest) = stmt.strip_prefix("predicate ") {
             let _ = rest;
             continue;
         }
         if let Some(rest) = stmt.strip_prefix("int:") {
+            if !rest.contains('=') {
+                return Err("integer parameter needs a value".into());
+            }
             if let Some((lhs, rhs)) = rest.split_once('=') {
                 let name = strip_annotations(lhs).to_owned();
                 let val = rhs
@@ -99,6 +105,9 @@ pub fn parse(src: &str) -> Result<CpModel> {
         }
         if let Some(stripped) = stmt.strip_prefix("var ") {
             let after_var = stripped.trim();
+            if !after_var.contains(':') || after_var.contains('=') {
+                return Err(format!("unsupported variable declaration '{stmt}'"));
+            }
             if let Some((dom_part, name_part)) = after_var.split_once(':') {
                 let name_clean =
                     strip_annotations(name_part.split('=').next().unwrap_or(name_part));
@@ -115,8 +124,18 @@ pub fn parse(src: &str) -> Result<CpModel> {
                 } else if dom == "bool" {
                     (0, 1)
                 } else {
-                    (-1_000_000, 1_000_000)
+                    return Err(format!("unsupported FlatZinc domain {dom}"));
                 };
+                if name_clean.is_empty()
+                    || name_clean.starts_with('$')
+                    || var_map.contains_key(name_clean)
+                    || vlo <= -(1_i64 << 53)
+                    || vhi >= (1_i64 << 53)
+                {
+                    return Err(format!(
+                        "invalid or duplicate variable '{name_clean}' or out-of-range domain"
+                    ));
+                }
                 let id = names.len();
                 var_map.insert(name_clean.to_owned(), id);
                 names.push(name_clean.to_owned());
@@ -126,8 +145,20 @@ pub fn parse(src: &str) -> Result<CpModel> {
             continue;
         }
         if stmt.starts_with("array ") {
+            if !stmt.contains('=') {
+                return Err(format!("unsupported array declaration '{stmt}'"));
+            }
             if let Some((decl, rhs)) = stmt.split_once('=') {
-                let name = strip_annotations(decl.split(':').next_back().unwrap_or("")).to_owned();
+                let (kind, lhs) = decl.split_once(':').ok_or("missing array name")?;
+                let name = strip_annotations(lhs).to_owned();
+                let width: usize = kind
+                    .split_once("[1..")
+                    .and_then(|(_, s)| s.split_once(']'))
+                    .and_then(|(s, _)| s.parse().ok())
+                    .ok_or("expected a one-based array")?;
+                if parse_ident_list(rhs).len() != width {
+                    return Err("array length mismatch".into());
+                }
                 if decl.contains("of var") {
                     let idents = parse_ident_list(rhs);
                     let mut ids = Vec::with_capacity(idents.len());
@@ -140,18 +171,19 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     var_arrays.insert(name, ids);
                 } else if decl.contains("of int") {
                     int_arrays.insert(name, parse_int_list(rhs)?);
+                } else {
+                    return Err(format!("unsupported array type '{kind}'"));
                 }
             }
             continue;
         }
         if let Some(rest) = stmt.strip_prefix("constraint ") {
             let body = strip_annotations(rest);
-            let Some(lparen) = body.find('(') else {
-                continue;
-            };
-            let Some(rparen) = body.rfind(')') else {
-                continue;
-            };
+            let lparen = body.find('(').ok_or("missing constraint arguments")?;
+            let rparen = body
+                .strip_suffix(')')
+                .ok_or("unterminated constraint")?
+                .len();
             let cname = body[..lparen].trim();
             let args_str = &body[lparen + 1..rparen];
             // Split top-level comma-separated arguments (respecting `[...]`).
@@ -179,6 +211,38 @@ pub fn parse(src: &str) -> Result<CpModel> {
                 args.push(cur.trim().to_owned());
             }
 
+            // Scalar constants in comparisons have singleton domains.
+            // Intern them before borrowing the symbol table in resolvers.
+            if matches!(
+                cname,
+                "int_le"
+                    | "int_lt"
+                    | "int_ne"
+                    | "int_le_reif"
+                    | "int_eq_reif"
+                    | "int_max"
+                    | "int_min"
+            ) {
+                for arg in args.iter_mut().take(2) {
+                    if let Some(v) = int_params
+                        .get(arg)
+                        .copied()
+                        .or_else(|| arg.parse::<i64>().ok())
+                    {
+                        if v.unsigned_abs() >= 1_u64 << 53 {
+                            return Err("constant outside supported range".into());
+                        }
+                        let key = format!("$constant{v}");
+                        if !var_map.contains_key(&key) {
+                            var_map.insert(key.clone(), names.len());
+                            names.push(key.clone());
+                            lo.push(v);
+                            hi.push(v);
+                        }
+                        *arg = key;
+                    }
+                }
+            }
             let resolve_ints = |a: &str| -> Result<Vec<i64>> {
                 if a.starts_with('[') {
                     parse_int_list(a)
@@ -215,7 +279,48 @@ pub fn parse(src: &str) -> Result<CpModel> {
                 }
             };
 
+            // Use private Boolean selectors to express disjunctions. The CP
+            // engine's ReifLinearLe is a one-way implication, not equivalence.
+            let mut selector = || {
+                let id = names.len();
+                names.push(format!("$aux{id}"));
+                lo.push(0);
+                hi.push(1);
+                id
+            };
+            if matches!(cname, "int_lin_le" | "int_lin_eq" | "int_lin_le_reif") && args.len() >= 3 {
+                let cs = resolve_ints(&args[0])?;
+                if cs.len() != resolve_vars(&args[1])?.len()
+                    || cs.contains(&i64::MIN)
+                    || resolve_int(&args[2])? == i64::MIN
+                {
+                    return Err("invalid linear constraint dimensions or integer range".into());
+                }
+            }
             match cname {
+                "int_eq" | "bool_eq" if args.len() == 2 => {
+                    let mut terms = Vec::new();
+                    let mut rhs = 0_i64;
+                    for (arg, sign) in args.iter().zip([1_i64, -1]) {
+                        if let Some(&v) = var_map.get(arg) {
+                            terms.push((v, sign));
+                        } else {
+                            let value = match arg.as_str() {
+                                "true" => 1,
+                                "false" => 0,
+                                _ => resolve_int(arg)?,
+                            };
+                            rhs = rhs
+                                .checked_sub(value.checked_mul(sign).ok_or("equality overflow")?)
+                                .ok_or("equality overflow")?;
+                        }
+                    }
+                    constraints.push(CpConstraint::LinearLe(terms.clone(), rhs));
+                    constraints.push(CpConstraint::LinearLe(
+                        terms.into_iter().map(|(v, a)| (v, -a)).collect(),
+                        rhs.checked_neg().ok_or("equality overflow")?,
+                    ));
+                }
                 "int_lin_le" if args.len() == 3 => {
                     let cs = resolve_ints(&args[0])?;
                     let vs = resolve_vars(&args[1])?;
@@ -270,6 +375,13 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     let durs = resolve_ints(&args[1])?;
                     let dems = resolve_ints(&args[2])?;
                     let cap = resolve_int(&args[3])?;
+                    if starts.len() != durs.len()
+                        || starts.len() != dems.len()
+                        || durs.iter().chain(&dems).any(|&v| v < 0)
+                        || cap < 0
+                    {
+                        return Err("cumulative dimensions".into());
+                    }
                     constraints.push(CpConstraint::Cumulative {
                         starts,
                         durs,
@@ -280,6 +392,13 @@ pub fn parse(src: &str) -> Result<CpModel> {
                 "fzn_disjunctive" | "disjunctive" | "fzn_disjunctive_strict" if args.len() == 2 => {
                     let starts = resolve_vars(&args[0])?;
                     let durs = resolve_ints(&args[1])?;
+                    if starts.len() != durs.len()
+                        || durs
+                            .iter()
+                            .any(|&v| v < 0 || (cname == "fzn_disjunctive_strict" && v == 0))
+                    {
+                        return Err("disjunctive dimensions".into());
+                    }
                     constraints.push(CpConstraint::Disjunctive { starts, durs });
                 }
                 "fzn_circuit" | "circuit" if args.len() == 1 => {
@@ -321,6 +440,13 @@ pub fn parse(src: &str) -> Result<CpModel> {
                         .get(&args[3])
                         .ok_or_else(|| format!("unknown reif var '{}'", args[3]))?;
                     let terms: Vec<(usize, i64)> = vs.into_iter().zip(cs).collect();
+                    let off = selector();
+                    constraints.push(CpConstraint::BoolClause(vec![b, off], vec![]));
+                    constraints.push(CpConstraint::ReifLinearLe(
+                        off,
+                        terms.iter().map(|&(v, a)| (v, -a)).collect(),
+                        !rhs,
+                    ));
                     constraints.push(CpConstraint::ReifLinearLe(b, terms, rhs));
                 }
                 "int_le_reif" if args.len() == 3 => {
@@ -333,6 +459,9 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     let b = *var_map
                         .get(&args[2])
                         .ok_or_else(|| format!("unknown reif var '{}'", args[2]))?;
+                    let off = selector();
+                    constraints.push(CpConstraint::BoolClause(vec![b, off], vec![]));
+                    constraints.push(CpConstraint::ReifLinearLe(off, vec![(c, 1), (a, -1)], -1));
                     constraints.push(CpConstraint::ReifLinearLe(b, vec![(a, 1), (c, -1)], 0));
                 }
                 "int_eq_reif" if args.len() == 3 => {
@@ -347,6 +476,11 @@ pub fn parse(src: &str) -> Result<CpModel> {
                         .ok_or_else(|| format!("unknown reif var '{}'", args[2]))?;
                     constraints.push(CpConstraint::ReifLinearLe(b, vec![(a, 1), (c, -1)], 0));
                     constraints.push(CpConstraint::ReifLinearLe(b, vec![(c, 1), (a, -1)], 0));
+                    let lt = selector();
+                    let gt = selector();
+                    constraints.push(CpConstraint::BoolClause(vec![b, lt, gt], vec![]));
+                    constraints.push(CpConstraint::ReifLinearLe(lt, vec![(a, 1), (c, -1)], -1));
+                    constraints.push(CpConstraint::ReifLinearLe(gt, vec![(c, 1), (a, -1)], -1));
                 }
                 "array_int_element" if args.len() == 3 => {
                     let idx_v = *var_map
@@ -371,7 +505,10 @@ pub fn parse(src: &str) -> Result<CpModel> {
                 "fzn_table_int" | "table_int" if args.len() == 2 => {
                     let vs = resolve_vars(&args[0])?;
                     let flat = resolve_ints(&args[1])?;
-                    let k = vs.len().max(1);
+                    let k = vs.len();
+                    if k == 0 || !flat.len().is_multiple_of(k) {
+                        return Err("malformed FlatZinc table".into());
+                    }
                     let tuples: Vec<Vec<i64>> = flat.chunks(k).map(|c| c.to_vec()).collect();
                     constraints.push(CpConstraint::Table(vs, tuples));
                 }
@@ -397,32 +534,22 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     constraints.push(CpConstraint::DiffLe(a, b, 0));
                     constraints.push(CpConstraint::DiffLe(b, a, 0));
                 }
-                "int_max" if args.len() == 3 => {
-                    let a = *var_map
-                        .get(&args[0])
-                        .ok_or_else(|| format!("unknown var '{}'", args[0]))?;
-                    let b = *var_map
-                        .get(&args[1])
-                        .ok_or_else(|| format!("unknown var '{}'", args[1]))?;
-                    let c = *var_map
-                        .get(&args[2])
-                        .ok_or_else(|| format!("unknown var '{}'", args[2]))?;
-                    // c >= a and c >= b (exact lower half + exact disjunction when optimizing!)
-                    constraints.push(CpConstraint::DiffLe(a, c, 0));
-                    constraints.push(CpConstraint::DiffLe(b, c, 0));
-                }
-                "int_min" if args.len() == 3 => {
-                    let a = *var_map
-                        .get(&args[0])
-                        .ok_or_else(|| format!("unknown var '{}'", args[0]))?;
-                    let b = *var_map
-                        .get(&args[1])
-                        .ok_or_else(|| format!("unknown var '{}'", args[1]))?;
-                    let c = *var_map
-                        .get(&args[2])
-                        .ok_or_else(|| format!("unknown var '{}'", args[2]))?;
-                    constraints.push(CpConstraint::DiffLe(c, a, 0));
-                    constraints.push(CpConstraint::DiffLe(c, b, 0));
+                "int_max" | "int_min" if args.len() == 3 => {
+                    let &c = var_map.get(&args[2]).ok_or("unknown extremum result")?;
+                    let mut chosen = Vec::new();
+                    for arg in &args[..2] {
+                        let &v = var_map.get(arg).ok_or("unknown extremum operand")?;
+                        let (u, w) = if cname == "int_max" { (v, c) } else { (c, v) };
+                        constraints.push(CpConstraint::DiffLe(u, w, 0));
+                        let pick = selector();
+                        chosen.push(pick);
+                        constraints.push(CpConstraint::ReifLinearLe(
+                            pick,
+                            vec![(w, 1), (u, -1)],
+                            0,
+                        ));
+                    }
+                    constraints.push(CpConstraint::BoolClause(chosen, vec![]));
                 }
                 "set_in" if args.len() == 2 => {
                     let v = *var_map
@@ -434,7 +561,10 @@ pub fn parse(src: &str) -> Result<CpModel> {
                             a.trim().parse().map_err(|_| format!("bad set lo '{a}'"))?;
                         let hi_s: i64 =
                             b.trim().parse().map_err(|_| format!("bad set hi '{b}'"))?;
-                        (lo_s..=hi_s).collect()
+                        // Keep interval membership compact, even on huge domains.
+                        lo[v] = lo[v].max(lo_s);
+                        hi[v] = hi[v].min(hi_s);
+                        continue;
                     } else {
                         parse_int_list(&format!("[{set_str}]"))?
                     };
@@ -445,6 +575,9 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     let y = resolve_vars(&args[1])?;
                     let dx = resolve_ints(&args[2])?;
                     let dy = resolve_ints(&args[3])?;
+                    if x.len() != y.len() || x.len() != dx.len() || x.len() != dy.len() {
+                        return Err("diffn dimensions".into());
+                    }
                     constraints.push(CpConstraint::Diffn { x, y, dx, dy });
                 }
                 "fzn_lex_lesseq_int" | "lex_lesseq_int" if args.len() == 2 => {
@@ -466,7 +599,7 @@ pub fn parse(src: &str) -> Result<CpModel> {
                     let symbols = resolve_int(&args[2])? as usize;
                     let trans: Vec<usize> = resolve_ints(&args[3])?
                         .into_iter()
-                        .map(|v| v.max(0) as usize)
+                        .map(|v| v as usize)
                         .collect();
                     let init = resolve_int(&args[4])? as usize;
                     let acc_str = args[5].trim().trim_start_matches('{').trim_end_matches('}');
@@ -475,13 +608,25 @@ pub fn parse(src: &str) -> Result<CpModel> {
                             a.trim().parse().map_err(|_| format!("bad acc lo '{a}'"))?;
                         let hi_s: usize =
                             b.trim().parse().map_err(|_| format!("bad acc hi '{b}'"))?;
+                        if hi_s > states || states > trans.len() || lo_s == 0 {
+                            return Err("invalid accepting state".into());
+                        }
                         (lo_s..=hi_s).collect()
                     } else {
                         parse_int_list(&format!("[{acc_str}]"))?
                             .into_iter()
-                            .map(|v| v.max(0) as usize)
+                            .map(|v| v as usize)
                             .collect()
                     };
+                    if states == 0
+                        || symbols == 0
+                        || states.checked_mul(symbols) != Some(trans.len())
+                        || !(1..=states).contains(&init)
+                        || accept.contains(&0)
+                        || trans.iter().chain(&accept).any(|&v| v > states)
+                    {
+                        return Err("invalid automaton dimensions or state".into());
+                    }
                     constraints.push(CpConstraint::Regular {
                         vars,
                         states,
@@ -491,27 +636,32 @@ pub fn parse(src: &str) -> Result<CpModel> {
                         accept,
                     });
                 }
-                _ => {}
+                _ => {
+                    return Err(format!(
+                        "unsupported FlatZinc constraint {cname}/{}",
+                        args.len()
+                    ));
+                }
             }
             continue;
         }
         if let Some(rest) = stmt.strip_prefix("solve ") {
-            let clean = strip_annotations(rest);
-            let toks: Vec<&str> = clean.split_whitespace().collect();
-            if toks.len() >= 2 && toks[0] == "minimize" {
-                if let Some(&vid) = var_map.get(toks[1]) {
-                    objective = CpObjective::MinimizeVar(vid);
-                }
-            } else if toks.len() >= 2 && toks[0] == "maximize" {
-                if let Some(&vid) = var_map.get(toks[1]) {
-                    objective = CpObjective::MaximizeVar(vid);
-                }
-            } else {
-                objective = CpObjective::Satisfy;
-            }
+            let toks: Vec<_> = rest.split_whitespace().collect();
+            objective = Some(match toks.as_slice() {
+                ["satisfy"] => CpObjective::Satisfy,
+                ["minimize", name] => CpObjective::MinimizeVar(
+                    *var_map.get(*name).ok_or("unknown minimization variable")?,
+                ),
+                ["maximize", name] => CpObjective::MaximizeVar(
+                    *var_map.get(*name).ok_or("unknown maximization variable")?,
+                ),
+                _ => return Err(format!("unsupported solve directive '{rest}'")),
+            });
+            continue;
         }
+        return Err(format!("unsupported FlatZinc statement '{stmt}'"));
     }
-
+    let objective = objective.ok_or("missing FlatZinc solve directive")?;
     Ok(CpModel {
         names,
         lo,
@@ -526,7 +676,9 @@ pub fn solve(model: &CpModel, time_limit: Option<Duration>) -> Solution {
     let sol = solve_cp_portfolio(model, time_limit, 0);
     let mut decisions = BTreeMap::new();
     for (name, &val) in model.names.iter().zip(&sol.values) {
-        decisions.insert(name.clone(), val as f64);
+        if !name.starts_with('$') {
+            decisions.insert(name.clone(), val as f64);
+        }
     }
     let objectives = sol.objective.map_or_else(Vec::new, |v| vec![v as f64]);
     Solution {

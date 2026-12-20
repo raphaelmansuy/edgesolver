@@ -12,7 +12,7 @@
 //! - Adaptive barrier update + fraction-to-the-boundary + L1 exact-merit backtracking line search!
 use super::{
     nlp::{ConKind, extract_smooth_constraints, reverse_ad_into},
-    sparse_ldl::SymbolicLdl,
+    sparse_ldl::{Refinement, SymbolicLdl},
     *,
 };
 use crate::model::{Id, Op, OpCode};
@@ -1250,6 +1250,7 @@ pub(crate) fn solve_sparse_ipopt_nlp(
     let mut kkt_entries: Vec<(usize, usize, f64)> = Vec::with_capacity(kkt_pat.len() + kkt_n);
     let mut kkt_rhs = vec![0.0f64; kkt_n];
     let mut kkt_sol = vec![0.0f64; kkt_n];
+    let mut refinement = Refinement::default();
     let mut kkt_work = vec![0.0f64; kkt_n];
     let mut diag_reg = vec![0.0f64; kkt_n];
     let mut x_trial = vec![0.0f64; n_tot];
@@ -1769,7 +1770,15 @@ pub(crate) fn solve_sparse_ipopt_nlp(
         }
 
         // Solve exact KKT system in O(nnz(L))!
-        sym_kkt.solve(&num_kkt, &kkt_rhs, &mut kkt_sol, &mut kkt_work);
+        refinement.solve(
+            &sym_kkt,
+            &num_kkt,
+            &kkt_entries,
+            &diag_reg,
+            &kkt_rhs,
+            &mut kkt_sol,
+            &mut kkt_work,
+        );
         let dx = &kkt_sol[..n_tot];
         let dlam = &kkt_sol[n_tot..];
 
@@ -1903,7 +1912,15 @@ pub(crate) fn solve_sparse_ipopt_nlp(
                         for i in 0..m_con {
                             soc_rhs[n_tot + i] = -(alpha * c_val[i] + c_trial_vec[i]);
                         }
-                        sym_kkt.solve(&num_kkt, &soc_rhs, &mut soc_sol, &mut kkt_work);
+                        refinement.solve(
+                            &sym_kkt,
+                            &num_kkt,
+                            &kkt_entries,
+                            &diag_reg,
+                            &soc_rhs,
+                            &mut soc_sol,
+                            &mut kkt_work,
+                        );
                         let dx_soc = &soc_sol[..n_tot];
                         let mut a_soc = 1.0f64;
                         for j in 0..n_tot {

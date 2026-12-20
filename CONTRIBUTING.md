@@ -29,7 +29,7 @@ cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets
 # 3. Run the full release test suite (235+ unit, integration, and doc tests)
 cargo test --locked --release
 
-# 4. (Optional) Build C-ABI and test zero-copy Python NumPy CSR bindings
+# 4. (Optional) Build C-ABI and test native Python NumPy CSR bindings
 cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
 PYTHONPATH=python python3 -c "import edgesolver; print(edgesolver.__file__)"
 ```

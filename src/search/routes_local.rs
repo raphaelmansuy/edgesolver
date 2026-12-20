@@ -72,8 +72,39 @@ struct Route {
     path: Vec<usize>,
     load: i32,
 }
+// Each ordered pair scan depends only on its two route paths. Compare
+// complete paths (not hashes) so a collision cannot suppress a move.
+#[derive(Default)]
+struct Scans {
+    paths: Vec<Vec<usize>>,
+    scanned: Vec<usize>,
+    changed: Vec<usize>,
+    epoch: usize,
+}
+impl Scans {
+    fn refresh(&mut self, routes: &[Route]) {
+        self.epoch += 1;
+        self.paths.resize_with(routes.len(), Vec::new);
+        self.scanned.resize(routes.len(), 0);
+        self.changed.resize(routes.len(), 0);
+        for (i, r) in routes.iter().enumerate() {
+            if self.paths[i] != r.path {
+                self.paths[i].clone_from(&r.path);
+                self.changed[i] = self.epoch;
+            }
+        }
+    }
+    fn current(&self, i: usize, k: usize) -> bool {
+        self.scanned[i] >= self.changed[i].max(self.changed[k])
+    }
+}
+
+type Insertion = [(i32, usize); 3];
+
 #[derive(Default)]
 struct Plan {
+    scans: Scans,
+    insertions: [Vec<Insertion>; 2],
     routes: Vec<Route>,
     cost: i64,
     scratch: Vec<usize>,
@@ -193,6 +224,7 @@ impl Plan {
     // First improvement. Intra-route reversals, relocation, exchange and
     // inter-route 2-opt*. Rejected moves change no state and allocate nothing.
     fn improve(&mut self, d: &Data) -> bool {
+        self.scans.refresh(&self.routes);
         for i in 0..self.routes.len() {
             let a = &self.routes[i].path;
             for j in 1..a.len() - 1 {
@@ -208,7 +240,7 @@ impl Plan {
                 }
             }
             for k in 0..self.routes.len() {
-                if i == k {
+                if i == k || self.scans.current(i, k) {
                     continue;
                 }
                 let b = &self.routes[k].path;
@@ -280,6 +312,7 @@ impl Plan {
                     }
                 }
             }
+            self.scans.scanned[i] = self.scans.epoch;
         }
         // Vidal (2022) L1-cache integer SWAP* across route pairs once local 1-moves settle!
         let rlen = self.routes.len();
@@ -307,8 +340,8 @@ impl Plan {
         let (la, lb) = (self.routes[i].load, self.routes[k].load);
 
         // Top-3 insertion costs (add_cost, ins_idx in 1..dst.len()) of src nodes into dst.
-        let top3 = |src: &[usize], dst: &[usize]| -> Vec<[(i32, usize); 3]> {
-            let mut out = Vec::with_capacity(src.len() - 2);
+        let top3 = |src: &[usize], dst: &[usize], out: &mut Vec<Insertion>| {
+            out.clear();
             for &v in &src[1..src.len() - 1] {
                 let mut best = [(i32::MAX / 4, 0usize); 3];
                 for pos in 1..dst.len() {
@@ -326,11 +359,10 @@ impl Plan {
                 }
                 out.push(best);
             }
-            out
         };
-
-        let top_a_in_b = top3(a, b);
-        let top_b_in_a = top3(b, a);
+        let [top_a_in_b, top_b_in_a] = &mut self.insertions;
+        top3(a, b, top_a_in_b);
+        top3(b, a, top_b_in_a);
 
         let mut best_mv: Option<(usize, usize, usize, usize, i32)> = None; // (ja, lb_idx, ins_a, ins_b, delta)
         for j in 1..la_n - 1 {
@@ -508,7 +540,12 @@ pub(super) fn search(run: &mut Run<'_>, metric: &Metric<'_>) -> Result<bool> {
             0
         };
         // Exact Dantzig-Wolfe Column Generation + ng-route + RCC + Branch-Price-and-Cut lower bound!
-        if d.n <= 140 && run.opt.seed % 4 <= 1 {
+        // Charge optional pricing to the same deadline as primal search.
+        let remaining = run
+            .opt
+            .time_limit
+            .map_or(Duration::MAX, |t| t.saturating_sub(run.clock.elapsed()));
+        if d.n <= 140 && run.opt.seed % 4 <= 1 && remaining >= Duration::from_millis(5) {
             let seed_routes: Vec<Vec<usize>> = best
                 .routes
                 .iter()
@@ -528,7 +565,7 @@ pub(super) fn search(run: &mut Run<'_>, metric: &Metric<'_>) -> Result<bool> {
                     d.cap,
                     ub_u32,
                     &seed_routes,
-                    Duration::from_millis(900),
+                    remaining.min(Duration::from_millis(900)),
                 ) {
                     lb = lb.max(bpc_lb);
                     run.nodes += bpc_nodes;
@@ -539,7 +576,7 @@ pub(super) fn search(run: &mut Run<'_>, metric: &Metric<'_>) -> Result<bool> {
                 &d.demand,
                 d.cap,
                 &seed_routes,
-                Duration::from_millis(450),
+                remaining.min(Duration::from_millis(450)),
             ) {
                 lb = lb.max(cg_lb);
             }

@@ -11,5 +11,5 @@ metal = "0.33"
 objc = "0.2"
 
 [dependencies]
-edgesolver = { path = "../.." }
+edgesolver = { path = "../..", default-features = false }
 serde_json = "1"

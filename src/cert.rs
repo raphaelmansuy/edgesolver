@@ -1,12 +1,6 @@
-//! Independent Machine-Checkable Proof Certificates for Optimization & Logic:
-//!   1. **VIPR 1.0 MILP Proof Certificates (`ViprCertificate`)**:
-//!      Emits standard VIPR-format dual-bound & branching optimality certificates AND runs an
-//!      independent exact verifier checking primal feasibility, exact linear-combination dual
-//!      lower bounds (`y^T A x >= y^T b`), and B&B disjunctive split coverage (`x_j <= k` OR `x_j >= k+1`)!
-//!   2. **DRAT SAT/CDCL Refutation Certificates (`DratCertificate`)**:
-//!      Emits standard DIMACS DRAT proof text AND includes an independent Reverse Unit Propagation
-//!      (RUP) checker proving every derived clause and final empty clause `0` is a 100% sound
-//!      logical consequence of the original CNF formula!
+//! Numerical MILP certificate candidates, checked rational VIPR export and SAT RUP verification.
+#[cfg(feature = "vipr")]
+mod vipr;
 use crate::search::lp::LinearProgram;
 
 /// A single certified leaf proof inside a VIPR-style MILP Branch-and-Bound tree!
@@ -20,7 +14,7 @@ pub struct ViprLeaf {
     pub certified_lb: f64,
 }
 
-/// Complete VIPR 1.0-compatible MILP Optimality / Lower-Bound Certificate!
+/// Numerical certificate candidate. Use the model-aware exporter for exact replay.
 #[derive(Clone, Debug)]
 pub struct ViprCertificate {
     pub num_vars: usize,
@@ -56,60 +50,41 @@ impl ViprCertificate {
         }
     }
 
-    /// Export certificate in standard human- and machine-readable VIPR 1.0 ASCII text format!
-    pub fn to_vipr_string(&self) -> String {
-        let mut out = String::new();
-        out.push_str("VER 1.0\n");
-        out.push_str(&format!("VAR {}\n", self.num_vars));
-        out.push_str(&format!("CON {} 0\n", self.num_cons));
-        out.push_str(&format!(
-            "RTP range {:.12} {:.12}\n",
-            self.claimed_lb, self.claimed_ub
-        ));
-        if let Some(ref x) = self.primal_x {
-            let nz: Vec<(usize, f64)> = x
-                .iter()
-                .enumerate()
-                .filter(|&(_, &v)| v.abs() > 1e-12)
-                .map(|(j, &v)| (j, v))
-                .collect();
-            out.push_str("SOL 1\n");
-            out.push_str(&format!("best {}", nz.len()));
-            for (j, v) in nz {
-                out.push_str(&format!(" {j} {v:.12}"));
-            }
-            out.push('\n');
-        } else {
-            out.push_str("SOL 0\n");
-        }
-        out.push_str(&format!("DER {}\n", self.leaves.len()));
-        for (idx, leaf) in self.leaves.iter().enumerate() {
-            let nz_y: Vec<(usize, f64)> = leaf
-                .dual_y
-                .iter()
-                .enumerate()
-                .filter(|&(_, &v)| v.abs() > 1e-12)
-                .map(|(i, &v)| (i, v))
-                .collect();
-            out.push_str(&format!(
-                "leaf_{idx} G {:.12} {{ lin {}",
-                leaf.certified_lb,
-                nz_y.len()
-            ));
-            for (i, v) in nz_y {
-                out.push_str(&format!(" {i} {v:.12}"));
-            }
-            out.push_str(" } -1\n");
-        }
-        out
+    /// Emit a complete proof for the parsed minimization model.
+    /// The model is required to validate the witness and reconstruct each derivation.
+    pub fn to_vipr_string(&self, lp: &LinearProgram) -> Result<String, String> {
+        self.export_vipr(lp, false)
     }
 
-    /// Independent zero-trust verifier checking:
+    /// Pass maximize=true when the parser negated a maximization objective.
+    pub fn export_vipr(&self, lp: &LinearProgram, maximize: bool) -> Result<String, String> {
+        #[cfg(feature = "vipr")]
+        {
+            self.verify(lp, 1e-7)?;
+            vipr::export(self, lp, maximize)
+        }
+        #[cfg(not(feature = "vipr"))]
+        {
+            let _ = (lp, maximize);
+            Err("enable the vipr feature for rational proof export".into())
+        }
+    }
+
+    /// Numerical screening with user-supplied tolerance. Checks the following.
     /// 1. Primal solution `primal_x` (if present) satisfies ALL variable bounds, integrality,
     ///    and linear constraints `lc <= A x <= uc` to `tol`, with `c0 + c^T x <= claimed_ub + tol`.
-    /// 2. Every leaf's dual multipliers `dual_y` independently certify a mathematically sound
+    /// 2. Every leaf has a numerical
     ///    Neumaier–Shcherbina lower bound `>= claimed_lb - tol` on that leaf's tightened bounds!
     pub fn verify(&self, lp: &LinearProgram, tol: f64) -> Result<(), String> {
+        if !tol.is_finite()
+            || tol < 0.
+            || !self.claimed_lb.is_finite()
+            || self.claimed_ub.is_nan()
+            || self.claimed_ub == f64::NEG_INFINITY
+            || self.primal_x.is_some() != self.claimed_ub.is_finite()
+        {
+            return Err("invalid VIPR bounds, witness or tolerance".into());
+        }
         if self.num_vars != lp.num_vars || self.num_cons != lp.num_cons {
             return Err("VIPR dimensions mismatch LP".to_owned());
         }
@@ -131,14 +106,15 @@ impl ViprCertificate {
                 for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
                     act += lp.row_val[k] * x[lp.col_idx[k]];
                 }
-                if act < lp.lc[i] - tol * (1.0 + lp.lc[i].abs().min(1e9))
+                if !act.is_finite()
+                    || act < lp.lc[i] - tol * (1.0 + lp.lc[i].abs().min(1e9))
                     || act > lp.uc[i] + tol * (1.0 + lp.uc[i].abs().min(1e9))
                 {
                     return Err(format!("VIPR constraint violation on row {i}"));
                 }
             }
             let obj = lp.c0 + lp.c.iter().zip(x).map(|(&c, &v)| c * v).sum::<f64>();
-            if (obj - self.claimed_ub).abs() > tol * (1.0 + obj.abs()) {
+            if !obj.is_finite() || (obj - self.claimed_ub).abs() > tol * (1.0 + obj.abs()) {
                 return Err(format!(
                     "VIPR claimed_ub {} != verified obj {}",
                     self.claimed_ub, obj
@@ -150,14 +126,21 @@ impl ViprCertificate {
             return Err("VIPR certificate has zero leaves".to_owned());
         }
         for (idx, leaf) in self.leaves.iter().enumerate() {
-            if leaf.dual_y.len() != lp.num_cons {
+            if leaf.dual_y.len() != lp.num_cons
+                || leaf.dual_y.iter().any(|v| !v.is_finite())
+                || leaf.certified_lb.is_nan()
+            {
                 return Err(format!("VIPR leaf {idx} dual_y length mismatch"));
             }
             let mut lx = lp.lx.clone();
             let mut ux = lp.ux.clone();
             for &(v, is_lo, bnd) in &leaf.assumptions {
-                if v >= lp.num_vars {
-                    return Err(format!("VIPR leaf {idx} assumption var out of range"));
+                if v >= lp.num_vars
+                    || !lp.is_int[v]
+                    || bnd.fract() != 0.
+                    || bnd.abs() >= (1_u64 << 53) as f64
+                {
+                    return Err(format!("VIPR leaf {idx} invalid integer split"));
                 }
                 if is_lo {
                     lx[v] = lx[v].max(bnd);
@@ -170,7 +153,9 @@ impl ViprCertificate {
             } else {
                 lp.safe_dual_bound(&leaf.dual_y, &lx, &ux)
             };
-            if verified_lb < self.claimed_lb - tol * (1.0 + self.claimed_lb.abs()) {
+            if verified_lb.is_nan()
+                || verified_lb < self.claimed_lb - tol * (1.0 + self.claimed_lb.abs())
+            {
                 return Err(format!(
                     "VIPR leaf {idx} failed dual verification: verified {verified_lb} < claimed {}",
                     self.claimed_lb

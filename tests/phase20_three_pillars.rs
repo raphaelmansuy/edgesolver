@@ -117,7 +117,15 @@ fn pillar2_deterministic_work_epoch_parallel_bc_bit_identical() {
         vec![],
         triplets,
     );
+    // The direct packing solver closes this instance without branching.
+    // An equivalent finite lower side forces the general B&C dispatcher.
+    let direct = mip::solve_mip(&lp, true, 42, None, 200);
+    assert_eq!(direct.nodes, 0);
+    assert_eq!(direct.primal_obj, direct.dual_bound);
+    let mut lp = lp;
+    lp.lc[0] = 0.0;
     let r1 = mip::solve_mip(&lp, true, 42, None, 200);
+    assert!(r1.dual_bound <= direct.primal_obj && direct.primal_obj <= r1.primal_obj);
     let r2 = mip::solve_mip(&lp, true, 42, None, 200);
     assert!(
         r1.nodes > 16,
