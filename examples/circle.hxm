@@ -1,0 +1,10 @@
+function input() {
+    x = {0, 6, 1, 4};
+    y = {0, 0, 2, 1};
+}
+function model() {
+    a <- float(0, 6);
+    b <- float(0, 2);
+    worst <- max[i in 0..3](pow(a-x[i], 2) + pow(b-y[i], 2));
+    minimize sqrt(worst);
+}

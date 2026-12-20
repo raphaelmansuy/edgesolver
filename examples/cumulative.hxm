@@ -1,0 +1,25 @@
+// Select orders under a load limit. The manifest records cumulative
+// weight and revenue at each accepted order in input order.
+use io;
+function input() {
+    local f = io.openRead(inFileName);
+    n = f.readInt();
+    mass[i in 0...n] = f.readInt();
+    revenue[i in 0...n] = f.readInt();
+    capacity = f.readInt();
+}
+function model() {
+    take[i in 0...n] <- bool();
+    constraint sum[i in 0...n](take[i] * mass[i]) <= capacity;
+    maximize sum[i in 0...n](take[i] * revenue[i]);
+}
+function output() {
+    if (solFileName == nil) return;
+    local weight = array(0...n, (i,w) => w + take[i].value * mass[i], 0);
+    local profit = array(0...n, (i,p) => p + take[i].value * revenue[i], 0);
+    with (out = io.openWrite(solFileName)) {
+        out.println("order weight revenue");
+        for [i in 0...n : take[i].value == 1]
+            out.println(i, " ", weight[i], " ", profit[i]);
+    }
+}

@@ -1,0 +1,512 @@
+//! Standard free-format MPS parser for LP and MILP benchmarks.
+//! Supports NAME, OBJSENSE, ROWS (N/E/L/G), COLUMNS (with INTORG/INTEND markers),
+//! RHS, RANGES, BOUNDS (LO/UP/FX/FR/MI/PL/BV/LI/UI), and ENDATA.
+use crate::{
+    Result,
+    search::{
+        Status,
+        lp::{LinearProgram, make_deadline},
+        mip::solve_mip,
+    },
+};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Obj,
+    Eq,
+    Le,
+    Ge,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MpsSolution {
+    pub name: String,
+    pub status: Status,
+    pub objective: Option<f64>,
+    pub dual_bound: Option<f64>,
+    pub gap: Option<f64>,
+    pub violation: f64,
+    pub method: &'static str,
+    pub vars: usize,
+    pub constraints: usize,
+    pub nodes: u64,
+    pub lp_iters: u64,
+    pub fj_moves: u64,
+    pub decisions: BTreeMap<String, f64>,
+}
+
+pub struct ParsedMps {
+    pub name: String,
+    pub maximize: bool,
+    pub integer_obj: bool,
+    pub lp: LinearProgram,
+}
+
+/// Parse an MPS file into a `LinearProgram` (internal minimization sense).
+pub fn parse(src: &str) -> Result<ParsedMps> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Sec {
+        None,
+        ObjSense,
+        Rows,
+        Columns,
+        Rhs,
+        Ranges,
+        Bounds,
+    }
+
+    let mut name = String::from("unnamed");
+    let mut maximize = false;
+    let mut sec = Sec::None;
+
+    let mut obj_row: Option<String> = None;
+    let mut row_map: HashMap<String, usize> = HashMap::new();
+    let mut row_kind: Vec<RowKind> = Vec::new();
+
+    let mut col_map: HashMap<String, usize> = HashMap::new();
+    let mut col_names: Vec<String> = Vec::new();
+    let mut col_int: Vec<bool> = Vec::new();
+    let mut col_obj: Vec<f64> = Vec::new();
+    let mut triplets: Vec<(usize, usize, f64)> = Vec::new();
+
+    let mut rhs_name: Option<String> = None;
+    let mut rhs: Vec<f64> = Vec::new();
+
+    let mut range_name: Option<String> = None;
+    let mut ranges: Vec<Option<f64>> = Vec::new();
+
+    let mut bound_name: Option<String> = None;
+    let mut lx: Vec<f64> = Vec::new();
+    let mut ux: Vec<f64> = Vec::new();
+    let mut bound_set: Vec<bool> = Vec::new();
+
+    let mut in_int_block = false;
+
+    for (line_no, raw) in src.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('*') {
+            continue;
+        }
+        // Section header starts in column 0 without leading whitespace.
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            let mut parts = line.split_whitespace();
+            let head = parts.next().unwrap_or("");
+            match head {
+                "NAME" => {
+                    if let Some(n) = parts.next() {
+                        name = n.to_string();
+                    }
+                    sec = Sec::None;
+                }
+                "OBJSENSE" => sec = Sec::ObjSense,
+                "ROWS" => sec = Sec::Rows,
+                "COLUMNS" => {
+                    sec = Sec::Columns;
+                    rhs.resize(row_kind.len(), 0.0);
+                    ranges.resize(row_kind.len(), None);
+                }
+                "RHS" => sec = Sec::Rhs,
+                "RANGES" => sec = Sec::Ranges,
+                "BOUNDS" => {
+                    sec = Sec::Bounds;
+                    lx.resize(col_names.len(), 0.0);
+                    ux.resize(col_names.len(), f64::INFINITY);
+                    bound_set.resize(col_names.len(), false);
+                }
+                "ENDATA" => break,
+                _ => {
+                    if head.eq_ignore_ascii_case("MAX") || head.eq_ignore_ascii_case("MAXIMIZE") {
+                        maximize = true;
+                    } else if head.eq_ignore_ascii_case("MIN")
+                        || head.eq_ignore_ascii_case("MINIMIZE")
+                    {
+                        maximize = false;
+                    } else {
+                        return Err(format!("MPS line {}: unknown section {head}", line_no + 1));
+                    }
+                }
+            }
+            continue;
+        }
+
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.is_empty() {
+            continue;
+        }
+        match sec {
+            Sec::ObjSense => {
+                if tokens[0].eq_ignore_ascii_case("MAX")
+                    || tokens[0].eq_ignore_ascii_case("MAXIMIZE")
+                {
+                    maximize = true;
+                } else if tokens[0].eq_ignore_ascii_case("MIN")
+                    || tokens[0].eq_ignore_ascii_case("MINIMIZE")
+                {
+                    maximize = false;
+                }
+            }
+            Sec::Rows => {
+                if tokens.len() < 2 {
+                    return Err(format!("MPS line {}: invalid ROW", line_no + 1));
+                }
+                let kind = match tokens[0] {
+                    "N" => RowKind::Obj,
+                    "E" => RowKind::Eq,
+                    "L" => RowKind::Le,
+                    "G" => RowKind::Ge,
+                    other => {
+                        return Err(format!(
+                            "MPS line {}: unknown row type {other}",
+                            line_no + 1
+                        ));
+                    }
+                };
+                if kind == RowKind::Obj {
+                    if obj_row.is_none() {
+                        obj_row = Some(tokens[1].to_string());
+                    }
+                } else {
+                    let id = row_kind.len();
+                    row_map.insert(tokens[1].to_string(), id);
+                    row_kind.push(kind);
+                }
+            }
+            Sec::Columns => {
+                if tokens.len() >= 3 && tokens[1] == "'MARKER'" {
+                    if tokens[2] == "'INTORG'" {
+                        in_int_block = true;
+                    } else if tokens[2] == "'INTEND'" {
+                        in_int_block = false;
+                    }
+                    continue;
+                }
+                if tokens.len() < 3 || tokens.len().is_multiple_of(2) {
+                    return Err(format!("MPS line {}: invalid COLUMNS entry", line_no + 1));
+                }
+                let col_name = tokens[0];
+                let j = if let Some(&id) = col_map.get(col_name) {
+                    if in_int_block {
+                        col_int[id] = true;
+                    }
+                    id
+                } else {
+                    let id = col_names.len();
+                    col_map.insert(col_name.to_string(), id);
+                    col_names.push(col_name.to_string());
+                    col_int.push(in_int_block);
+                    col_obj.push(0.0);
+                    id
+                };
+                let mut k = 1;
+                while k + 1 < tokens.len() {
+                    let rname = tokens[k];
+                    let val: f64 = tokens[k + 1].parse().map_err(|_| {
+                        format!("MPS line {}: invalid float {}", line_no + 1, tokens[k + 1])
+                    })?;
+                    if obj_row.as_deref() == Some(rname) {
+                        col_obj[j] += val;
+                    } else if let Some(&r) = row_map.get(rname) {
+                        triplets.push((r, j, val));
+                    }
+                    k += 2;
+                }
+            }
+            Sec::Rhs => {
+                if tokens.len() < 2 {
+                    continue;
+                }
+                // Handle both named RHS (`RHS1 ROW VAL`) and unnamed RHS (`ROW VAL`).
+                let start = if tokens.len().is_multiple_of(2) {
+                    0
+                } else {
+                    let rname = tokens[0];
+                    if let Some(ref first) = rhs_name {
+                        if first != rname {
+                            continue;
+                        }
+                    } else {
+                        rhs_name = Some(rname.to_string());
+                    }
+                    1
+                };
+                let mut k = start;
+                while k + 1 < tokens.len() {
+                    let rname = tokens[k];
+                    let val: f64 = tokens[k + 1].parse().map_err(|_| {
+                        format!("MPS line {}: invalid RHS {}", line_no + 1, tokens[k + 1])
+                    })?;
+                    if let Some(&r) = row_map.get(rname) {
+                        rhs[r] = val;
+                    }
+                    k += 2;
+                }
+            }
+            Sec::Ranges => {
+                if tokens.len() < 2 {
+                    continue;
+                }
+                let start = if tokens.len().is_multiple_of(2) {
+                    0
+                } else {
+                    let rname = tokens[0];
+                    if let Some(ref first) = range_name {
+                        if first != rname {
+                            continue;
+                        }
+                    } else {
+                        range_name = Some(rname.to_string());
+                    }
+                    1
+                };
+                let mut k = start;
+                while k + 1 < tokens.len() {
+                    let rname = tokens[k];
+                    let val: f64 = tokens[k + 1].parse().map_err(|_| {
+                        format!("MPS line {}: invalid RANGE {}", line_no + 1, tokens[k + 1])
+                    })?;
+                    if let Some(&r) = row_map.get(rname) {
+                        ranges[r] = Some(val);
+                    }
+                    k += 2;
+                }
+            }
+            Sec::Bounds => {
+                if tokens.len() < 3 {
+                    return Err(format!("MPS line {}: invalid BOUNDS entry", line_no + 1));
+                }
+                let btype = tokens[0];
+                // Tokens: BTYPE BNAME COL [VAL] or BTYPE COL [VAL]
+                let (col_tok, val_tok) = if col_map.contains_key(tokens[1]) {
+                    (tokens[1], tokens.get(2).copied())
+                } else {
+                    if let Some(ref first) = bound_name {
+                        if first != tokens[1] {
+                            continue;
+                        }
+                    } else {
+                        bound_name = Some(tokens[1].to_string());
+                    }
+                    (
+                        *tokens.get(2).ok_or_else(|| {
+                            format!("MPS line {}: missing bound col", line_no + 1)
+                        })?,
+                        tokens.get(3).copied(),
+                    )
+                };
+                let Some(&j) = col_map.get(col_tok) else {
+                    continue;
+                };
+                let parse_v = |t: Option<&str>| -> Result<f64> {
+                    t.ok_or_else(|| format!("MPS line {}: missing bound value", line_no + 1))?
+                        .parse()
+                        .map_err(|_| format!("MPS line {}: invalid bound float", line_no + 1))
+                };
+                match btype {
+                    "LO" => {
+                        lx[j] = parse_v(val_tok)?;
+                        bound_set[j] = true;
+                    }
+                    "UP" => {
+                        let v = parse_v(val_tok)?;
+                        ux[j] = v;
+                        if !bound_set[j] && v < 0.0 {
+                            lx[j] = f64::NEG_INFINITY;
+                        }
+                        bound_set[j] = true;
+                    }
+                    "FX" => {
+                        let v = parse_v(val_tok)?;
+                        lx[j] = v;
+                        ux[j] = v;
+                        bound_set[j] = true;
+                    }
+                    "FR" => {
+                        lx[j] = f64::NEG_INFINITY;
+                        ux[j] = f64::INFINITY;
+                        bound_set[j] = true;
+                    }
+                    "MI" => {
+                        lx[j] = f64::NEG_INFINITY;
+                        bound_set[j] = true;
+                    }
+                    "PL" => {
+                        ux[j] = f64::INFINITY;
+                        bound_set[j] = true;
+                    }
+                    "BV" => {
+                        col_int[j] = true;
+                        lx[j] = 0.0;
+                        ux[j] = 1.0;
+                        bound_set[j] = true;
+                    }
+                    "LI" => {
+                        col_int[j] = true;
+                        lx[j] = parse_v(val_tok)?;
+                        bound_set[j] = true;
+                    }
+                    "UI" => {
+                        col_int[j] = true;
+                        ux[j] = parse_v(val_tok)?;
+                        bound_set[j] = true;
+                    }
+                    other => {
+                        return Err(format!(
+                            "MPS line {}: unknown bound type {other}",
+                            line_no + 1
+                        ));
+                    }
+                }
+            }
+            Sec::None => {}
+        }
+    }
+
+    let n = col_names.len();
+    let m = row_kind.len();
+    if lx.is_empty() {
+        lx = vec![0.0; n];
+        ux = vec![f64::INFINITY; n];
+    }
+    // Standard MPS convention: INTORG columns without explicit upper bound default to [0, 1] unless bounded.
+    for j in 0..n {
+        if col_int[j] && !bound_set.get(j).copied().unwrap_or(false) && ux[j].is_infinite() {
+            ux[j] = 1.0;
+        }
+    }
+
+    let mut lc = vec![f64::NEG_INFINITY; m];
+    let mut uc = vec![f64::INFINITY; m];
+    for i in 0..m {
+        let b = rhs.get(i).copied().unwrap_or(0.0);
+        let rng = ranges.get(i).copied().flatten();
+        match row_kind[i] {
+            RowKind::Eq => {
+                if let Some(r) = rng {
+                    if r >= 0.0 {
+                        lc[i] = b;
+                        uc[i] = b + r;
+                    } else {
+                        lc[i] = b + r;
+                        uc[i] = b;
+                    }
+                } else {
+                    lc[i] = b;
+                    uc[i] = b;
+                }
+            }
+            RowKind::Le => {
+                uc[i] = b;
+                if let Some(r) = rng {
+                    lc[i] = b - r.abs();
+                }
+            }
+            RowKind::Ge => {
+                lc[i] = b;
+                if let Some(r) = rng {
+                    uc[i] = b + r.abs();
+                }
+            }
+            RowKind::Obj => {}
+        }
+    }
+
+    let sign = if maximize { -1.0 } else { 1.0 };
+    let c: Vec<f64> = col_obj.iter().map(|&v| sign * v).collect();
+    let integer_obj = (0..n).all(|j| c[j] == 0.0 || (col_int[j] && c[j].fract() == 0.0));
+    let lp =
+        LinearProgram::from_triplets(n, m, 0.0, c, lx, ux, lc, uc, col_int, col_names, triplets);
+    Ok(ParsedMps {
+        name,
+        maximize,
+        integer_obj,
+        lp,
+    })
+}
+
+/// Solve a parsed MPS LP/MILP and return structured JSON-ready output.
+pub fn solve(parsed: &ParsedMps, seed: u64, time_limit: Option<Duration>) -> MpsSolution {
+    let deadline = make_deadline(time_limit);
+    let res = solve_mip(&parsed.lp, parsed.integer_obj, seed, deadline, 2_000_000);
+    let sign = if parsed.maximize { -1.0 } else { 1.0 };
+    let has_incumbent = matches!(res.status, Status::Optimal | Status::Feasible);
+    let objective = has_incumbent.then_some(sign * res.primal_obj);
+    let dual_bound = res.dual_bound.is_finite().then_some(sign * res.dual_bound);
+    let gap = match (objective, dual_bound) {
+        (Some(p), Some(d)) => Some((p - d).abs() / p.abs().max(1.0)),
+        _ => None,
+    };
+    let decisions = parsed
+        .lp
+        .var_names
+        .iter()
+        .zip(&res.x)
+        .map(|(k, &v)| (k.clone(), v))
+        .collect();
+    MpsSolution {
+        name: parsed.name.clone(),
+        status: res.status,
+        objective,
+        dual_bound,
+        gap,
+        violation: res.violation,
+        method: if parsed.lp.is_int.iter().any(|&b| b) {
+            "rpdhg-mip"
+        } else {
+            "rpdhg-lp"
+        },
+        vars: parsed.lp.num_vars,
+        constraints: parsed.lp.num_cons,
+        nodes: res.nodes,
+        lp_iters: res.lp_iters,
+        fj_moves: res.fj_moves,
+        decisions,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_solves_standard_mps_milp() {
+        let mps = "\
+NAME          TINYMIP
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  C1
+ L  C2
+COLUMNS
+    MARK0000  'MARKER'                 'INTORG'
+    X1        OBJ       10.0  C1        4.0
+    X1        C2         2.0
+    X2        OBJ       14.0  C1        5.0
+    X2        C2         6.0
+    X3        OBJ        9.0  C1        3.0
+    X3        C2         4.0
+    X4        OBJ       15.0  C1        7.0
+    X4        C2         3.0
+    MARK0001  'MARKER'                 'INTEND'
+RHS
+    RHS1      C1        11.0  C2        10.0
+BOUNDS
+ BV BND1      X1
+ BV BND1      X2
+ BV BND1      X3
+ BV BND1      X4
+ENDATA
+";
+        let parsed = parse(mps).unwrap();
+        let sol = solve(&parsed, 0, Some(Duration::from_secs(5)));
+        assert_eq!(sol.status, Status::Optimal);
+        // X1(4,2,10) + X4(7,3,15) => w1=11, w2=5, val=25. Or X2(5,6,14)+X3(3,4,9)=23. Opt = 25!
+        assert_eq!(sol.objective, Some(25.0));
+        assert!(sol.dual_bound.unwrap() >= 25.0 - 1e-6);
+    }
+}

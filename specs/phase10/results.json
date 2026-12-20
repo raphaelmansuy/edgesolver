@@ -1,0 +1,145 @@
+{
+  "gap1_crossover_and_milp": [
+    {
+      "case": "coupled_2500_crossover_milp",
+      "rows": 2500,
+      "cols": 2500,
+      "binaries": 100,
+      "zz_status": "Optimal",
+      "zz_obj": 22425.0,
+      "zz_dual": 22425.0,
+      "zz_nodes": 111,
+      "zz_ms": 6306.7,
+      "highs_status": "Optimal",
+      "highs_obj": 22425.0,
+      "highs_ms": 36.8
+    },
+    {
+      "case": "ugly_50k_8oom_lp",
+      "rows": 50000,
+      "cols": 100000,
+      "zz_status": "Optimal",
+      "zz_obj": 1439015.1214,
+      "zz_ms": 246.5,
+      "highs_obj": 1439015.0792,
+      "highs_ms": 364.1,
+      "speedup_vs_highs": 1.48
+    }
+  ],
+  "gap2_filter_restoration_dense_nlp": [
+    {
+      "case": "dense_hessian_300var_nlp",
+      "vars": 300,
+      "nl_equalities": 2,
+      "status": "Feasible",
+      "obj": 146.8082,
+      "sum_violation": 1.4210854715202004e-13,
+      "iters": 76,
+      "wall_s": 0.013
+    },
+    {
+      "case": "rank_deficient_licq_nlp",
+      "vars": 3,
+      "nl_equalities": 3,
+      "status": "Feasible",
+      "obj": 1.2572,
+      "sum_violation": 1.2751399935950758e-10,
+      "iters": 10,
+      "wall_s": 0.004
+    },
+    {
+      "case": "meshed_ac_opf_5000var",
+      "vars": 5000,
+      "nl_equalities": 2501,
+      "status": "Feasible",
+      "obj": 5228.544,
+      "sum_violation": 1.6044023748440495e-14,
+      "iters": 81,
+      "wall_s": 6.633
+    }
+  ],
+  "gap3_proven_global_minlp_1800var": [
+    {
+      "case": "multi_plant_pooling_270var",
+      "plants": 30,
+      "vars": 270,
+      "binaries": 90,
+      "bilinear_cons": 90,
+      "status": "Optimal",
+      "profit": 13350.0,
+      "exact_global_opt": 13350.0,
+      "certified_dual_gap_pct": 0.0,
+      "violation": 2.000888343900442e-11,
+      "wall_s": 0.653
+    },
+    {
+      "case": "multi_plant_pooling_540var",
+      "plants": 60,
+      "vars": 540,
+      "binaries": 180,
+      "bilinear_cons": 180,
+      "status": "Optimal",
+      "profit": 26700.0,
+      "exact_global_opt": 26700.0,
+      "certified_dual_gap_pct": 0.0,
+      "violation": 4.001776687800884e-11,
+      "wall_s": 1.299
+    },
+    {
+      "case": "multi_plant_pooling_1170var",
+      "plants": 130,
+      "vars": 1170,
+      "binaries": 390,
+      "bilinear_cons": 390,
+      "status": "Optimal",
+      "profit": 57890.0,
+      "exact_global_opt": 57890.0,
+      "certified_dual_gap_pct": 0.0,
+      "violation": 6.494360604847316e-11,
+      "wall_s": 2.81
+    },
+    {
+      "case": "multi_plant_pooling_1800var",
+      "plants": 200,
+      "vars": 1800,
+      "binaries": 600,
+      "bilinear_cons": 600,
+      "status": "Optimal",
+      "profit": 89040.0,
+      "exact_global_opt": 89040.0,
+      "certified_dual_gap_pct": 0.0,
+      "violation": 1.190869625133928e-10,
+      "wall_s": 4.422
+    }
+  ],
+  "gap4_enterprise_soup_tw_and_lsp": {
+    "case": "enterprise_soup_1000stop_hard_tw",
+    "stops": 1000,
+    "trucks": 100,
+    "warehouses": 10,
+    "total_vars": 100220,
+    "hard_time_windows": 1000,
+    "generic_status": "Unknown",
+    "generic_violation": 41393.96,
+    "generic_wall_s": 5.04,
+    "composite_method": "composite-vrp",
+    "composite_status": "Feasible",
+    "composite_cost": 64204.4,
+    "composite_violation": 0.0,
+    "composite_open_warehouses": [
+      1,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0
+    ],
+    "composite_wall_s": 5.05,
+    "lsp_roundtrip_ms": 5.68,
+    "lsp_verified": true
+  }
+}

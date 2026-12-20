@@ -1,0 +1,17 @@
+model,instance,limit,version,mode,trial,nodes,phase,ns,calls,bytes
+cumulative,kp_100000_1.in,100000,before,alloc,0,500004,prepare,233663750,4500930,312263266
+cumulative,kp_100000_1.in,100000,before,alloc,0,500004,solve,19932791,109164,28401178
+cumulative,kp_100000_1.in,100000,before,alloc,0,500004,render,5282315666,3498091,399616226902
+cumulative,kp_100000_1.in,100000,before,alloc,0,500004,json,2359250,16,8388480
+cumulative,kp_100000_1.in,100000,after,alloc,0,100004,prepare,5675542,539,16474979
+cumulative,kp_100000_1.in,100000,after,alloc,0,100004,solve,11920083,68,11093104
+cumulative,kp_100000_1.in,100000,after,alloc,0,100004,render,66024417,71,22284035
+cumulative,kp_100000_1.in,100000,after,alloc,0,100004,json,2591375,1,65536
+rate_card,,100000,before,alloc,0,4,prepare,11685833875,84970,768122669209
+rate_card,,100000,before,alloc,0,4,solve,13083,16,703
+rate_card,,100000,before,alloc,0,4,render,11625,16,731
+rate_card,,100000,before,alloc,0,4,json,4042,2,384
+rate_card,,100000,after,alloc,0,4,prepare,1282042,376,1087834
+rate_card,,100000,after,alloc,0,4,solve,3958,13,296
+rate_card,,100000,after,alloc,0,4,render,11417,7,593
+rate_card,,100000,after,alloc,0,4,json,7542,2,65560

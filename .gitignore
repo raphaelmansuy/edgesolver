@@ -1,0 +1,12 @@
+target/
+tmp/
+.DS_Store
+__pycache__/
+*.pyc
+.ruff_cache/
+*.vipr
+*.sol
+.vscode/
+.github/skills/
+specs/**/*.jsonl.gz
+specs/**/*.json.gz

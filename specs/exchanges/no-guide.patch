@@ -1,0 +1,13 @@
+diff --git a/src/search/shop/dense/wave.rs b/src/search/shop/dense/wave.rs
+index 79e361e..b47ae0a 100644
+--- a/src/search/shop/dense/wave.rs
++++ b/src/search/shop/dense/wave.rs
+@@ -231,7 +231,7 @@ impl Progress {
+             if self.done(run) || round > last + 80 {
+                 break;
+             }
+-            if round % 16 == 0 && run.opt.time_limit.is_some() {
++            if false && round % 16 == 0 && run.opt.time_limit.is_some() {
+                 prepared.guide.exchange(&wave, cost, &mut rank);
+             }
+             let scale = if round < 40 {

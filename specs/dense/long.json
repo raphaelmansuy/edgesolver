@@ -1,0 +1,21 @@
+{
+  "instance": "lta81",
+  "jobs": 1000,
+  "machines": 1000,
+  "build": "after",
+  "seconds": 30,
+  "workers": 4,
+  "seed": 1,
+  "status": "Feasible",
+  "lb": 549075,
+  "ub": 870926,
+  "setup_s": 5.838742375,
+  "solve_s": 30.2376525,
+  "probes": 130788012,
+  "incremental_nodes": 121106185,
+  "starts": 4,
+  "proof_nodes": null,
+  "learned_conflicts": null,
+  "repairs": 2000,
+  "output_s": 0.432936542
+}

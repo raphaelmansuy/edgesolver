@@ -1,0 +1,10 @@
+function input() {
+    samples = {{0, 0}, {2, 0}, {8, 10}, {10, 10}};
+}
+function model() {
+    center[c in 0...2][j in 0...2] <- float(0, 10);
+    for [i in 0...4] {
+        residual[i] <- min[c in 0...2](sum[j in 0...2](pow(samples[i][j] - center[c][j], 2)));
+    }
+    minimize sum[i in 0...4](residual[i]);
+}

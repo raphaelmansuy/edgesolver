@@ -1,0 +1,14 @@
+// Single objective packing model for the performance comparison.
+use io;
+function input() {
+    local f = io.openRead(inFileName);
+    n = f.readInt();
+    w[i in 0...n] = f.readInt();
+    v[i in 0...n] = f.readInt();
+    capacity = f.readInt();
+}
+function model() {
+    chosen[i in 0...n] <- bool();
+    constraint sum[i in 0...n](w[i]*chosen[i]) <= capacity;
+    maximize sum[i in 0...n](v[i]*chosen[i]);
+}

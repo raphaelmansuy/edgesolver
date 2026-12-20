@@ -1,0 +1,4 @@
+ortools==9.15.6755
+highspy==1.16.1
+pyvrp==0.14.1
+numpy==2.5.5

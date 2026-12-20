@@ -1,0 +1,25 @@
+family,instance,engine,seed,limit_s,setup_ms,solve_ms,status,objective,bound,vehicles,method
+knapsack,kp_100_1.in,RECORD,1,,0.291,0.05,Optimal,41700,41700,,core DP
+knapsack,kp_100_1.in,RECORD,2,,0.175,0.015,Optimal,41700,41700,,core DP
+knapsack,kp_100_1.in,RECORD,3,,0.204,0.013,Optimal,41700,41700,,core DP
+knapsack,kp_100_2.in,RECORD,1,,0.166,0.017,Optimal,38400,38400,,core DP
+knapsack,kp_100_2.in,RECORD,2,,0.19,0.023,Optimal,38400,38400,,core DP
+knapsack,kp_100_2.in,RECORD,3,,0.157,0.015,Optimal,38400,38400,,core DP
+knapsack,kp_1000_1.in,RECORD,1,,1.518,0.048,Optimal,396688,396688,,core DP
+knapsack,kp_1000_1.in,RECORD,2,,1.373,0.045,Optimal,396688,396688,,core DP
+knapsack,kp_1000_1.in,RECORD,3,,1.324,0.042,Optimal,396688,396688,,core DP
+knapsack,kp_1000_2.in,RECORD,1,,1.285,0.024,Optimal,407933,407933,,core DP
+knapsack,kp_1000_2.in,RECORD,2,,1.306,0.025,Optimal,407933,407933,,core DP
+knapsack,kp_1000_2.in,RECORD,3,,1.191,0.024,Optimal,407933,407933,,core DP
+knapsack,kp_10000_1.in,RECORD,1,,11.916,0.132,Optimal,4092641,4092641,,core DP
+knapsack,kp_10000_1.in,RECORD,2,,11.874,0.134,Optimal,4092641,4092641,,core DP
+knapsack,kp_10000_1.in,RECORD,3,,11.957,0.135,Optimal,4092641,4092641,,core DP
+knapsack,kp_10000_2.in,RECORD,1,,11.909,0.228,Optimal,4085792,4085792,,core DP
+knapsack,kp_10000_2.in,RECORD,2,,11.286,0.265,Optimal,4085792,4085792,,core DP
+knapsack,kp_10000_2.in,RECORD,3,,11.844,0.219,Optimal,4085792,4085792,,core DP
+knapsack,kp_100000_1.in,RECORD,1,,114.929,2.672,Optimal,40686622,40686622,,core DP
+knapsack,kp_100000_1.in,RECORD,2,,113.587,2.728,Optimal,40686622,40686622,,core DP
+knapsack,kp_100000_1.in,RECORD,3,,113.154,2.752,Optimal,40686622,40686622,,core DP
+knapsack,kp_100000_2.in,RECORD,1,,121.36,1.628,Optimal,40542543,40542543,,core DP
+knapsack,kp_100000_2.in,RECORD,2,,115.57,1.519,Optimal,40542543,40542543,,core DP
+knapsack,kp_100000_2.in,RECORD,3,,116.828,1.471,Optimal,40542543,40542543,,core DP

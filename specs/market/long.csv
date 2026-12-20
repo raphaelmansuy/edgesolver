@@ -1,0 +1,9 @@
+family,instance,engine,seed,limit_s,setup_ms,solve_ms,status,objective,bound,vehicles,method
+jobshop,ft10.txt,CP-SAT,1,10,2.668,10006.18738,Feasible,930,828.0,,no-overlap
+jobshop,ft10.txt,ZZ,1,10,1.52696,10000.05683,Feasible,980.0,,,serial-schedule
+jobshop,la40.txt,CP-SAT,1,10,2.43025,10001.70958,Feasible,1229,1182.0,,no-overlap
+jobshop,la40.txt,ZZ,1,10,2.90117,10000.08063,Feasible,1400.0,,,serial-schedule
+cvrp,X-n101-k25.vrp,PyVRP,1,10,2.77333,10005.05475,Feasible,27591,,26,ILS
+cvrp,X-n101-k25.vrp,ZZ,1,10,30.72571,10001.2465,Feasible,31790.0,,27,route-partition
+cvrp,X-n115-k10.vrp,ZZ,1,10,38.83483,10002.24954,Feasible,16568.0,,10,route-partition
+cvrp,X-n115-k10.vrp,PyVRP,1,10,1.49471,10004.38479,Feasible,12747,,10,ILS

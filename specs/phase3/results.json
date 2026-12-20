@@ -1,0 +1,394 @@
+{
+  "milp_lp": [
+    {
+      "case": "mkp_30x5",
+      "type": "MILP",
+      "highs_opt": 461.0,
+      "highs_ms": 61.88,
+      "base_obj": 413.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 461.0,
+      "zz_hxm_status": "Optimal",
+      "zz_hxm_ms": 32.04,
+      "zz_mps_obj": 461.0,
+      "zz_mps_dual": 461.0,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 31.6
+    },
+    {
+      "case": "mkp_60x8",
+      "type": "MILP",
+      "highs_opt": 989.0,
+      "highs_ms": 269.62,
+      "base_obj": 839.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 989.0,
+      "zz_hxm_status": "Optimal",
+      "zz_hxm_ms": 139.83,
+      "zz_mps_obj": 989.0,
+      "zz_mps_dual": 989.0,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 143.93
+    },
+    {
+      "case": "mkp_100x10",
+      "type": "MILP",
+      "highs_opt": 1584.0,
+      "highs_ms": 5006.42,
+      "base_obj": 1358.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 1582.0,
+      "zz_hxm_status": "Feasible",
+      "zz_hxm_ms": 1006.58,
+      "zz_mps_obj": 1582.0,
+      "zz_mps_dual": 1590.0,
+      "zz_mps_status": "Feasible",
+      "zz_mps_ms": 1006.49
+    },
+    {
+      "case": "lp_500x200",
+      "type": "LP",
+      "highs_opt": 8131.4424,
+      "highs_ms": 11.93,
+      "base_obj": null,
+      "base_status": "unsupported(.mps)",
+      "zz_hxm_obj": null,
+      "zz_hxm_status": "-",
+      "zz_hxm_ms": null,
+      "zz_mps_obj": 8131.4424,
+      "zz_mps_dual": 8131.4427,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 81.23
+    },
+    {
+      "case": "lp_2000x500",
+      "type": "LP",
+      "highs_opt": 33518.9136,
+      "highs_ms": 229.73,
+      "base_obj": null,
+      "base_status": "unsupported(.mps)",
+      "zz_hxm_obj": null,
+      "zz_hxm_status": "-",
+      "zz_hxm_ms": null,
+      "zz_mps_obj": 33518.9137,
+      "zz_mps_dual": 33518.914,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 363.27
+    }
+  ],
+  "rcpsp": [
+    {
+      "instance": "Pat1.rcp",
+      "n": 32,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 62,
+      "zz_lb": 58,
+      "zz_status": "Feasible",
+      "zz_ms": 916.5,
+      "cpsat_ub": 64,
+      "cpsat_lb": 39,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Pat2.rcp",
+      "n": 32,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 74,
+      "zz_lb": 58,
+      "zz_status": "Feasible",
+      "zz_ms": 918.2,
+      "cpsat_ub": 74,
+      "cpsat_lb": 43,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Pat3.rcp",
+      "n": 32,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 57,
+      "zz_lb": 51,
+      "zz_status": "Feasible",
+      "zz_ms": 915.7,
+      "cpsat_ub": 58,
+      "cpsat_lb": 34,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Pat4.rcp",
+      "n": 32,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 73,
+      "zz_lb": 57,
+      "zz_status": "Feasible",
+      "zz_ms": 917.0,
+      "cpsat_ub": 73,
+      "cpsat_lb": 52,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Pat5.rcp",
+      "n": 32,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 73,
+      "zz_lb": 60,
+      "zz_status": "Feasible",
+      "zz_ms": 918.6,
+      "cpsat_ub": 72,
+      "cpsat_lb": 45,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "syn_j60",
+      "n": 60,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 104,
+      "zz_lb": 104,
+      "zz_status": "Optimal",
+      "zz_ms": 892.1,
+      "cpsat_ub": 104,
+      "cpsat_lb": 104,
+      "cpsat_status": "OPTIMAL"
+    },
+    {
+      "instance": "syn_j100",
+      "n": 100,
+      "r": 4,
+      "base": "CRASH",
+      "zz_ub": 209,
+      "zz_lb": 206,
+      "zz_status": "Feasible",
+      "zz_ms": 892.2,
+      "cpsat_ub": 209,
+      "cpsat_lb": 209,
+      "cpsat_status": "OPTIMAL"
+    }
+  ],
+  "cvrp_bounds": [
+    {
+      "instance": "A-n32-k5",
+      "bks": 784,
+      "zz_ub_4t": 784.0,
+      "zz_certified_lb": 614,
+      "certified_gap_pct": 21.68,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n45-k6",
+      "bks": 944,
+      "zz_ub_4t": 944.0,
+      "zz_certified_lb": 703,
+      "certified_gap_pct": 25.53,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n60-k9",
+      "bks": 1354,
+      "zz_ub_4t": 1354.0,
+      "zz_certified_lb": 740,
+      "certified_gap_pct": 45.35,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n80-k10",
+      "bks": 1763,
+      "zz_ub_4t": 1765.0,
+      "zz_certified_lb": 1151,
+      "certified_gap_pct": 34.79,
+      "excess_over_bks_pct": 0.113
+    },
+    {
+      "instance": "X-n101-k25",
+      "bks": 27591,
+      "zz_ub_4t": 27591.0,
+      "zz_certified_lb": 16985,
+      "certified_gap_pct": 38.44,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "X-n106-k14",
+      "bks": 26362,
+      "zz_ub_4t": 26396.0,
+      "zz_certified_lb": 19818,
+      "certified_gap_pct": 24.92,
+      "excess_over_bks_pct": 0.129
+    },
+    {
+      "instance": "X-n110-k13",
+      "bks": 14971,
+      "zz_ub_4t": 14971.0,
+      "zz_certified_lb": 11111,
+      "certified_gap_pct": 25.78,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "X-n115-k10",
+      "bks": 12747,
+      "zz_ub_4t": 12785.0,
+      "zz_certified_lb": 9996,
+      "certified_gap_pct": 21.81,
+      "excess_over_bks_pct": 0.298
+    },
+    {
+      "instance": "X-n120-k6",
+      "bks": 13332,
+      "zz_ub_4t": 13333.0,
+      "zz_certified_lb": 9506,
+      "certified_gap_pct": 28.7,
+      "excess_over_bks_pct": 0.008
+    },
+    {
+      "instance": "X-n125-k30",
+      "bks": 55539,
+      "zz_ub_4t": 55924.0,
+      "zz_certified_lb": 36149,
+      "certified_gap_pct": 35.36,
+      "excess_over_bks_pct": 0.693
+    },
+    {
+      "instance": "X-n129-k18",
+      "bks": 28940,
+      "zz_ub_4t": 28956.0,
+      "zz_certified_lb": 17686,
+      "certified_gap_pct": 38.92,
+      "excess_over_bks_pct": 0.055
+    }
+  ],
+  "gpu_lp": [
+    {
+      "name": "LP_10k_2k_100k",
+      "vars": 10000,
+      "cons": 2000,
+      "nnz": 100000,
+      "gpu_ms": 68.49,
+      "gpu_iters": 560,
+      "gpu_status": "Optimal",
+      "gpu_obj": 172296.66,
+      "gpu_safe_dual": 172302.87,
+      "cpu_ms": 121.74,
+      "cpu_status": "Optimal",
+      "gpu_vs_cpu": 1.78,
+      "highs": {
+        "simplex": {
+          "ms": 0.6,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "ipm": {
+          "ms": 0.6,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "pdlp": {
+          "ms": 0.58,
+          "status": "Not Set",
+          "obj": 0.0
+        }
+      }
+    },
+    {
+      "name": "LP_30k_6k_360k",
+      "vars": 30000,
+      "cons": 6000,
+      "nnz": 360000,
+      "gpu_ms": 87.2,
+      "gpu_iters": 520,
+      "gpu_status": "Optimal",
+      "gpu_obj": 518498.2,
+      "gpu_safe_dual": 518515.66,
+      "cpu_ms": 229.9,
+      "cpu_status": "Optimal",
+      "gpu_vs_cpu": 2.64,
+      "highs": {
+        "simplex": {
+          "ms": 2.33,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "ipm": {
+          "ms": 2.03,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "pdlp": {
+          "ms": 2.16,
+          "status": "Not Set",
+          "obj": 0.0
+        }
+      }
+    },
+    {
+      "name": "LP_60k_12k_720k",
+      "vars": 60000,
+      "cons": 12000,
+      "nnz": 720000,
+      "gpu_ms": 142.92,
+      "gpu_iters": 520,
+      "gpu_status": "Optimal",
+      "gpu_obj": 1037781.47,
+      "gpu_safe_dual": 1037819.56,
+      "cpu_ms": 391.76,
+      "cpu_status": "Optimal",
+      "gpu_vs_cpu": 2.74,
+      "highs": {
+        "simplex": {
+          "ms": 4.04,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "ipm": {
+          "ms": 4.16,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "pdlp": {
+          "ms": 4.12,
+          "status": "Not Set",
+          "obj": 0.0
+        }
+      }
+    },
+    {
+      "name": "LP_100k_20k_1.2M",
+      "vars": 100000,
+      "cons": 20000,
+      "nnz": 1200000,
+      "gpu_ms": 258.96,
+      "gpu_iters": 560,
+      "gpu_status": "Optimal",
+      "gpu_obj": 1728026.33,
+      "gpu_safe_dual": 1728084.88,
+      "cpu_ms": 676.06,
+      "cpu_status": "Optimal",
+      "gpu_vs_cpu": 2.61,
+      "highs": {
+        "simplex": {
+          "ms": 6.88,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "ipm": {
+          "ms": 6.76,
+          "status": "Not Set",
+          "obj": 0.0
+        },
+        "pdlp": {
+          "ms": 7.31,
+          "status": "Not Set",
+          "obj": 0.0
+        }
+      }
+    }
+  ],
+  "python_sdk": {
+    "hxm_ok": true,
+    "mps_sdk_status": "Optimal",
+    "mps_sdk_obj": 33.0,
+    "mps_sdk_dual": 33.0
+  }
+}

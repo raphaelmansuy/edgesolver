@@ -1,0 +1,15 @@
+// Raw measurements only. n and k can be supplied as numeric globals.
+use io;
+function input() {
+    local measurements = io.openRead(inFileName);
+    point[i in 0...n][j in 0...4] = measurements.readDouble();
+    low[j in 0...4] = min[i in 0...n](point[i][j]);
+    high[j in 0...4] = max[i in 0...n](point[i][j]);
+}
+function model() {
+    mu[c in 0...k][j in 0...4] <- float(low[j], high[j]);
+    error[i in 0...n] <- min[c in 0...k](
+        sum[j in 0...4](pow(point[i][j] - mu[c][j], 2))
+    );
+    minimize sum[i in 0...n](error[i]);
+}

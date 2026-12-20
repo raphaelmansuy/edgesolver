@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Hexaly Modeler",
+  "scopeName": "source.hxm",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#decisions" },
+    { "include": "#operators" },
+    { "include": "#numbers" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.hxm", "match": "//.*$" },
+        { "name": "comment.block.hxm", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.hxm",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.hxm", "match": "\\\\." }]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.hxm",
+          "match": "\\b(function|use|local|for|in|if|else|while|do|switch|case|default|break|continue|return|try|catch|throw|constraint|minimize|maximize)\\b"
+        },
+        {
+          "name": "constant.language.hxm",
+          "match": "\\b(true|false|nil|inf)\\b"
+        }
+      ]
+    },
+    "decisions": {
+      "patterns": [
+        {
+          "name": "support.function.hxm",
+          "match": "\\b(bool|int|float|list|set|interval|partition|disjoint|cover|distinct|cumulative|sum|prod|min|max|and|or|iif|count|array|find|indexOf|start|end|length|math|json|string|io)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.model.hxm", "match": "<-|=>|\\.\\.\\.|\\.\\." },
+        { "name": "keyword.operator.comparison.hxm", "match": "==|!=|<=|>=|<|>" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hxm", "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b" }
+      ]
+    }
+  }
+}

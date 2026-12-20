@@ -1,0 +1,24 @@
+// Production plan with the same order on both workstations.
+use io;
+function input() {
+    prep = {3,1,4};
+    finish = {1,2,3};
+}
+function model() {
+    order <- list(3);
+    constraint count(order) == 3;
+    ready <- array(0...3, (j, prev) => prev + prep[order[j]], 0);
+    done <- array(0...3, (j, prev) => max(prev, ready[j]) + finish[order[j]], 0);
+    makespan <- done[2];
+    minimize makespan;
+}
+function param() {
+    if (hxIterationLimit == nil) hxIterationLimit = 100;
+}
+function output() {
+    if (solFileName == nil) return;
+    with (out = io.openWrite(solFileName)) {
+        out.println("Makespan ", makespan.value);
+        out.println[j in order.value](j, " ");
+    }
+}

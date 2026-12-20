@@ -1,0 +1,15 @@
+diff --git a/src/search/shop.rs b/src/search/shop.rs
+index c39b722..e1c0dbd 100644
+--- a/src/search/shop.rs
++++ b/src/search/shop.rs
+@@ -869,7 +869,9 @@ fn remaining_work(shop: &Shop) -> Vec<u32> {
+ }
+ fn initial_bound(shop: &Shop) -> (Vec<u32>, u32) {
+     let (remaining, lower) = load_bound(shop);
+-    let (_, lower) = relax::strengthen(shop, &remaining, lower);
++    let (machine, jobs) = relax::strengthen(shop, &remaining, lower);
++    eprintln!("bounds {lower} {machine} {jobs}");
++    let lower = jobs;
+     (remaining, lower)
+ }
+ fn load_bound(shop: &Shop) -> (Vec<u32>, u32) {

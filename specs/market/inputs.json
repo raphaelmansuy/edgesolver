@@ -1,0 +1,36 @@
+{
+  "jobshop": {
+    "jobshop.hxm": "353d5873a8a86a74c9ac74b54f5269f3aa11fe3e5cba1ed3e1b29192e6a9af06",
+    "instances/ft06.txt": "192d8c302af50b06d0ef70ee0871dc6b7269f8c3e5b839ebd3c25326d79c1959",
+    "instances/ft10.txt": "83c2158b2ac80ce8545deba9827afa7a6cd97a0a497d72135c5632afbc69d7c3",
+    "instances/ft20.txt": "e1b1762714f2eabd89a6a44db0f29ef58044eaffe07ef3229f1adee78f33a3b2",
+    "instances/la01.txt": "82a2013826a7f52eebada66e9fa5f5b1a33db233b5d55c17c368f49c94689835",
+    "instances/la16.txt": "29f11a38e24e0e7225a13bfd31ebfd16125b903a3029c05e7bf45730a23fc788",
+    "instances/la21.txt": "eea8d7f1181fafe08ddad1b74efd537fe449edf353440599bb9dbb8aaeb54938",
+    "instances/la26.txt": "2fb4fa1e36427255cac558b64944d8fafb89fc62f6ab6d626e7f49d3d0467e08",
+    "instances/la40.txt": "4e9cc6d8fec6aa4aa9ffd18f7de86b7579272757c9bafce0726e5ca51906c225"
+  },
+  "knapsack": {
+    "knapsack.hxm": "7b5d603312ea3d3160524b6854b317b1ff2e50a420547b72f9a8a8b265f62915",
+    "instances/kp_100_1.in": "2058900dc9fda39cb77d759077f0e9ebc8c57b8aae196715082b933e8f45713c",
+    "instances/kp_100_2.in": "2b276304d03643eef2cb60c8bac9a9f48de90391dfe46e57d5c74fbe291357b0",
+    "instances/kp_1000_1.in": "75051fa6549cb92ccde48d8b3628a07ba36ed2f48857b46a8e5f551b62f04535",
+    "instances/kp_1000_2.in": "ff6bb2db6f0ae0b24acf0fb8495e676e0144606757a34c49d0b99bd5e30304c2",
+    "instances/kp_10000_1.in": "50c9858b19b953c4e6f0defc318ee40ad32efc38c748ff6f46ce819484f1177e",
+    "instances/kp_10000_2.in": "045c565e25c4afb2d60315277cae58724f96a27c0986c03c8525d88eea91d5d3",
+    "instances/kp_100000_1.in": "a9d9bd2b59bab0e7e15bd45aa8d3017f8d8ab17bc43246af38e6ba74f6ca8b17",
+    "instances/kp_100000_2.in": "87c9668779255be91523df8d0b3da142135b5db2c218bfe4583343ed919ddb36"
+  },
+  "cvrp": {
+    "cvrp.hxm": "50634046547ea1d8afe07882dabe8f138a62279dc74038efb4931a7b62300f69"
+  },
+  "X": {
+    "X-n101-k25.vrp": "38ba943084fc5ef2e7e681bfad2c926ec93c5870dbe2d180cc02b08f748113cb",
+    "X-n106-k14.vrp": "4f45bbc4757f5b1f050c4af504a4f8ecccc52be553a75f375f8083fca7819bdd",
+    "X-n110-k13.vrp": "d449de04a65d4803f059bc9cfc7b997df11892ebf6085ab23082b884d879e229",
+    "X-n115-k10.vrp": "cba9bc7ad48a1b6f7005690b37a55c37bf37866eec77c6dbac3202ab812b3f07",
+    "X-n120-k6.vrp": "45740da12dbaa8706aa5346662e2a794b1b925420bd0bada29c3b8099689d481",
+    "X-n125-k30.vrp": "c69509c717ea1b20cb3a5ec9698baf62776a11d30d92036046ac33c9d37f51d6",
+    "X-n129-k18.vrp": "c686c1a1c9cb9ab8b44b7b01679da4eacde0167b2b590d5ec063cab01b760551"
+  }
+}

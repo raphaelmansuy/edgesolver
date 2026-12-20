@@ -1,0 +1,192 @@
+{
+  "cabi_inprocess": {
+    "in_process_ms": 0.2433,
+    "subprocess_cli_ms": 4.212,
+    "speedup": 17.3
+  },
+  "cvrp_rcc_ng_bounds": [
+    {
+      "instance": "A-n32-k5",
+      "bks": 784,
+      "zz_ub_4t": 784.0,
+      "zz_certified_lb": 776,
+      "certified_gap_pct": 1.02,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n45-k6",
+      "bks": 944,
+      "zz_ub_4t": 944.0,
+      "zz_certified_lb": 935,
+      "certified_gap_pct": 0.95,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n60-k9",
+      "bks": 1354,
+      "zz_ub_4t": 1354.0,
+      "zz_certified_lb": 1330,
+      "certified_gap_pct": 1.77,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "A-n80-k10",
+      "bks": 1763,
+      "zz_ub_4t": 1765.0,
+      "zz_certified_lb": 1439,
+      "certified_gap_pct": 18.47,
+      "excess_over_bks_pct": 0.113
+    },
+    {
+      "instance": "X-n101-k25",
+      "bks": 27591,
+      "zz_ub_4t": 27591.0,
+      "zz_certified_lb": 27243,
+      "certified_gap_pct": 1.26,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "X-n106-k14",
+      "bks": 26362,
+      "zz_ub_4t": 26394.0,
+      "zz_certified_lb": 22403,
+      "certified_gap_pct": 15.12,
+      "excess_over_bks_pct": 0.121
+    },
+    {
+      "instance": "X-n110-k13",
+      "bks": 14971,
+      "zz_ub_4t": 14971.0,
+      "zz_certified_lb": 13797,
+      "certified_gap_pct": 7.84,
+      "excess_over_bks_pct": 0.0
+    },
+    {
+      "instance": "X-n115-k10",
+      "bks": 12747,
+      "zz_ub_4t": 12785.0,
+      "zz_certified_lb": 9996,
+      "certified_gap_pct": 21.81,
+      "excess_over_bks_pct": 0.298
+    },
+    {
+      "instance": "X-n120-k6",
+      "bks": 13332,
+      "zz_ub_4t": 13333.0,
+      "zz_certified_lb": 10761,
+      "certified_gap_pct": 19.29,
+      "excess_over_bks_pct": 0.008
+    },
+    {
+      "instance": "X-n125-k30",
+      "bks": 55539,
+      "zz_ub_4t": 55924.0,
+      "zz_certified_lb": 46638,
+      "certified_gap_pct": 16.6,
+      "excess_over_bks_pct": 0.693
+    },
+    {
+      "instance": "X-n129-k18",
+      "bks": 28940,
+      "zz_ub_4t": 28956.0,
+      "zz_certified_lb": 17686,
+      "certified_gap_pct": 38.92,
+      "excess_over_bks_pct": 0.055
+    }
+  ],
+  "sdp_gpu_ising": [
+    {
+      "instance": "g05_100.0",
+      "n": 100,
+      "edges": 2475,
+      "best_cut": 1430,
+      "sdp_certified_ub": 1463,
+      "certified_gap_pct": 2.26,
+      "gw_cut": 1426,
+      "sdp_ms": 6.25,
+      "cpu_sdp_tabu_cut": 1430,
+      "gpu_proposals_per_sec": 616238181,
+      "icm_cluster_swaps": 26
+    },
+    {
+      "instance": "ising2.5-300_5555",
+      "n": 300,
+      "edges": 44850,
+      "best_cut": 8546086,
+      "sdp_certified_ub": 8620330,
+      "certified_gap_pct": 0.86,
+      "gw_cut": 8546086,
+      "sdp_ms": 221.01,
+      "cpu_sdp_tabu_cut": 8535158,
+      "gpu_proposals_per_sec": 335697293,
+      "icm_cluster_swaps": 27
+    },
+    {
+      "instance": "ising3.0-300_5555",
+      "n": 300,
+      "edges": 44850,
+      "best_cut": 8486950,
+      "sdp_certified_ub": 8509500,
+      "certified_gap_pct": 0.26,
+      "gw_cut": 8486950,
+      "sdp_ms": 222.08,
+      "cpu_sdp_tabu_cut": 8457763,
+      "gpu_proposals_per_sec": 335298324,
+      "icm_cluster_swaps": 31
+    },
+    {
+      "instance": "t3g7_5555",
+      "n": 343,
+      "edges": 1029,
+      "best_cut": 28302918,
+      "sdp_certified_ub": 30718929,
+      "certified_gap_pct": 7.86,
+      "gw_cut": 27316295,
+      "sdp_ms": 38.9,
+      "cpu_sdp_tabu_cut": 28221691,
+      "gpu_proposals_per_sec": 2579280383,
+      "icm_cluster_swaps": 30
+    }
+  ],
+  "symmetry_flow_cover": [
+    {
+      "case": "sym_binpack_8x14",
+      "zz_status": "Optimal",
+      "zz_obj": 4.0,
+      "zz_dual": 4.0,
+      "zz_ms": 22.7,
+      "zz_nodes": 45,
+      "highs_status": "Optimal",
+      "highs_obj": 4.0,
+      "highs_ms": 9.1
+    },
+    {
+      "case": "flow_cover_16",
+      "zz_status": "Optimal",
+      "zz_obj": -100.9,
+      "zz_dual": -100.9,
+      "zz_ms": 22.4,
+      "zz_nodes": 3,
+      "highs_status": "Optimal",
+      "highs_obj": -100.9,
+      "highs_ms": 7.6
+    }
+  ],
+  "hamiltonian_obbt": [
+    {
+      "case": "multimodal_rastrigin_20d",
+      "method": "ad-nlp",
+      "objective": 0.0,
+      "violation": 0.0,
+      "wall_ms": 5.9
+    },
+    {
+      "case": "haverly_pooling_minlp_obbt",
+      "method": "minlp-sbb",
+      "status": "Optimal",
+      "objective": 500.0,
+      "violation": 0.0,
+      "wall_ms": 6.3
+    }
+  ]
+}

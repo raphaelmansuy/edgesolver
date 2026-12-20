@@ -1,0 +1,140 @@
+{
+  "frontier1_50k_lp_milp": [
+    {
+      "case": "ugly_50k_8oom_lp",
+      "rows": 50000,
+      "cols": 100000,
+      "nnz": 149999,
+      "zz_status": "Optimal",
+      "zz_method": "rpdhg-lp",
+      "zz_obj": 1439015.1214,
+      "zz_dual": 1439015.033,
+      "zz_viol": 0.0,
+      "zz_ms": 262.3,
+      "highs_status": "Optimal",
+      "highs_obj": 1439015.0792,
+      "highs_ms": 376.8,
+      "rel_diff_vs_highs": 2.934490053699241e-08
+    },
+    {
+      "case": "ugly_50500_bigm_milp",
+      "rows": 50500,
+      "cols": 50500,
+      "binaries": 500,
+      "nnz": 100500,
+      "zz_status": "Optimal",
+      "zz_method": "rpdhg-mip",
+      "zz_obj": 1167225.0,
+      "zz_dual": 1167225.0,
+      "zz_viol": 0.0,
+      "zz_ms": 59.7,
+      "highs_status": "Optimal",
+      "highs_obj": 1167225.0,
+      "highs_ms": 30.6,
+      "gap_vs_highs_pct": 0.0
+    },
+    {
+      "case": "coupled_50500_cfl_milp",
+      "rows": 50500,
+      "cols": 50500,
+      "binaries": 500,
+      "nnz": 150500,
+      "zz_status": "Optimal",
+      "zz_method": "rpdhg-mip",
+      "zz_obj": 227970.0,
+      "zz_dual": 227970.0,
+      "zz_viol": 0.0,
+      "zz_ms": 1814.7,
+      "highs_status": "Optimal",
+      "highs_obj": 227970.0,
+      "highs_ms": 488.6,
+      "gap_vs_highs_pct": 0.0
+    }
+  ],
+  "frontier2_nonlinear_equalities": [
+    {
+      "case": "meshed_ac_opf_5000var",
+      "vars": 5000,
+      "nl_equalities": 2501,
+      "status": "Feasible",
+      "method": "ad-nlp",
+      "obj": 5228.544,
+      "sum_violation": 1.6044023748440495e-14,
+      "indep_max_bus_err": 2.220446049250313e-16,
+      "iters": 81,
+      "wall_s": 6.621
+    },
+    {
+      "case": "chemical_cstr_cascade_2000var",
+      "vars": 2000,
+      "nl_equalities": 1000,
+      "status": "Feasible",
+      "method": "ad-nlp",
+      "obj": 3.8218,
+      "sum_violation": 0.0,
+      "iters": 45,
+      "wall_s": 0.192
+    }
+  ],
+  "frontier3_global_minlp": [
+    {
+      "case": "multi_plant_pooling_540var",
+      "plants": 60,
+      "vars": 540,
+      "binaries": 180,
+      "bilinear_cons": 180,
+      "status": "Feasible",
+      "method": "minlp-sbb",
+      "profit": 26700.0,
+      "exact_global_opt": 26700.0,
+      "gap_to_exact_opt_pct": 0.0,
+      "indep_max_err": 5.684341886080802e-14,
+      "wall_s": 6.011
+    },
+    {
+      "case": "multi_plant_pooling_1170var",
+      "plants": 130,
+      "vars": 1170,
+      "binaries": 390,
+      "bilinear_cons": 390,
+      "status": "Feasible",
+      "method": "minlp-sbb",
+      "profit": 57890.0,
+      "exact_global_opt": 57890.0,
+      "gap_to_exact_opt_pct": 0.0,
+      "indep_max_err": 5.684341886080802e-14,
+      "wall_s": 6.019
+    }
+  ],
+  "frontier4_enterprise_soup": {
+    "case": "enterprise_soup_1000stop_100220var",
+    "stops": 1000,
+    "trucks": 100,
+    "warehouses": 10,
+    "total_vars": 100220,
+    "arcs": 1000000,
+    "generic_status": "Unknown",
+    "generic_violation": 3.0,
+    "generic_wall_s": 5.04,
+    "composite_method": "composite-vrp",
+    "composite_status": "Feasible",
+    "composite_cost": 60654.75,
+    "composite_violation": 0.0,
+    "composite_open_warehouses": [
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0
+    ],
+    "exact_optimal_speed": 66.9433,
+    "max_speed_err_vs_calculus_opt": 0.1387,
+    "composite_probes": 15508,
+    "composite_wall_s": 5.05
+  }
+}

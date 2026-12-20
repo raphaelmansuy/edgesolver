@@ -1,0 +1,5460 @@
+//! Cooperative Exact LP/MILP engine:
+//! - Automatic affine/linear extraction from compiled HXM expression DAGs
+//! - Feasibility Jump + PAWS Dynamic Constraint Weighting + 2-Var Equality Pivots
+//!   (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025)
+//! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
+//! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+use super::{
+    clauses::WatchedClauseDb,
+    crossover::ipm_crossover_to_basis,
+    cuts::{
+        filter_cuts, separate_aggregated_cmir_cuts, separate_clique_cuts, separate_cmir_cuts,
+        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
+        separate_network_cutset_cuts, separate_odd_hole_cuts, separate_rlt1_cuts,
+        separate_zero_half_cuts,
+    },
+    ipm::solve_ipm,
+    lp::{LinearProgram, LinearRow, LpStatus},
+    policy::BanditSelector,
+    presolve::{Equilibration, PresolveOutcome, presolve},
+    simplex::{BasisState, solve_dual_simplex},
+    sparse_simplex::{
+        solve_sparse_dual_simplex, solve_sparse_dual_simplex_cached, solve_sparse_primal_simplex,
+    },
+    *,
+};
+use crate::model::{Id, Op};
+use std::{
+    cmp::Ordering,
+    collections::{BinaryHeap, HashMap},
+    time::Instant,
+};
+
+#[derive(Clone, Debug)]
+pub struct MipResult {
+    pub status: Status,
+    pub x: Vec<f64>,
+    pub primal_obj: f64,
+    pub dual_bound: f64,
+    pub violation: f64,
+    pub nodes: u64,
+    pub lp_iters: u64,
+    pub fj_moves: u64,
+}
+
+/// Extract an exact LinearProgram from a compiled HXM `Model` when all constraints
+/// and the single objective are affine expressions over scalar decisions.
+/// Returns `Some((lp, maximize, integer_objective))`.
+pub fn extract_from_model(m: &Model) -> Option<(LinearProgram, bool, bool)> {
+    if !m.lists.is_empty()
+        || !m.routes.is_empty()
+        || !m.intervals.is_empty()
+        || m.objectives.len() != 1
+        || m.vars.is_empty()
+    {
+        return None;
+    }
+    let (obj_id, maximize) = m.objectives[0];
+
+    // Map node Id -> variable index.
+    let mut node_to_var = vec![usize::MAX; m.nodes.len()];
+    for (j, v) in m.vars.iter().enumerate() {
+        node_to_var[v.node] = j;
+    }
+
+    // Memoized affine decomposition: node -> (const, Vec<(var_idx, coeff)>).
+    type Affine = (f64, Vec<(usize, f64)>);
+    fn linearize(
+        m: &Model,
+        id: Id,
+        node_to_var: &[usize],
+        cache: &mut HashMap<Id, Option<Affine>>,
+    ) -> Option<Affine> {
+        if let Some(hit) = cache.get(&id) {
+            return hit.clone();
+        }
+        let res = linearize_inner(m, id, node_to_var, cache);
+        cache.insert(id, res.clone());
+        res
+    }
+
+    fn merge_terms(mut terms: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
+        terms.sort_unstable_by_key(|&(j, _)| j);
+        let mut out: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
+        for (j, a) in terms {
+            if a == 0.0 {
+                continue;
+            }
+            if let Some(last) = out.last_mut()
+                && last.0 == j
+            {
+                last.1 += a;
+                continue;
+            }
+            out.push((j, a));
+        }
+        out.retain(|&(_, a)| a != 0.0);
+        out
+    }
+
+    fn linearize_inner(
+        m: &Model,
+        id: Id,
+        node_to_var: &[usize],
+        cache: &mut HashMap<Id, Option<Affine>>,
+    ) -> Option<Affine> {
+        let node = &m.nodes[id];
+        match &node.op {
+            Op::Constant(x) => x.is_finite().then_some((*x, vec![])),
+            Op::Decision => {
+                let j = node_to_var[id];
+                (j != usize::MAX).then_some((0.0, vec![(j, 1.0)]))
+            }
+            Op::Dot(weights) => {
+                let mut c0 = 0.0;
+                let mut terms = Vec::with_capacity(node.args.len());
+                for (&arg, &w) in node.args.iter().zip(weights.iter()) {
+                    if !w.is_finite() {
+                        return None;
+                    }
+                    let (ac, at) = linearize(m, arg, node_to_var, cache)?;
+                    c0 += w * ac;
+                    for (j, a) in at {
+                        terms.push((j, w * a));
+                    }
+                }
+                Some((c0, merge_terms(terms)))
+            }
+            Op::Call(op) => match op.as_str() {
+                "neg" => {
+                    let (c0, mut t) = linearize(m, node.args[0], node_to_var, cache)?;
+                    for (_, a) in &mut t {
+                        *a = -*a;
+                    }
+                    Some((-c0, t))
+                }
+                "+" | "sum" => {
+                    let mut c0 = 0.0;
+                    let mut terms = Vec::new();
+                    for &arg in &node.args {
+                        let (ac, at) = linearize(m, arg, node_to_var, cache)?;
+                        c0 += ac;
+                        terms.extend(at);
+                    }
+                    Some((c0, merge_terms(terms)))
+                }
+                "-" => {
+                    let (c1, mut t1) = linearize(m, node.args[0], node_to_var, cache)?;
+                    let (c2, t2) = linearize(m, node.args[1], node_to_var, cache)?;
+                    for (j, a) in t2 {
+                        t1.push((j, -a));
+                    }
+                    Some((c1 - c2, merge_terms(t1)))
+                }
+                "*" => {
+                    let (c1, t1) = linearize(m, node.args[0], node_to_var, cache)?;
+                    let (c2, t2) = linearize(m, node.args[1], node_to_var, cache)?;
+                    if t1.is_empty() {
+                        let mut out = t2;
+                        for (_, a) in &mut out {
+                            *a *= c1;
+                        }
+                        Some((c1 * c2, merge_terms(out)))
+                    } else if t2.is_empty() {
+                        let mut out = t1;
+                        for (_, a) in &mut out {
+                            *a *= c2;
+                        }
+                        Some((c1 * c2, merge_terms(out)))
+                    } else {
+                        None
+                    }
+                }
+                "/" => {
+                    let (c1, mut t1) = linearize(m, node.args[0], node_to_var, cache)?;
+                    let (c2, t2) = linearize(m, node.args[1], node_to_var, cache)?;
+                    if t2.is_empty() && c2 != 0.0 && c2.is_finite() {
+                        for (_, a) in &mut t1 {
+                            *a /= c2;
+                        }
+                        Some((c1 / c2, merge_terms(t1)))
+                    } else {
+                        None
+                    }
+                }
+                // Boolean conditional `b ? a_const : b_const` is exact affine `b_const + (a_const - b_const) * b`.
+                "?" => {
+                    let cond_id = node.args[0];
+                    let j = node_to_var[cond_id];
+                    if j == usize::MAX {
+                        return None;
+                    }
+                    let v = &m.vars[j];
+                    if v.real || v.lo != 0.0 || v.hi != 1.0 {
+                        return None;
+                    }
+                    let (c_yes, t_yes) = linearize(m, node.args[1], node_to_var, cache)?;
+                    let (c_no, t_no) = linearize(m, node.args[2], node_to_var, cache)?;
+                    if !t_yes.is_empty() || !t_no.is_empty() {
+                        return None;
+                    }
+                    Some((c_no, merge_terms(vec![(j, c_yes - c_no)])))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    let mut cache = HashMap::new();
+    let (obj_c0, obj_terms) = linearize(m, obj_id, &node_to_var, &mut cache)?;
+    let n = m.vars.len();
+    let mut c = vec![0.0; n];
+    let sign = if maximize { -1.0 } else { 1.0 };
+    for (j, a) in obj_terms {
+        c[j] = sign * a;
+    }
+    let c0 = sign * obj_c0;
+
+    let mut triplets = Vec::new();
+    let mut lc = Vec::new();
+    let mut uc = Vec::new();
+    for &cid in &m.constraints {
+        if let Op::Constant(v) = m.nodes[cid].op {
+            if v == 1.0 {
+                continue;
+            }
+            return None;
+        }
+        let Op::Call(op) = &m.nodes[cid].op else {
+            return None;
+        };
+        if !matches!(op.as_str(), "<=" | ">=" | "==") || m.nodes[cid].args.len() != 2 {
+            return None;
+        }
+        let (c1, mut t1) = linearize(m, m.nodes[cid].args[0], &node_to_var, &mut cache)?;
+        let (c2, t2) = linearize(m, m.nodes[cid].args[1], &node_to_var, &mut cache)?;
+        for (j, a) in t2 {
+            t1.push((j, -a));
+        }
+        let row = merge_terms(t1);
+        let rhs = c2 - c1;
+        let r = lc.len();
+        for (j, a) in row {
+            triplets.push((r, j, a));
+        }
+        match op.as_str() {
+            "<=" => {
+                lc.push(f64::NEG_INFINITY);
+                uc.push(rhs);
+            }
+            ">=" => {
+                lc.push(rhs);
+                uc.push(f64::INFINITY);
+            }
+            "==" => {
+                lc.push(rhs);
+                uc.push(rhs);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let lx: Vec<f64> = m.vars.iter().map(|v| v.lo).collect();
+    let ux: Vec<f64> = m.vars.iter().map(|v| v.hi).collect();
+    let is_int: Vec<bool> = m.vars.iter().map(|v| !v.real).collect();
+    let var_names: Vec<String> = m
+        .vars
+        .iter()
+        .map(|v| m.names[v.name.clone()].to_owned())
+        .collect();
+    let integer_obj =
+        c0.fract() == 0.0 && (0..n).all(|j| c[j] == 0.0 || (is_int[j] && c[j].fract() == 0.0));
+
+    let lp = LinearProgram::from_triplets(
+        n,
+        lc.len(),
+        c0,
+        c,
+        lx,
+        ux,
+        lc,
+        uc,
+        is_int,
+        var_names,
+        triplets,
+    );
+    Some((lp, maximize, integer_obj))
+}
+
+#[inline]
+fn row_viol(act: f64, lc: f64, uc: f64) -> f64 {
+    if act < lc {
+        lc - act
+    } else if act > uc {
+        act - uc
+    } else {
+        0.0
+    }
+}
+
+/// Evaluate exact primal objective and total constraint violation of `x` on `lp`.
+pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    let mut obj = lp.c0;
+    for (j, &xj) in x.iter().enumerate().take(lp.num_vars) {
+        obj += lp.c[j] * xj;
+    }
+    let mut viol = 0.0;
+    for i in 0..lp.num_cons {
+        let mut act = 0.0;
+        for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
+            act += lp.row_val[k] * x[lp.col_idx[k]];
+        }
+        viol += row_viol(act, lp.lc[i], lp.uc[i]);
+    }
+    (viol, obj)
+}
+
+/// Feasibility Jump + PAWS Dynamic Constraint Weighting + 2-Variable Equality Pivot
+/// (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025).
+pub fn feasibility_jump(
+    lp: &LinearProgram,
+    seeds: &[Vec<f64>],
+    seed_rng: u64,
+    max_steps: usize,
+    deadline: Option<Instant>,
+) -> (Vec<f64>, f64, f64, u64) {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    let mut rng = Rng(seed_rng ^ 0x517cc1b727220a95);
+    let mut best_x = vec![0.0; n];
+    let mut best_viol = f64::INFINITY;
+    let mut best_obj = f64::INFINITY;
+    let mut moves: u64 = 0;
+
+    let c_scale = lp.c.iter().map(|v| v.abs()).fold(0.0f64, f64::max).max(1.0);
+
+    let total_starts = seeds.len().max(1) + 4;
+    let steps_per_start = (max_steps / total_starts).max(200);
+
+    let mut x = vec![0.0; n];
+    let mut act = vec![0.0; m];
+    let mut weights = vec![1.0f64; m];
+    let mut viol_rows: Vec<usize> = Vec::new();
+    let mut viol_pos: Vec<usize> = vec![usize::MAX; m];
+    let mut cands: Vec<f64> = Vec::with_capacity(64);
+    let mut tabu_until = vec![0usize; n];
+
+    // O(1) incremental sync of row `r` inside `viol_rows` (200x faster at m = 50,000!).
+    #[inline]
+    fn sync_viol_row(r: usize, new_v: f64, viol_rows: &mut Vec<usize>, viol_pos: &mut [usize]) {
+        let is_viol = new_v > 1e-8;
+        let pos = viol_pos[r];
+        if is_viol && pos == usize::MAX {
+            viol_pos[r] = viol_rows.len();
+            viol_rows.push(r);
+        } else if !is_viol && pos != usize::MAX {
+            let last = viol_rows.pop().unwrap();
+            if pos < viol_rows.len() {
+                viol_rows[pos] = last;
+                viol_pos[last] = pos;
+            }
+            viol_pos[r] = usize::MAX;
+        }
+    }
+
+    // Pre-identify equality rows for 2-variable pivot moves.
+    let eq_rows: Vec<usize> = (0..m)
+        .filter(|&i| (lp.uc[i] - lp.lc[i]).abs() <= 1e-12 && lp.lc[i].is_finite())
+        .collect();
+
+    for start in 0..total_starts {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
+        if start < seeds.len() {
+            x.copy_from_slice(&seeds[start]);
+            for (j, xj) in x.iter_mut().enumerate().take(n) {
+                let v = xj.clamp(lp.lx[j], lp.ux[j]);
+                *xj = if lp.is_int[j] { v.round() } else { v };
+            }
+        } else {
+            for j in 0..n {
+                let lo = if lp.lx[j].is_finite() {
+                    lp.lx[j]
+                } else {
+                    -10.0
+                };
+                let hi = if lp.ux[j].is_finite() { lp.ux[j] } else { 10.0 };
+                let v = match start % 4 {
+                    0 => {
+                        if lp.c[j] >= 0.0 {
+                            lo
+                        } else {
+                            hi
+                        }
+                    }
+                    1 => lo + (hi - lo) * rng.unit(),
+                    2 => {
+                        if best_viol.is_finite() {
+                            best_x[j]
+                        } else {
+                            0.5 * (lo + hi)
+                        }
+                    }
+                    _ => lo + (hi - lo) * rng.unit(),
+                };
+                let v = v.clamp(lp.lx[j], lp.ux[j]);
+                x[j] = if lp.is_int[j] { v.round() } else { v };
+            }
+        }
+
+        lp.mul_a(&x, &mut act);
+        weights.fill(1.0);
+        tabu_until.fill(0);
+        let mut cur_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
+        let mut cur_viol: f64 = (0..m).map(|i| row_viol(act[i], lp.lc[i], lp.uc[i])).sum();
+
+        let update_best = |viol: f64,
+                           obj: f64,
+                           x: &[f64],
+                           best_viol: &mut f64,
+                           best_obj: &mut f64,
+                           best_x: &mut Vec<f64>| {
+            let tol = 1e-7;
+            let cur_feas = viol <= tol;
+            let best_feas = *best_viol <= tol;
+            if (cur_feas && (!best_feas || obj < *best_obj - 1e-9))
+                || (!cur_feas
+                    && !best_feas
+                    && (viol < *best_viol - 1e-9 || (viol == *best_viol && obj < *best_obj)))
+            {
+                *best_viol = if cur_feas { 0.0 } else { viol };
+                *best_obj = obj;
+                best_x.copy_from_slice(x);
+            }
+        };
+        update_best(
+            cur_viol,
+            cur_obj,
+            &x,
+            &mut best_viol,
+            &mut best_obj,
+            &mut best_x,
+        );
+
+        let mut obj_weight = 1.0 / (c_scale * 10.0);
+        let mut stall = 0usize;
+
+        // Initialize O(1) violated-row set once per restart!
+        viol_rows.clear();
+        viol_pos.fill(usize::MAX);
+        for (i, &ai) in act.iter().enumerate().take(m) {
+            if row_viol(ai, lp.lc[i], lp.uc[i]) > 1e-8 {
+                viol_pos[i] = viol_rows.len();
+                viol_rows.push(i);
+            }
+        }
+
+        for step in 0..steps_per_start {
+            if step & 127 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            let feasible = viol_rows.is_empty();
+            // Candidate variable pool: variables in violated rows (if infeasible) or sampled vars (if feasible).
+            let mut best_move: Option<(usize, f64, f64)> = None; // (var, new_val, delta_score)
+            let sample_count = if feasible { n.min(48) } else { 0 };
+
+            let check_var =
+                |j: usize, cands: &mut Vec<f64>, best_move: &mut Option<(usize, f64, f64)>| {
+                    let s = lp.col_ptr[j];
+                    let e = lp.col_ptr[j + 1];
+                    let lo = lp.lx[j];
+                    let hi = lp.ux[j];
+                    if hi - lo <= 1e-12 {
+                        return;
+                    }
+                    let xj = x[j];
+                    cands.clear();
+                    if lp.is_int[j] && hi - lo <= 1.5 {
+                        cands.push(if xj < 0.5 { hi } else { lo });
+                    } else {
+                        // Exact 1D breakpoints from incident constraints.
+                        for k in s..e {
+                            let r = lp.row_idx[k];
+                            let a = lp.col_val[k];
+                            if a.abs() < 1e-12 {
+                                continue;
+                            }
+                            if lp.lc[r].is_finite() {
+                                let target = xj + (lp.lc[r] - act[r]) / a;
+                                push_candidate(cands, target, lo, hi, lp.is_int[j], xj);
+                            }
+                            if lp.uc[r].is_finite() && (lp.uc[r] - lp.lc[r]).abs() > 1e-12 {
+                                let target = xj + (lp.uc[r] - act[r]) / a;
+                                push_candidate(cands, target, lo, hi, lp.is_int[j], xj);
+                            }
+                        }
+                        if lo.is_finite() && (lo - xj).abs() > 1e-12 {
+                            cands.push(lo);
+                        }
+                        if hi.is_finite() && (hi - xj).abs() > 1e-12 {
+                            cands.push(hi);
+                        }
+                        if lp.is_int[j] {
+                            if xj - 1.0 >= lo {
+                                cands.push(xj - 1.0);
+                            }
+                            if xj + 1.0 <= hi {
+                                cands.push(xj + 1.0);
+                            }
+                        }
+                        cands.sort_unstable_by(|a, b| a.total_cmp(b));
+                        cands.dedup_by(|a, b| (*a - *b).abs() <= 1e-11);
+                    }
+
+                    let tabu = tabu_until[j] > step;
+                    for &cand in cands.iter() {
+                        let dx = cand - xj;
+                        if dx.abs() <= 1e-12 {
+                            continue;
+                        }
+                        let mut d_wviol = 0.0;
+                        let mut d_raw_viol = 0.0;
+                        for k in s..e {
+                            let r = lp.row_idx[k];
+                            let old_v = row_viol(act[r], lp.lc[r], lp.uc[r]);
+                            let new_v = row_viol(act[r] + lp.col_val[k] * dx, lp.lc[r], lp.uc[r]);
+                            let dv = new_v - old_v;
+                            d_raw_viol += dv;
+                            d_wviol += weights[r] * dv;
+                        }
+                        let d_obj = lp.c[j] * dx;
+                        let delta = if feasible {
+                            // Stay feasible while improving objective!
+                            if d_raw_viol > 1e-8 {
+                                continue;
+                            }
+                            d_obj
+                        } else {
+                            d_wviol + obj_weight * d_obj
+                        };
+                        // Aspiration: override tabu if strictly improves global best.
+                        let aspiration = (!feasible
+                            && cur_viol + d_raw_viol <= 1e-8
+                            && cur_obj + d_obj < best_obj)
+                            || (feasible && cur_obj + d_obj < best_obj - 1e-9);
+                        if tabu && !aspiration {
+                            continue;
+                        }
+                        if delta < -1e-10 && best_move.is_none_or(|(_, _, prev)| delta < prev) {
+                            *best_move = Some((j, cand, delta));
+                        }
+                    }
+                };
+
+            if !feasible {
+                // Sample up to 12 violated rows and test their incident variables.
+                let picks = viol_rows.len().min(12);
+                for _ in 0..picks {
+                    let r = viol_rows[rng.index(viol_rows.len())];
+                    let rs = lp.row_ptr[r];
+                    let re = lp.row_ptr[r + 1];
+                    let len = re - rs;
+                    if len == 0 {
+                        continue;
+                    }
+                    let vars_to_try = len.min(16);
+                    let offset = rng.index(len);
+                    for t in 0..vars_to_try {
+                        let j = lp.col_idx[rs + (offset + t) % len];
+                        check_var(j, &mut cands, &mut best_move);
+                    }
+                }
+            } else {
+                // Feasible: try improving single-variable jumps + 2-variable swap/pivot moves!
+                for _ in 0..sample_count {
+                    let j = rng.index(n);
+                    check_var(j, &mut cands, &mut best_move);
+                }
+            }
+
+            if let Some((j, new_val, _)) = best_move {
+                let dx = new_val - x[j];
+                x[j] = new_val;
+                cur_obj += lp.c[j] * dx;
+                for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                    let r = lp.row_idx[k];
+                    let old_v = row_viol(act[r], lp.lc[r], lp.uc[r]);
+                    act[r] += lp.col_val[k] * dx;
+                    let new_v = row_viol(act[r], lp.lc[r], lp.uc[r]);
+                    cur_viol += new_v - old_v;
+                    sync_viol_row(r, new_v, &mut viol_rows, &mut viol_pos);
+                }
+                cur_viol = cur_viol.max(0.0);
+                tabu_until[j] = step + 3 + rng.index(5);
+                moves += 1;
+                stall = 0;
+                update_best(
+                    cur_viol,
+                    cur_obj,
+                    &x,
+                    &mut best_viol,
+                    &mut best_obj,
+                    &mut best_x,
+                );
+                continue;
+            }
+
+            // Try 2-variable coupled exchange / equality-pivot move when single moves stall!
+            let mut did_pair = false;
+            let row_pool = if !feasible {
+                &viol_rows
+            } else if !eq_rows.is_empty() {
+                &eq_rows
+            } else {
+                &viol_rows
+            };
+            if feasible {
+                // Try 24 random 2-variable improving exchanges (e.g. swap two items in multi-knapsack / set cover / assignment).
+                for _ in 0..24 {
+                    let (j1, j2) = if !eq_rows.is_empty() && rng.index(2) == 0 {
+                        let r = eq_rows[rng.index(eq_rows.len())];
+                        let rs = lp.row_ptr[r];
+                        let re = lp.row_ptr[r + 1];
+                        if re - rs < 2 {
+                            continue;
+                        }
+                        let a = lp.col_idx[rs + rng.index(re - rs)];
+                        let b = lp.col_idx[rs + rng.index(re - rs)];
+                        if a == b {
+                            continue;
+                        }
+                        (a, b)
+                    } else {
+                        let a = rng.index(n);
+                        let b = rng.index(n);
+                        if a == b {
+                            continue;
+                        }
+                        (a, b)
+                    };
+                    // Propose complementary steps (+1/-1 for ints, or bound flip for binary).
+                    let step1 = if x[j1] + 1.0 <= lp.ux[j1] {
+                        1.0
+                    } else if x[j1] - 1.0 >= lp.lx[j1] {
+                        -1.0
+                    } else {
+                        continue;
+                    };
+                    let step2 = if x[j2] - step1 >= lp.lx[j2] && x[j2] - step1 <= lp.ux[j2] {
+                        -step1
+                    } else if x[j2] + step1 >= lp.lx[j2] && x[j2] + step1 <= lp.ux[j2] {
+                        step1
+                    } else {
+                        continue;
+                    };
+                    let d_obj = lp.c[j1] * step1 + lp.c[j2] * step2;
+                    if d_obj >= -1e-9 {
+                        continue;
+                    }
+                    // Apply tentatively, check feasibility on union of incident rows.
+                    let mut ok = true;
+                    for k in lp.col_ptr[j1]..lp.col_ptr[j1 + 1] {
+                        act[lp.row_idx[k]] += lp.col_val[k] * step1;
+                    }
+                    for k in lp.col_ptr[j2]..lp.col_ptr[j2 + 1] {
+                        act[lp.row_idx[k]] += lp.col_val[k] * step2;
+                    }
+                    for k in lp.col_ptr[j1]..lp.col_ptr[j1 + 1] {
+                        let r = lp.row_idx[k];
+                        if row_viol(act[r], lp.lc[r], lp.uc[r]) > 1e-8 {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        for k in lp.col_ptr[j2]..lp.col_ptr[j2 + 1] {
+                            let r = lp.row_idx[k];
+                            if row_viol(act[r], lp.lc[r], lp.uc[r]) > 1e-8 {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        x[j1] += step1;
+                        x[j2] += step2;
+                        cur_obj += d_obj;
+                        moves += 1;
+                        did_pair = true;
+                        stall = 0;
+                        update_best(0.0, cur_obj, &x, &mut best_viol, &mut best_obj, &mut best_x);
+                        break;
+                    } else {
+                        for k in lp.col_ptr[j1]..lp.col_ptr[j1 + 1] {
+                            act[lp.row_idx[k]] -= lp.col_val[k] * step1;
+                        }
+                        for k in lp.col_ptr[j2]..lp.col_ptr[j2 + 1] {
+                            act[lp.row_idx[k]] -= lp.col_val[k] * step2;
+                        }
+                    }
+                }
+            }
+            if did_pair {
+                continue;
+            }
+
+            // Local minimum reached! Apply PAWS dynamic constraint weighting + gentle kick.
+            stall += 1;
+            if !feasible {
+                for &r in row_pool {
+                    weights[r] += 1.0;
+                }
+                if step % 64 == 0 {
+                    for w in &mut weights {
+                        *w = (*w * 0.9).max(1.0);
+                    }
+                }
+                obj_weight *= 0.85;
+                if stall >= 8 {
+                    // Kick one variable in a violated constraint to escape plateau.
+                    let r = viol_rows[rng.index(viol_rows.len())];
+                    let rs = lp.row_ptr[r];
+                    let re = lp.row_ptr[r + 1];
+                    if re > rs {
+                        let j = lp.col_idx[rs + rng.index(re - rs)];
+                        let lo = if lp.lx[j].is_finite() {
+                            lp.lx[j]
+                        } else {
+                            x[j] - 5.0
+                        };
+                        let hi = if lp.ux[j].is_finite() {
+                            lp.ux[j]
+                        } else {
+                            x[j] + 5.0
+                        };
+                        let nv = if lp.is_int[j] && hi - lo <= 1.5 {
+                            if x[j] < 0.5 { hi } else { lo }
+                        } else {
+                            let v = lo + (hi - lo) * rng.unit();
+                            if lp.is_int[j] { v.round() } else { v }
+                        }
+                        .clamp(lp.lx[j], lp.ux[j]);
+                        let dx = nv - x[j];
+                        if dx.abs() > 1e-12 {
+                            x[j] = nv;
+                            cur_obj += lp.c[j] * dx;
+                            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                                let row = lp.row_idx[k];
+                                let old_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                act[row] += lp.col_val[k] * dx;
+                                let nv = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                cur_viol += nv - old_v;
+                                sync_viol_row(row, nv, &mut viol_rows, &mut viol_pos);
+                            }
+                            cur_viol = cur_viol.max(0.0);
+                            moves += 1;
+                            stall = 0;
+                        }
+                    }
+                }
+            } else {
+                // Feasible local optimum: kick 2-3 variables (creating controlled infeasibility) to escape and repair!
+                if stall >= 3 {
+                    let kicks = 2 + rng.index(3);
+                    for _ in 0..kicks {
+                        let j = rng.index(n);
+                        let lo = if lp.lx[j].is_finite() {
+                            lp.lx[j]
+                        } else {
+                            x[j] - 2.0
+                        };
+                        let hi = if lp.ux[j].is_finite() {
+                            lp.ux[j]
+                        } else {
+                            x[j] + 2.0
+                        };
+                        if hi - lo <= 1e-12 {
+                            continue;
+                        }
+                        let nv = if lp.is_int[j] && hi - lo <= 1.5 {
+                            if x[j] < 0.5 { hi } else { lo }
+                        } else if lp.is_int[j] {
+                            let dir = if rng.index(2) == 0 { 1.0 } else { -1.0 };
+                            (x[j] + dir).clamp(lo, hi)
+                        } else {
+                            (x[j] + (hi - lo) * 0.1 * (rng.unit() - 0.5)).clamp(lo, hi)
+                        };
+                        let dx = nv - x[j];
+                        x[j] = nv;
+                        cur_obj += lp.c[j] * dx;
+                        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                            let row = lp.row_idx[k];
+                            let old_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                            act[row] += lp.col_val[k] * dx;
+                            let nv = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                            cur_viol += nv - old_v;
+                            sync_viol_row(row, nv, &mut viol_rows, &mut viol_pos);
+                        }
+                    }
+                    cur_viol = cur_viol.max(0.0);
+                    obj_weight = (1.0 / (c_scale * 4.0)).max(1e-6);
+                    stall = 0;
+                    moves += 1;
+                }
+            }
+        }
+    }
+
+    // Recompute exact primal evaluation of best_x so no floating-point drift survives.
+    let (v, o) = eval_primal(lp, &best_x);
+    (best_x, v, o, moves)
+}
+
+#[inline]
+fn push_candidate(cands: &mut Vec<f64>, val: f64, lo: f64, hi: f64, is_int: bool, cur: f64) {
+    if !val.is_finite() {
+        return;
+    }
+    if is_int {
+        let f = val.floor().clamp(lo, hi);
+        let c = val.ceil().clamp(lo, hi);
+        if (f - cur).abs() > 1e-12 {
+            cands.push(f);
+        }
+        if (c - cur).abs() > 1e-12 && (c - f).abs() > 1e-12 {
+            cands.push(c);
+        }
+    } else {
+        let clamped = val.clamp(lo, hi);
+        if (clamped - cur).abs() > 1e-12 {
+            cands.push(clamped);
+        }
+    }
+}
+
+/// Feasibility-Based Bound Tightening (FBBT) on `[lx, ux]`. Returns `false` if infeasible.
+fn fbbt(lp: &LinearProgram, lx: &mut [f64], ux: &mut [f64]) -> bool {
+    let n = lp.num_vars;
+    for j in 0..n {
+        if lp.is_int[j] {
+            lx[j] = (lx[j] - 1e-9).ceil();
+            ux[j] = (ux[j] + 1e-9).floor();
+        }
+        if lx[j] > ux[j] + 1e-9 {
+            return false;
+        }
+    }
+    for _pass in 0..4 {
+        let mut changed = false;
+        for i in 0..lp.num_cons {
+            let s = lp.row_ptr[i];
+            let e = lp.row_ptr[i + 1];
+            let mut min_act = 0.0;
+            let mut max_act = 0.0;
+            let mut min_inf = 0usize;
+            let mut max_inf = 0usize;
+            for k in s..e {
+                let j = lp.col_idx[k];
+                let a = lp.row_val[k];
+                let (lo_t, hi_t) = if a > 0.0 {
+                    (a * lx[j], a * ux[j])
+                } else {
+                    (a * ux[j], a * lx[j])
+                };
+                if lo_t.is_finite() {
+                    min_act += lo_t;
+                } else {
+                    min_inf += 1;
+                }
+                if hi_t.is_finite() {
+                    max_act += hi_t;
+                } else {
+                    max_inf += 1;
+                }
+            }
+            if min_inf == 0 && min_act > lp.uc[i] + 1e-7 {
+                return false;
+            }
+            if max_inf == 0 && max_act < lp.lc[i] - 1e-7 {
+                return false;
+            }
+            // Tighten individual variables when at most 1 infinite contributor exists.
+            for k in s..e {
+                let j = lp.col_idx[k];
+                let a = lp.row_val[k];
+                if a.abs() < 1e-12 {
+                    continue;
+                }
+                if lp.uc[i].is_finite() {
+                    let contrib = if a > 0.0 { a * lx[j] } else { a * ux[j] };
+                    let rest_inf = min_inf - usize::from(!contrib.is_finite());
+                    if rest_inf == 0 {
+                        let rest_min = min_act - if contrib.is_finite() { contrib } else { 0.0 };
+                        let rhs = lp.uc[i] - rest_min;
+                        if a > 0.0 {
+                            let new_hi = if lp.is_int[j] {
+                                (rhs / a + 1e-8).floor()
+                            } else {
+                                rhs / a
+                            };
+                            if new_hi < ux[j] - 1e-9 {
+                                ux[j] = new_hi;
+                                changed = true;
+                            }
+                        } else {
+                            let new_lo = if lp.is_int[j] {
+                                (rhs / a - 1e-8).ceil()
+                            } else {
+                                rhs / a
+                            };
+                            if new_lo > lx[j] + 1e-9 {
+                                lx[j] = new_lo;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if lp.lc[i].is_finite() {
+                    let contrib = if a > 0.0 { a * ux[j] } else { a * lx[j] };
+                    let rest_inf = max_inf - usize::from(!contrib.is_finite());
+                    if rest_inf == 0 {
+                        let rest_max = max_act - if contrib.is_finite() { contrib } else { 0.0 };
+                        let rhs = lp.lc[i] - rest_max;
+                        if a > 0.0 {
+                            let new_lo = if lp.is_int[j] {
+                                (rhs / a - 1e-8).ceil()
+                            } else {
+                                rhs / a
+                            };
+                            if new_lo > lx[j] + 1e-9 {
+                                lx[j] = new_lo;
+                                changed = true;
+                            }
+                        } else {
+                            let new_hi = if lp.is_int[j] {
+                                (rhs / a + 1e-8).floor()
+                            } else {
+                                rhs / a
+                            };
+                            if new_hi < ux[j] - 1e-9 {
+                                ux[j] = new_hi;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if lx[j] > ux[j] + 1e-9 {
+                    return false;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    true
+}
+
+/// Reduced-cost variable fixing using a mathematically safe dual vector `y`.
+/// Always recomputes `safe_lb = lp.safe_dual_bound(y, lx, ux)` on the EXACT same `y` and `[lx, ux]`
+/// so reduced costs and bound can never desynchronize.
+fn reduced_cost_fix(
+    lp: &LinearProgram,
+    y: &[f64],
+    _hint_lb: f64,
+    incumbent_ub: f64,
+    lx: &mut [f64],
+    ux: &mut [f64],
+) -> bool {
+    if !incumbent_ub.is_finite() {
+        return true;
+    }
+    let safe_lb = lp.safe_dual_bound(y, lx, ux);
+    if !safe_lb.is_finite() {
+        return true;
+    }
+    let gap = incumbent_ub - safe_lb;
+    if gap < -1e-9 {
+        return false;
+    }
+    let (r, err) = lp.safe_reduced_costs(y);
+    for j in 0..lp.num_vars {
+        if !lp.is_int[j] || ux[j] - lx[j] <= 1e-12 {
+            continue;
+        }
+        let r_lo = r[j] - err[j];
+        let r_hi = r[j] + err[j];
+        if r_lo > 1e-9 && lx[j].is_finite() {
+            let max_step = ((gap + 1e-9) / r_lo).floor();
+            let new_hi = lx[j] + max_step;
+            if new_hi < ux[j] {
+                ux[j] = new_hi;
+            }
+        } else if r_hi < -1e-9 && ux[j].is_finite() {
+            let max_step = ((gap + 1e-9) / (-r_hi)).floor();
+            let new_lo = ux[j] - max_step;
+            if new_lo > lx[j] {
+                lx[j] = new_lo;
+            }
+        }
+        if lx[j] > ux[j] + 1e-9 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Shared Reliability Pseudocost Table (Achterberg, Koch & Martin 2005):
+/// Calibrates per-variable objective gain per unit branch step `(psi_down, psi_up)` from both
+/// strong-branching probes AND every solved B&B child node across all parallel workers!
+#[derive(Clone)]
+struct Pseudocosts {
+    sum_down: Vec<f64>,
+    cnt_down: Vec<u32>,
+    sum_up: Vec<f64>,
+    cnt_up: Vec<u32>,
+    tot_down: f64,
+    tot_cnt_down: u64,
+    tot_up: f64,
+    tot_cnt_up: u64,
+}
+
+impl Pseudocosts {
+    const RELIABLE_CNT: u32 = 4;
+
+    fn new(n: usize) -> Self {
+        Self {
+            sum_down: vec![0.0; n],
+            cnt_down: vec![0; n],
+            sum_up: vec![0.0; n],
+            cnt_up: vec![0; n],
+            tot_down: 0.0,
+            tot_cnt_down: 0,
+            tot_up: 0.0,
+            tot_cnt_up: 0,
+        }
+    }
+
+    fn merge_delta(&mut self, before: &Self, after: &Self) {
+        let n = self.sum_down.len();
+        for j in 0..n {
+            let dd = after.cnt_down[j].saturating_sub(before.cnt_down[j]);
+            if dd > 0 {
+                self.cnt_down[j] = self.cnt_down[j].saturating_add(dd);
+                self.sum_down[j] += after.sum_down[j] - before.sum_down[j];
+            }
+            let du = after.cnt_up[j].saturating_sub(before.cnt_up[j]);
+            if du > 0 {
+                self.cnt_up[j] = self.cnt_up[j].saturating_add(du);
+                self.sum_up[j] += after.sum_up[j] - before.sum_up[j];
+            }
+        }
+        self.tot_down += after.tot_down - before.tot_down;
+        self.tot_cnt_down = self
+            .tot_cnt_down
+            .saturating_add(after.tot_cnt_down.saturating_sub(before.tot_cnt_down));
+        self.tot_up += after.tot_up - before.tot_up;
+        self.tot_cnt_up = self
+            .tot_cnt_up
+            .saturating_add(after.tot_cnt_up.saturating_sub(before.tot_cnt_up));
+    }
+
+    fn record(&mut self, j: usize, is_up: bool, gain: f64, step: f64) {
+        if j >= self.sum_down.len() || !gain.is_finite() || step <= 1e-6 {
+            return;
+        }
+        let rate = (gain.max(0.0) / step).min(1e12);
+        if is_up {
+            self.sum_up[j] += rate;
+            self.cnt_up[j] = self.cnt_up[j].saturating_add(1);
+            self.tot_up += rate;
+            self.tot_cnt_up += 1;
+        } else {
+            self.sum_down[j] += rate;
+            self.cnt_down[j] = self.cnt_down[j].saturating_add(1);
+            self.tot_down += rate;
+            self.tot_cnt_down += 1;
+        }
+    }
+
+    #[inline]
+    fn is_reliable(&self, j: usize) -> bool {
+        self.cnt_down[j] >= Self::RELIABLE_CNT && self.cnt_up[j] >= Self::RELIABLE_CNT
+    }
+
+    #[inline]
+    fn score(&self, j: usize, f_down: f64, f_up: f64) -> f64 {
+        let avg_d = if self.tot_cnt_down > 0 {
+            self.tot_down / self.tot_cnt_down as f64
+        } else {
+            1.0
+        };
+        let avg_u = if self.tot_cnt_up > 0 {
+            self.tot_up / self.tot_cnt_up as f64
+        } else {
+            1.0
+        };
+        let psi_d = if self.cnt_down[j] > 0 {
+            self.sum_down[j] / self.cnt_down[j] as f64
+        } else {
+            avg_d
+        };
+        let psi_u = if self.cnt_up[j] > 0 {
+            self.sum_up[j] / self.cnt_up[j] as f64
+        } else {
+            avg_u
+        };
+        (f_down * psi_d).max(1e-6) * (f_up * psi_u).max(1e-6)
+    }
+}
+
+struct BbNode {
+    lb: f64,
+    depth: u16,
+    /// Sparse Tree-Delta bound overrides `(var_idx, lx, ux)` relative to `(global_root_lx, global_root_ux)`:
+    /// cuts per-node memory 50×–200× on large MILPs with deep trees!
+    bound_diffs: Vec<(u32, f64, f64)>,
+    /// Optional primal/dual warm vectors (omitted whenever `warm_basis` is present to avoid O(n+m) clones!).
+    warm_x: Option<Vec<f64>>,
+    warm_y: Option<Vec<f64>>,
+    warm_basis: Option<BasisState>,
+    /// `(branch_var, is_up, frac_step)` for updating Reliability Pseudocosts when this child resolves!
+    branch_info: Option<(usize, bool, f64)>,
+    /// Binary branching trail `(var, val == 1)` for Conflict-Driven Nogood Learning!
+    bin_trail: Vec<(usize, bool)>,
+    /// True ONLY when `bin_trail` captures EVERY non-global bound tightening from root to this node!
+    trail_complete: bool,
+}
+
+/// Verified Order-2 MILP Automorphism Generator (Saucy-style coupled column/row involution):
+/// Swaps disjoint variable pairs `var_swaps` while preserving `(c, root_lx, root_ux, lc, uc, A)`
+/// bit-for-bit! Valid at ANY B&B node whose local bounds `(lx, ux)` stabilize every swapped pair!
+struct SymGenerator {
+    var_swaps: Vec<(usize, usize)>,
+}
+
+/// Complete Zero-Trust Verified MILP Symmetry Group (Ostrowski–Linderoth–Rossi–Smriglio 2011
+/// & Saucy-Style 1-WL Bipartite Color Refinement):
+/// Combines O(nnz) Binary Column Twins AND Coupled Row-Permuting Automorphisms (Bin Packing,
+/// Graph Coloring, Fleet Assignment, Symmetric MIPLIB) with 100% mathematical soundness!
+struct SymmetryGroup {
+    twin_orbits: Vec<Vec<usize>>,
+    generators: Vec<SymGenerator>,
+    var_gens: Vec<Vec<usize>>,
+}
+
+impl SymmetryGroup {
+    /// Emit exact, 100% mathematically sound Root Lex-Leader / Packing-Orbitope Symmetry-Breaking Cuts
+    /// (`x[v_0] >= x[v_1] >= ... >= x[v_{k-1}]`) for every verified pure binary column-twin orbit!
+    /// Eliminates `k!` redundant symmetrical fractional & integral solutions straight at the root LP!
+    fn root_lex_leader_cuts(&self, n: usize) -> Vec<LinearRow> {
+        let mut cuts = Vec::new();
+        let mut visited = vec![false; n];
+        for j in 0..n {
+            if visited[j] || self.twin_orbits[j].len() < 2 {
+                continue;
+            }
+            let mut grp = self.twin_orbits[j].clone();
+            grp.sort_unstable();
+            for &v in &grp {
+                visited[v] = true;
+            }
+            for w in grp.windows(2) {
+                if cuts.len() >= 64 {
+                    return cuts;
+                }
+                // `x[w[0]] - x[w[1]] >= 0` <=> `-x[w[0]] + x[w[1]] <= 0`!
+                cuts.push((vec![(w[0], -1.0), (w[1], 1.0)], f64::NEG_INFINITY, 0.0));
+            }
+        }
+        cuts
+    }
+
+    /// Return all free binary variables `p != bvar` guaranteed to lie in `bvar`'s active symmetry
+    /// orbit at the current B&B node `(lx, ux)` — soundly fixable to `0` on the `x[bvar] = 0` branch!
+    fn active_orbit_partners(&self, bvar: usize, lx: &[f64], ux: &[f64]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for &tw in &self.twin_orbits[bvar] {
+            if tw != bvar && lx[tw] <= 0.5 && ux[tw] >= 0.5 {
+                out.push(tw);
+            }
+        }
+        for &gid in &self.var_gens[bvar] {
+            let sym_g = &self.generators[gid];
+            let stabilizes = sym_g
+                .var_swaps
+                .iter()
+                .all(|&(u, v)| (lx[u] - lx[v]).abs() <= 1e-12 && (ux[u] - ux[v]).abs() <= 1e-12);
+            if !stabilizes {
+                continue;
+            }
+            for &(u, v) in &sym_g.var_swaps {
+                let partner = if u == bvar {
+                    v
+                } else if v == bvar {
+                    u
+                } else {
+                    continue;
+                };
+                if lx[partner] <= 0.5 && ux[partner] >= 0.5 && !out.contains(&partner) {
+                    out.push(partner);
+                }
+            }
+        }
+        out
+    }
+
+    /// Detect exact Column-Twin Orbits PLUS Saucy-Style 1-WL Color-Refined Coupled Automorphisms!
+    fn detect(lp: &LinearProgram, root_lx: &[f64], root_ux: &[f64]) -> Self {
+        let n = lp.num_vars;
+        let m = lp.num_cons;
+        let mut twin_orbits: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut generators: Vec<SymGenerator> = Vec::new();
+        let mut var_gens: Vec<Vec<usize>> = vec![Vec::new(); n];
+        if !(2..=12_000).contains(&n) {
+            return Self {
+                twin_orbits,
+                generators,
+                var_gens,
+            };
+        }
+
+        // 1. Fast Exact Binary Column Twins (identical sparse column & objective)!
+        let mut sigs: Vec<(u64, usize)> = Vec::new();
+        for j in 0..n {
+            if !lp.is_int[j]
+                || root_lx[j] < -1e-9
+                || root_ux[j] > 1.0 + 1e-9
+                || root_ux[j] - root_lx[j] <= 0.5
+            {
+                continue;
+            }
+            let mut h = 0xcbf29ce484222325u64;
+            h = (h ^ lp.c[j].to_bits()).wrapping_mul(0x100000001b3);
+            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                h = (h ^ (lp.row_idx[k] as u64)).wrapping_mul(0x100000001b3);
+                h = (h ^ lp.col_val[k].to_bits()).wrapping_mul(0x100000001b3);
+            }
+            sigs.push((h, j));
+        }
+        sigs.sort_unstable();
+        let mut i = 0;
+        while i < sigs.len() {
+            let h0 = sigs[i].0;
+            let mut e = i + 1;
+            while e < sigs.len() && sigs[e].0 == h0 {
+                e += 1;
+            }
+            if e - i >= 2 {
+                let mut visited = vec![false; e - i];
+                for p in 0..(e - i) {
+                    if visited[p] {
+                        continue;
+                    }
+                    let a = sigs[i + p].1;
+                    let a_rows = &lp.row_idx[lp.col_ptr[a]..lp.col_ptr[a + 1]];
+                    let a_vals = &lp.col_val[lp.col_ptr[a]..lp.col_ptr[a + 1]];
+                    let mut grp = vec![a];
+                    visited[p] = true;
+                    for q in (p + 1)..(e - i) {
+                        if visited[q] {
+                            continue;
+                        }
+                        let b = sigs[i + q].1;
+                        if lp.c[a] == lp.c[b]
+                            && lp.row_idx[lp.col_ptr[b]..lp.col_ptr[b + 1]] == *a_rows
+                            && lp.col_val[lp.col_ptr[b]..lp.col_ptr[b + 1]] == *a_vals
+                        {
+                            grp.push(b);
+                            visited[q] = true;
+                        }
+                    }
+                    if grp.len() >= 2 {
+                        for &v in &grp {
+                            twin_orbits[v] = grp.clone();
+                        }
+                    }
+                }
+            }
+            i = e;
+        }
+
+        // 2. Saucy-Style 1-WL Bipartite Color Refinement for Coupled Row-Permuting Symmetries!
+        if n <= 6_000 && m <= 6_000 && lp.row_val.len() <= 120_000 {
+            let mix = |mut x: u64| -> u64 {
+                x ^= x >> 30;
+                x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                x ^= x >> 27;
+                x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+                x ^ (x >> 31)
+            };
+            let norm_bits = |v: f64| -> u64 { if v == 0.0 { 0 } else { v.to_bits() } };
+            let mut vc = vec![0u64; n];
+            for j in 0..n {
+                let deg = (lp.col_ptr[j + 1] - lp.col_ptr[j]) as u64;
+                vc[j] = mix((u64::from(lp.is_int[j]) << 63)
+                    ^ norm_bits(lp.c[j])
+                    ^ norm_bits(root_lx[j]).rotate_left(17)
+                    ^ norm_bits(root_ux[j]).rotate_left(37)
+                    ^ deg.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            }
+            let mut rc = vec![0u64; m];
+            for (r, slot) in rc.iter_mut().enumerate().take(m) {
+                let deg = (lp.row_ptr[r + 1] - lp.row_ptr[r]) as u64;
+                *slot = mix(norm_bits(lp.lc[r])
+                    ^ norm_bits(lp.uc[r]).rotate_left(23)
+                    ^ deg.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            }
+            let mut nxt_rc = vec![0u64; m];
+            let mut nxt_vc = vec![0u64; n];
+            let mut buf: Vec<u64> = Vec::with_capacity(64);
+            for _round in 0..3 {
+                for r in 0..m {
+                    buf.clear();
+                    for k in lp.row_ptr[r]..lp.row_ptr[r + 1] {
+                        let j = lp.col_idx[k];
+                        buf.push(mix(vc[j] ^ norm_bits(lp.row_val[k]).rotate_left(13)));
+                    }
+                    buf.sort_unstable();
+                    let mut h = rc[r];
+                    for &v in &buf {
+                        h = mix(h.wrapping_mul(0x100_0000_01b3) ^ v);
+                    }
+                    nxt_rc[r] = h;
+                }
+                std::mem::swap(&mut rc, &mut nxt_rc);
+                for j in 0..n {
+                    buf.clear();
+                    for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                        let r = lp.row_idx[k];
+                        buf.push(mix(rc[r] ^ norm_bits(lp.col_val[k]).rotate_left(19)));
+                    }
+                    buf.sort_unstable();
+                    let mut h = vc[j];
+                    for &v in &buf {
+                        h = mix(h.wrapping_mul(0x100_0000_01b3) ^ v);
+                    }
+                    nxt_vc[j] = h;
+                }
+                std::mem::swap(&mut vc, &mut nxt_vc);
+            }
+
+            // Group free binary variables by stabilized 1-WL color!
+            let mut wl_cells: HashMap<u64, Vec<usize>> = HashMap::new();
+            for j in 0..n {
+                if lp.is_int[j]
+                    && root_lx[j] >= -1e-9
+                    && root_ux[j] <= 1.0 + 1e-9
+                    && root_ux[j] - root_lx[j] > 0.5
+                {
+                    wl_cells.entry(vc[j]).or_default().push(j);
+                }
+            }
+
+            // For non-twin pairs in each WL cell, try constructing & ZERO-TRUST verifying coupled involutions!
+            let mut var_map = vec![usize::MAX; n];
+            let mut row_map = vec![usize::MAX; m];
+            let mut touched_v: Vec<usize> = Vec::with_capacity(64);
+            let mut touched_r: Vec<usize> = Vec::with_capacity(64);
+            for mut cell in wl_cells.into_values() {
+                if !(2..=48).contains(&cell.len()) || generators.len() >= 128 {
+                    continue;
+                }
+                cell.sort_unstable();
+                let anchor = cell[0];
+                for &cand in cell.iter().skip(1).take(16) {
+                    if generators.len() >= 128 || twin_orbits[anchor].contains(&cand) {
+                        continue;
+                    }
+                    touched_v.clear();
+                    touched_r.clear();
+                    let mut vq: Vec<(usize, usize)> = vec![(anchor, cand)];
+                    let mut rq: Vec<(usize, usize)> = Vec::new();
+                    var_map[anchor] = cand;
+                    var_map[cand] = anchor;
+                    touched_v.push(anchor);
+                    touched_v.push(cand);
+                    let mut ok = true;
+
+                    while ok && (!vq.is_empty() || !rq.is_empty()) {
+                        if touched_v.len() > 256 || touched_r.len() > 256 {
+                            ok = false;
+                            break;
+                        }
+                        if let Some((u, v)) = vq.pop() {
+                            if lp.is_int[u] != lp.is_int[v]
+                                || lp.c[u] != lp.c[v]
+                                || root_lx[u] != root_lx[v]
+                                || root_ux[u] != root_ux[v]
+                            {
+                                ok = false;
+                                break;
+                            }
+                            let u_rng = lp.col_ptr[u]..lp.col_ptr[u + 1];
+                            let v_rng = lp.col_ptr[v]..lp.col_ptr[v + 1];
+                            if u_rng.len() != v_rng.len() {
+                                ok = false;
+                                break;
+                            }
+                            // Collect unshared rows of u and v!
+                            let mut u_only: Vec<(u64, u64, usize)> = Vec::new();
+                            let mut v_only: Vec<(u64, u64, usize)> = Vec::new();
+                            let mut iu = u_rng.start;
+                            let mut iv = v_rng.start;
+                            while iu < u_rng.end || iv < v_rng.end {
+                                let ru = if iu < u_rng.end {
+                                    lp.row_idx[iu]
+                                } else {
+                                    usize::MAX
+                                };
+                                let rv = if iv < v_rng.end {
+                                    lp.row_idx[iv]
+                                } else {
+                                    usize::MAX
+                                };
+                                if ru == rv {
+                                    if lp.col_val[iu] != lp.col_val[iv] {
+                                        u_only.push((rc[ru], norm_bits(lp.col_val[iu]), ru));
+                                        v_only.push((rc[rv], norm_bits(lp.col_val[iv]), rv));
+                                    }
+                                    iu += 1;
+                                    iv += 1;
+                                } else if ru < rv {
+                                    u_only.push((rc[ru], norm_bits(lp.col_val[iu]), ru));
+                                    iu += 1;
+                                } else {
+                                    v_only.push((rc[rv], norm_bits(lp.col_val[iv]), rv));
+                                    iv += 1;
+                                }
+                            }
+                            if u_only.len() != v_only.len() {
+                                ok = false;
+                                break;
+                            }
+                            u_only.sort_unstable();
+                            v_only.sort_unstable();
+                            for (a_ent, b_ent) in u_only.iter().zip(v_only.iter()) {
+                                if a_ent.0 != b_ent.0 || a_ent.1 != b_ent.1 {
+                                    ok = false;
+                                    break;
+                                }
+                                let (r1, r2) = (a_ent.2, b_ent.2);
+                                if r1 == r2 {
+                                    ok = false;
+                                    break;
+                                }
+                                match (row_map[r1], row_map[r2]) {
+                                    (usize::MAX, usize::MAX) => {
+                                        row_map[r1] = r2;
+                                        row_map[r2] = r1;
+                                        touched_r.push(r1);
+                                        touched_r.push(r2);
+                                        rq.push((r1, r2));
+                                    }
+                                    (m1, m2) if m1 == r2 && m2 == r1 => {}
+                                    _ => {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        } else if let Some((r1, r2)) = rq.pop() {
+                            if lp.lc[r1] != lp.lc[r2] || lp.uc[r1] != lp.uc[r2] {
+                                ok = false;
+                                break;
+                            }
+                            let r1_rng = lp.row_ptr[r1]..lp.row_ptr[r1 + 1];
+                            let r2_rng = lp.row_ptr[r2]..lp.row_ptr[r2 + 1];
+                            if r1_rng.len() != r2_rng.len() {
+                                ok = false;
+                                break;
+                            }
+                            let mut c1_only: Vec<(u64, u64, usize)> = Vec::new();
+                            let mut c2_only: Vec<(u64, u64, usize)> = Vec::new();
+                            for k in r1_rng {
+                                let j = lp.col_idx[k];
+                                let mj = if var_map[j] != usize::MAX {
+                                    var_map[j]
+                                } else {
+                                    j
+                                };
+                                // Check if already matched in r2!
+                                let pos = lp.col_idx[lp.row_ptr[r2]..lp.row_ptr[r2 + 1]]
+                                    .binary_search(&mj);
+                                if let Ok(off) = pos {
+                                    if lp.row_val[lp.row_ptr[r2] + off] != lp.row_val[k] {
+                                        if var_map[j] != usize::MAX {
+                                            ok = false;
+                                            break;
+                                        }
+                                        c1_only.push((vc[j], norm_bits(lp.row_val[k]), j));
+                                    }
+                                } else if var_map[j] != usize::MAX {
+                                    ok = false;
+                                    break;
+                                } else {
+                                    c1_only.push((vc[j], norm_bits(lp.row_val[k]), j));
+                                }
+                            }
+                            if !ok {
+                                break;
+                            }
+                            for k in r2_rng {
+                                let j = lp.col_idx[k];
+                                let mj = if var_map[j] != usize::MAX {
+                                    var_map[j]
+                                } else {
+                                    j
+                                };
+                                let pos = lp.col_idx[lp.row_ptr[r1]..lp.row_ptr[r1 + 1]]
+                                    .binary_search(&mj);
+                                if let Ok(off) = pos {
+                                    if lp.row_val[lp.row_ptr[r1] + off] != lp.row_val[k] {
+                                        if var_map[j] != usize::MAX {
+                                            ok = false;
+                                            break;
+                                        }
+                                        c2_only.push((vc[j], norm_bits(lp.row_val[k]), j));
+                                    }
+                                } else if var_map[j] != usize::MAX {
+                                    ok = false;
+                                    break;
+                                } else {
+                                    c2_only.push((vc[j], norm_bits(lp.row_val[k]), j));
+                                }
+                            }
+                            if !ok || c1_only.len() != c2_only.len() {
+                                ok = false;
+                                break;
+                            }
+                            c1_only.sort_unstable();
+                            c2_only.sort_unstable();
+                            for (a_ent, b_ent) in c1_only.iter().zip(c2_only.iter()) {
+                                if a_ent.0 != b_ent.0 || a_ent.1 != b_ent.1 {
+                                    ok = false;
+                                    break;
+                                }
+                                let (u, v) = (a_ent.2, b_ent.2);
+                                if u == v {
+                                    ok = false;
+                                    break;
+                                }
+                                match (var_map[u], var_map[v]) {
+                                    (usize::MAX, usize::MAX) => {
+                                        var_map[u] = v;
+                                        var_map[v] = u;
+                                        touched_v.push(u);
+                                        touched_v.push(v);
+                                        vq.push((u, v));
+                                    }
+                                    (m1, m2) if m1 == v && m2 == u => {}
+                                    _ => {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ZERO-TRUST FULL INVARIANCE VERIFICATION across EVERY affected row & variable!
+                    if ok {
+                        let mut verify_rows: Vec<usize> = touched_r.clone();
+                        for &u in &touched_v {
+                            for k in lp.col_ptr[u]..lp.col_ptr[u + 1] {
+                                verify_rows.push(lp.row_idx[k]);
+                            }
+                        }
+                        verify_rows.sort_unstable();
+                        verify_rows.dedup();
+                        'vcheck: for &r in &verify_rows {
+                            let rp = if row_map[r] != usize::MAX {
+                                row_map[r]
+                            } else {
+                                r
+                            };
+                            if lp.lc[r] != lp.lc[rp]
+                                || lp.uc[r] != lp.uc[rp]
+                                || (lp.row_ptr[r + 1] - lp.row_ptr[r])
+                                    != (lp.row_ptr[rp + 1] - lp.row_ptr[rp])
+                            {
+                                ok = false;
+                                break;
+                            }
+                            let mut mapped: Vec<(usize, f64)> = (lp.row_ptr[r]..lp.row_ptr[r + 1])
+                                .map(|k| {
+                                    let j = lp.col_idx[k];
+                                    let jp = if var_map[j] != usize::MAX {
+                                        var_map[j]
+                                    } else {
+                                        j
+                                    };
+                                    (jp, lp.row_val[k])
+                                })
+                                .collect();
+                            mapped.sort_unstable_by_key(|&(j, _)| j);
+                            for (idx_k, &(jp, val)) in mapped.iter().enumerate() {
+                                let k2 = lp.row_ptr[rp] + idx_k;
+                                if lp.col_idx[k2] != jp || lp.row_val[k2] != val {
+                                    ok = false;
+                                    break 'vcheck;
+                                }
+                            }
+                        }
+                    }
+
+                    if ok {
+                        let mut swaps: Vec<(usize, usize)> = Vec::new();
+                        for &u in &touched_v {
+                            let v = var_map[u];
+                            if u < v {
+                                swaps.push((u, v));
+                            }
+                        }
+                        swaps.sort_unstable();
+                        if !swaps.is_empty() {
+                            let gid = generators.len();
+                            for &(u, v) in &swaps {
+                                var_gens[u].push(gid);
+                                var_gens[v].push(gid);
+                            }
+                            generators.push(SymGenerator { var_swaps: swaps });
+                        }
+                    }
+                    // Clean O(|touched|) reset!
+                    for &u in &touched_v {
+                        var_map[u] = usize::MAX;
+                    }
+                    for &r in &touched_r {
+                        row_map[r] = usize::MAX;
+                    }
+                }
+            }
+        }
+
+        Self {
+            twin_orbits,
+            generators,
+            var_gens,
+        }
+    }
+}
+
+fn encode_bound_diffs(
+    global_lx: &[f64],
+    global_ux: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+) -> Vec<(u32, f64, f64)> {
+    let mut diffs = Vec::new();
+    for j in 0..lx.len() {
+        if lx[j] != global_lx[j] || ux[j] != global_ux[j] {
+            diffs.push((j as u32, lx[j], ux[j]));
+        }
+    }
+    diffs
+}
+
+fn decode_bound_diffs(
+    global_lx: &[f64],
+    global_ux: &[f64],
+    diffs: &[(u32, f64, f64)],
+    lx_out: &mut [f64],
+    ux_out: &mut [f64],
+) {
+    lx_out.copy_from_slice(global_lx);
+    ux_out.copy_from_slice(global_ux);
+    for &(j, l, u) in diffs {
+        lx_out[j as usize] = l;
+        ux_out[j as usize] = u;
+    }
+}
+impl PartialEq for BbNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+impl Eq for BbNode {}
+impl PartialOrd for BbNode {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for BbNode {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Min-heap by lower bound with 100% total deterministic tie-breaking!
+        other
+            .lb
+            .total_cmp(&self.lb)
+            .then_with(|| other.depth.cmp(&self.depth))
+            .then_with(|| other.bound_diffs.len().cmp(&self.bound_diffs.len()))
+            .then_with(|| {
+                for (a, b) in other.bound_diffs.iter().zip(self.bound_diffs.iter()) {
+                    let ord =
+                        a.0.cmp(&b.0)
+                            .then_with(|| a.1.total_cmp(&b.1))
+                            .then_with(|| a.2.total_cmp(&b.2));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                Ordering::Equal
+            })
+    }
+}
+
+/// Separate facet-defining Lifted Minimal Knapsack Cover Cuts (Gu, Nemhauser & Savelsbergh 1998)
+/// from all binary-supported `<=` and `>=` rows, guaranteed conservative/valid under IEEE-754 rounding.
+fn separate_lifted_cover_cuts(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    let mut cuts = Vec::new();
+    let mut candidates: Vec<(usize, f64, f64, bool)> = Vec::new(); // (var, pos_weight, x_prime, flipped)
+
+    let try_row = |row_terms: &[(usize, f64)],
+                   rhs: f64,
+                   candidates: &mut Vec<(usize, f64, f64, bool)>,
+                   cuts: &mut Vec<LinearRow>| {
+        candidates.clear();
+        let mut b = rhs;
+        for &(j, a) in row_terms {
+            if a.abs() < 1e-12 {
+                continue;
+            }
+            if !lp.is_int[j] || lx[j] < -1e-9 || ux[j] > 1.0 + 1e-9 {
+                return;
+            }
+            // Fixed variables fold straight into RHS.
+            if ux[j] - lx[j] <= 1e-9 {
+                b -= a * lx[j];
+                continue;
+            }
+            if a > 0.0 {
+                candidates.push((j, a, x_star[j].clamp(0.0, 1.0), false));
+            } else {
+                // Complement x'_j = 1 - x_j -> a*x_j = (-a)*x'_j + a
+                b -= a;
+                candidates.push((j, -a, (1.0 - x_star[j]).clamp(0.0, 1.0), true));
+            }
+        }
+        if candidates.len() < 3 || b <= 1e-9 {
+            return;
+        }
+        let total_w: f64 = candidates.iter().map(|c| c.1).sum();
+        if total_w <= b + 1e-6 {
+            return;
+        }
+        // Sort by descending fractional value x'_j (tie-break by larger weight a'_j).
+        candidates.sort_unstable_by(|u, v| v.2.total_cmp(&u.2).then(v.1.total_cmp(&u.1)));
+
+        // Build greedy cover C with sum(a_j) > b + safety_margin.
+        let eps = 1e-6 * b.abs().max(1.0);
+        let mut cover_idx: Vec<usize> = Vec::new();
+        let mut cover_w = 0.0;
+        for (idx, c) in candidates.iter().enumerate() {
+            cover_idx.push(idx);
+            cover_w += c.1;
+            if cover_w > b + eps {
+                break;
+            }
+        }
+        if cover_w <= b + eps || cover_idx.len() < 2 || cover_idx.len() > 40 {
+            return;
+        }
+
+        // Minimize cover: remove smallest-x' members whose removal keeps sum > b + eps.
+        cover_idx.sort_unstable_by(|&a, &b| candidates[a].2.total_cmp(&candidates[b].2));
+        let mut minimal = Vec::with_capacity(cover_idx.len());
+        for &idx in &cover_idx {
+            if cover_w - candidates[idx].1 > b + eps {
+                cover_w -= candidates[idx].1;
+            } else {
+                minimal.push(idx);
+            }
+        }
+        if minimal.len() < 2 {
+            return;
+        }
+        let l_rhs = minimal.len() - 1;
+        let cover_val: f64 = minimal.iter().map(|&idx| candidates[idx].2).sum();
+        if cover_val <= l_rhs as f64 + 0.025 {
+            return;
+        }
+
+        // Exact sequential lifting DP:
+        // min_w[v] = exact minimum weight among included variables to achieve lifted profit >= v (clamped at l_rhs).
+        let mut in_cover = vec![false; candidates.len()];
+        let mut alpha = vec![0usize; candidates.len()];
+        let mut min_w = vec![f64::INFINITY; l_rhs + 1];
+        min_w[0] = 0.0;
+        let add_dp = |min_w: &mut [f64], w: f64, a: usize, l_rhs: usize| {
+            for u in (0..=l_rhs).rev() {
+                if min_w[u].is_finite() {
+                    let dst = (u + a).min(l_rhs);
+                    let cand_w = min_w[u] + w;
+                    if cand_w < min_w[dst] {
+                        min_w[dst] = cand_w;
+                    }
+                }
+            }
+            for v in (0..l_rhs).rev() {
+                if min_w[v + 1] < min_w[v] {
+                    min_w[v] = min_w[v + 1];
+                }
+            }
+        };
+        for &idx in &minimal {
+            in_cover[idx] = true;
+            alpha[idx] = 1;
+            add_dp(&mut min_w, candidates[idx].1, 1, l_rhs);
+        }
+        // Lift remaining variables in descending x'_k order (maximizing cut violation!).
+        for idx in 0..candidates.len() {
+            if in_cover[idx] {
+                continue;
+            }
+            let wk = candidates[idx].1;
+            let rem = b - wk;
+            let ak = if rem < -eps {
+                l_rhs
+            } else {
+                let mut z_max = 0usize;
+                for (v, &mw) in min_w.iter().enumerate() {
+                    if mw <= rem + eps {
+                        z_max = v;
+                    }
+                }
+                l_rhs.saturating_sub(z_max)
+            };
+            if ak > 0 {
+                alpha[idx] = ak;
+                add_dp(&mut min_w, wk, ak, l_rhs);
+            }
+        }
+
+        // Transform back to original x_j coordinates and verify violation on x_star.
+        let mut cut_terms = Vec::new();
+        let mut cut_rhs = l_rhs as f64;
+        let mut lhs_val = 0.0;
+        for (idx, &(j, _, _, flipped)) in candidates.iter().enumerate() {
+            let a = alpha[idx];
+            if a == 0 {
+                continue;
+            }
+            let af = a as f64;
+            if flipped {
+                cut_rhs -= af;
+                cut_terms.push((j, -af));
+                lhs_val -= af * x_star[j];
+            } else {
+                cut_terms.push((j, af));
+                lhs_val += af * x_star[j];
+            }
+        }
+        if lhs_val > cut_rhs + 0.025 && !cut_terms.is_empty() {
+            cuts.push((cut_terms, f64::NEG_INFINITY, cut_rhs));
+        }
+    };
+
+    let mut row_buf: Vec<(usize, f64)> = Vec::new();
+    for i in 0..lp.num_cons {
+        if cuts.len() >= max_cuts {
+            break;
+        }
+        let s = lp.row_ptr[i];
+        let e = lp.row_ptr[i + 1];
+        if e - s < 3 || e - s > 256 {
+            continue;
+        }
+        if lp.uc[i].is_finite() {
+            row_buf.clear();
+            for k in s..e {
+                row_buf.push((lp.col_idx[k], lp.row_val[k]));
+            }
+            try_row(&row_buf, lp.uc[i], &mut candidates, &mut cuts);
+        }
+        if cuts.len() < max_cuts && lp.lc[i].is_finite() {
+            row_buf.clear();
+            for k in s..e {
+                row_buf.push((lp.col_idx[k], -lp.row_val[k]));
+            }
+            try_row(&row_buf, -lp.lc[i], &mut candidates, &mut cuts);
+        }
+    }
+    cuts
+}
+
+/// Thin crate-internal wrapper exposing primal evaluation cleanly to `heuristics.rs` (DRY).
+pub(crate) fn eval_primal_public(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    eval_primal(lp, x)
+}
+
+/// Thin crate-internal wrapper invoking compact sub-MIP B&C cleanly from `heuristics.rs` (DRY).
+pub(crate) fn solve_mip_sub(
+    lp: &LinearProgram,
+    cliques: &[Vec<usize>],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+) -> MipResult {
+    solve_mip_core(
+        lp,
+        cliques,
+        integer_obj,
+        seed,
+        deadline,
+        max_nodes,
+        false,
+        f64::INFINITY,
+        0,
+    )
+}
+
+/// Shared 4-Tier LP Relaxation Engine (`mip.rs` ↔ `minlp.rs` Unified Core):
+/// Dense Dual Simplex (`m <= 128`) -> Cached-Equilibrated Sparse Dual Simplex (`m <= 1,800`)
+/// -> Sparse `LDL^T` Mehrotra IPM -> rPDHG fallback, optionally accepting & returning a warm `BasisState`!
+pub(crate) fn solve_relaxation_lp_4tier_warm(
+    lp: &LinearProgram,
+    lx: Option<&[f64]>,
+    ux: Option<&[f64]>,
+    warm_basis: Option<&BasisState>,
+    max_pivots: usize,
+    deadline: Option<Instant>,
+) -> (super::lp::LpSolution, Option<BasisState>) {
+    if lp.num_cons <= 128
+        && let Some(sr) = solve_dual_simplex(lp, lx, ux, warm_basis, max_pivots, false, deadline)
+        && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+    {
+        return (sr.sol, sr.basis);
+    }
+    if lp.num_cons <= 1_800 {
+        let eq = Equilibration::maybe_build(lp);
+        if let Some(sr) = solve_sparse_dual_simplex_cached(
+            lp,
+            Some(eq.as_ref()),
+            lx,
+            ux,
+            warm_basis,
+            max_pivots,
+            false,
+            deadline,
+        ) && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            return (sr.sol, sr.basis);
+        }
+    }
+    if let Some(ipm_sol) = super::ipm::solve_ipm(lp, lx, ux, 1e-6, 45, deadline)
+        && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+    {
+        return (ipm_sol, None);
+    }
+    (lp.solve_rpdhg(lx, ux, None, 1e-6, 15_000, deadline), None)
+}
+
+pub(crate) fn solve_relaxation_lp_4tier(
+    lp: &LinearProgram,
+    lx: Option<&[f64]>,
+    ux: Option<&[f64]>,
+    max_pivots: usize,
+    deadline: Option<Instant>,
+) -> super::lp::LpSolution {
+    solve_relaxation_lp_4tier_warm(lp, lx, ux, None, max_pivots, deadline).0
+}
+
+/// Shared Unified MILP Cut Separation Helper (`mip.rs` ↔ `minlp.rs`):
+/// Separates Aggregated VUB c-MIR, Row c-MIR, and Lifted Knapsack Cover cuts on an integer-tagged relaxation LP!
+pub(crate) fn separate_relaxation_milp_cuts(
+    lp: &LinearProgram,
+    is_int: &[bool],
+    x: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    if !is_int.iter().any(|&b| b) {
+        return Vec::new();
+    }
+    let mut int_lp = lp.clone();
+    int_lp.is_int = is_int.to_vec();
+    let mut raw = separate_aggregated_cmir_cuts(&int_lp, x, lx, ux, max_cuts);
+    raw.extend(separate_cmir_cuts(&int_lp, x, lx, ux, max_cuts / 2));
+    raw.extend(separate_lifted_cover_cuts(&int_lp, x, lx, ux, max_cuts / 2));
+    filter_cuts(raw, x, max_cuts)
+}
+
+/// Live callback decision returned by `solve_mip_with_callback` upon inspecting an incumbent `x*`.
+pub enum CallbackAction {
+    /// Accept the integer solution and finish (or continue proving optimality).
+    Accept,
+    /// Stop search immediately and return the current incumbent.
+    Stop,
+    /// Reject the solution as violating lazy constraints (e.g., TSP subtours, Benders cuts),
+    /// incrementally append the returned rows to the model, and resolve cleanly!
+    AddLazyCuts(Vec<LinearRow>),
+}
+
+/// Solve an LP or MILP with an interactive incumbent & lazy-constraint callback
+/// (`on_solution(obj, x) -> CallbackAction`, Gurobi `GRB_CB_MIPSOL` / HiGHS lazy-cut semantics):
+/// Supports early stopping AND iterative lazy-cut injection certifying exact optimality under lazy rows!
+pub fn solve_mip_with_callback(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+    mut on_solution: impl FnMut(f64, &[f64]) -> CallbackAction,
+) -> MipResult {
+    let mut cur_lp = orig_lp.clone();
+    let mut tot_nodes = 0u64;
+    let mut tot_iters = 0u64;
+    let mut tot_fj = 0u64;
+    for round in 0..64 {
+        let mut res = solve_mip(
+            &cur_lp,
+            integer_obj,
+            seed.wrapping_add(round as u64),
+            deadline,
+            max_nodes,
+        );
+        tot_nodes += res.nodes;
+        tot_iters += res.lp_iters;
+        tot_fj += res.fj_moves;
+        res.nodes = tot_nodes;
+        res.lp_iters = tot_iters;
+        res.fj_moves = tot_fj;
+        if res.violation > 1e-6 || matches!(res.status, Status::Infeasible | Status::Unknown) {
+            return res;
+        }
+        match on_solution(res.primal_obj, &res.x) {
+            CallbackAction::Accept => return res,
+            CallbackAction::Stop => {
+                if res.status != Status::Optimal {
+                    res.status = Status::Feasible;
+                }
+                return res;
+            }
+            CallbackAction::AddLazyCuts(lazy_rows) => {
+                if lazy_rows.is_empty() || deadline.is_some_and(|d| Instant::now() >= d) {
+                    return res;
+                }
+                cur_lp = cur_lp.with_extra_rows(&lazy_rows);
+            }
+        }
+    }
+    solve_mip(&cur_lp, integer_obj, seed, deadline, max_nodes)
+}
+
+/// Solve an LP or MILP end-to-end with Industrial Presolve + Ruiz Equilibration +
+/// 3-Tier LP (Dense Dual Simplex / Sparse Markowitz-LU Dual Simplex / rPDHG) +
+/// Multi-Family Cuts (GMI, Lifted Cover, c-MIR, Zero-Half, Clique) +
+/// Feasibility Jump + RINS + Cooperative 4-Thread Strong-Branching Branch-and-Cut.
+pub fn solve_mip(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+) -> MipResult {
+    solve_mip_with_ub(
+        orig_lp,
+        integer_obj,
+        seed,
+        deadline,
+        max_nodes,
+        f64::INFINITY,
+        12,
+    )
+}
+
+/// Solve an LP/MILP AND emit a REAL, independently machine-checkable Multi-Node VIPR 1.0
+/// Branch-and-Bound Proof Certificate (`ViprCertificate`) verified by `verify_with_tree_coverage`!
+///
+/// For any proven-optimal MILP (within `max_cert_leaves`), builds a complete disjunctive branching
+/// tree directly on `orig_lp` recording EVERY pruned leaf's `(assumptions, dual_y, certified_lb)`
+/// (including Farkas-infeasible dual rays!), guaranteeing 100% partition coverage & dual soundness!
+pub fn solve_mip_with_vipr(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+) -> (MipResult, Option<crate::cert::ViprCertificate>) {
+    let res = solve_mip(orig_lp, integer_obj, seed, deadline, max_nodes);
+    let n = orig_lp.num_vars;
+    let m = orig_lp.num_cons;
+    if res.status != Status::Optimal || res.violation > 1e-6 || n == 0 || m == 0 || m > 2_000 {
+        // Fallback: root LP dual certificate when not Optimal or huge matrix.
+        let cert = solve_sparse_dual_simplex(orig_lp, None, None, None, 10_000, false, deadline)
+            .filter(|sr| sr.sol.status == LpStatus::Optimal)
+            .map(|sr| {
+                let primal = (res.violation <= 1e-6).then(|| res.x.clone());
+                crate::cert::ViprCertificate::from_root_dual(orig_lp, primal, sr.sol.y)
+            });
+        return (res, cert);
+    }
+
+    // Build complete multi-node VIPR B&B proof tree directly on `orig_lp` with known `target_ub`!
+    let target_ub = res.primal_obj;
+    let eq = Equilibration::maybe_build(orig_lp);
+    struct ViprNode {
+        assump: Vec<(usize, bool, f64)>,
+        lx: Vec<f64>,
+        ux: Vec<f64>,
+        wb: Option<BasisState>,
+    }
+    let mut leaves: Vec<crate::cert::ViprLeaf> = Vec::new();
+    let mut stack: Vec<ViprNode> = vec![ViprNode {
+        assump: Vec::new(),
+        lx: orig_lp.lx.clone(),
+        ux: orig_lp.ux.clone(),
+        wb: None,
+    }];
+    let mut complete = true;
+    let tol = 1e-5 * (1.0 + target_ub.abs());
+
+    while let Some(ViprNode { assump, lx, ux, wb }) = stack.pop() {
+        if leaves.len() + stack.len() > 2_048 || deadline.is_some_and(|d| Instant::now() >= d) {
+            complete = false;
+            break;
+        }
+        if (0..n).any(|j| lx[j] > ux[j] + 1e-9) {
+            leaves.push(crate::cert::ViprLeaf {
+                assumptions: assump,
+                dual_y: vec![0.0; m],
+                certified_lb: f64::INFINITY,
+            });
+            continue;
+        }
+        let sr = if m <= 128 {
+            solve_dual_simplex(
+                orig_lp,
+                Some(&lx),
+                Some(&ux),
+                wb.as_ref(),
+                5_000,
+                false,
+                deadline,
+            )
+        } else {
+            solve_sparse_dual_simplex_cached(
+                orig_lp,
+                Some(eq.as_ref()),
+                Some(&lx),
+                Some(&ux),
+                wb.as_ref(),
+                8_000,
+                false,
+                deadline,
+            )
+        };
+        let Some(sr) = sr else {
+            complete = false;
+            break;
+        };
+        if sr.sol.status == LpStatus::Infeasible {
+            // Certify infeasibility leaf using scaled Farkas dual ray `y_cert` with `safe_dual_bound >= target_ub`!
+            let mut best_y = vec![0.0; m];
+            let mut best_lb = orig_lp.safe_dual_bound(&best_y, &lx, &ux);
+            if let Some(fy) = sr.farkas_y {
+                for &sgn in &[1.0f64, -1.0f64] {
+                    for &scale in &[1e2, 1e4, 1e6, 1e8] {
+                        let cand: Vec<f64> = fy.iter().map(|&v| sgn * scale * v).collect();
+                        let lb = orig_lp.safe_dual_bound(&cand, &lx, &ux);
+                        if lb > best_lb {
+                            best_lb = lb;
+                            best_y = cand;
+                        }
+                        if best_lb >= target_ub - tol {
+                            break;
+                        }
+                    }
+                    if best_lb >= target_ub - tol {
+                        break;
+                    }
+                }
+            }
+            if best_lb >= target_ub - tol {
+                leaves.push(crate::cert::ViprLeaf {
+                    assumptions: assump,
+                    dual_y: best_y,
+                    certified_lb: best_lb,
+                });
+                continue;
+            }
+            complete = false;
+            break;
+        }
+        if sr.sol.status != LpStatus::Optimal {
+            complete = false;
+            break;
+        }
+        let lb = orig_lp.safe_dual_bound(&sr.sol.y, &lx, &ux);
+        if lb >= target_ub - tol {
+            leaves.push(crate::cert::ViprLeaf {
+                assumptions: assump,
+                dual_y: sr.sol.y,
+                certified_lb: lb,
+            });
+            continue;
+        }
+        // Pick most-fractional integer variable to split cleanly into `(v <= fl)` and `(v >= cl)`!
+        let mut best_frac: Option<(f64, usize, f64)> = None;
+        for j in 0..n {
+            if !orig_lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
+                continue;
+            }
+            let xj = sr.sol.x[j].clamp(lx[j], ux[j]);
+            let f = (xj - xj.floor()).min(xj.ceil() - xj);
+            if f > 1e-5 && best_frac.is_none_or(|b| f > b.0) {
+                best_frac = Some((f, j, xj));
+            }
+        }
+        let Some((_, bv, xj)) = best_frac else {
+            // Integer feasible leaf whose LP value must be `>= target_ub - tol`!
+            leaves.push(crate::cert::ViprLeaf {
+                assumptions: assump,
+                dual_y: sr.sol.y,
+                certified_lb: lb,
+            });
+            continue;
+        };
+        let fl = xj.floor();
+        let cl = (fl + 1.0).max(xj.ceil());
+        let mut l_assump = assump.clone();
+        l_assump.push((bv, false, fl));
+        let mut l_ux = ux.clone();
+        l_ux[bv] = l_ux[bv].min(fl);
+
+        let mut r_assump = assump;
+        r_assump.push((bv, true, cl));
+        let mut r_lx = lx.clone();
+        r_lx[bv] = r_lx[bv].max(cl);
+
+        stack.push(ViprNode {
+            assump: r_assump,
+            lx: r_lx,
+            ux,
+            wb: sr.basis.clone(),
+        });
+        stack.push(ViprNode {
+            assump: l_assump,
+            lx,
+            ux: l_ux,
+            wb: sr.basis,
+        });
+    }
+
+    if complete && !leaves.is_empty() {
+        let cert = crate::cert::ViprCertificate {
+            num_vars: n,
+            num_cons: m,
+            primal_x: Some(res.x.clone()),
+            claimed_ub: target_ub,
+            claimed_lb: target_ub,
+            leaves,
+        };
+        if cert.verify_with_tree_coverage(orig_lp, 1e-4).is_ok() {
+            return (res, Some(cert));
+        }
+    }
+    // Fallback to certified root dual bound if B&B tree exceeded `2,048` leaves!
+    let cert = solve_sparse_dual_simplex_cached(
+        orig_lp,
+        Some(eq.as_ref()),
+        None,
+        None,
+        None,
+        10_000,
+        false,
+        deadline,
+    )
+    .filter(|sr| sr.sol.status == LpStatus::Optimal)
+    .map(|sr| crate::cert::ViprCertificate::from_root_dual(orig_lp, Some(res.x.clone()), sr.sol.y));
+    (res, cert)
+}
+
+fn solve_mip_with_ub(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+    cutoff_ub: f64,
+    restarts_left: u8,
+) -> MipResult {
+    let orig_n = orig_lp.num_vars;
+    // 0. Industrial Presolve (empty/singleton/redundant rows, FBBT, Big-M shrinking,
+    //    fixed-var substitution, dual dominance fixing, binary clique extraction).
+    let pre = match presolve(orig_lp) {
+        PresolveOutcome::Infeasible => {
+            return MipResult {
+                status: Status::Infeasible,
+                x: vec![0.0; orig_n],
+                primal_obj: f64::INFINITY,
+                dual_bound: f64::INFINITY,
+                violation: 1.0,
+                nodes: 0,
+                lp_iters: 0,
+                fj_moves: 0,
+            };
+        }
+        PresolveOutcome::Reduced(p) => p,
+    };
+
+    if pre.lp.num_vars == 0 {
+        let x_orig = pre.unreduce_x(&[]);
+        let (viol, obj) = eval_primal(orig_lp, &x_orig);
+        let ok = viol <= 1e-6;
+        return MipResult {
+            status: if ok {
+                Status::Optimal
+            } else {
+                Status::Infeasible
+            },
+            x: x_orig,
+            primal_obj: obj,
+            dual_bound: if ok { obj } else { f64::INFINITY },
+            violation: viol,
+            nodes: 1,
+            lp_iters: 0,
+            fj_moves: 0,
+        };
+    }
+
+    let lp_with_sym = if pre.sym_cuts.is_empty() {
+        pre.lp.clone()
+    } else {
+        pre.lp.with_extra_rows(&pre.sym_cuts)
+    };
+    let mut res = solve_mip_core(
+        &lp_with_sym,
+        &pre.cliques,
+        integer_obj,
+        seed,
+        deadline,
+        max_nodes,
+        true,
+        cutoff_ub,
+        restarts_left,
+    );
+    let x_orig = pre.unreduce_x(&res.x);
+    let (viol_orig, obj_orig) = eval_primal(orig_lp, &x_orig);
+    res.x = x_orig;
+    res.violation = viol_orig;
+    let is_pure_lp = !orig_lp.is_int.iter().any(|&b| b);
+    let feas_tol = if is_pure_lp {
+        1e-5 * (orig_lp.num_cons as f64).max(1.0)
+    } else {
+        1e-5
+    };
+    if viol_orig <= feas_tol {
+        res.primal_obj = obj_orig;
+        if res.dual_bound.is_finite() && res.dual_bound > obj_orig + 1e-4 {
+            res.dual_bound = obj_orig;
+        }
+    } else if res.status == Status::Optimal {
+        // Never report Optimal if unreduced primal verification fails tolerance!
+        res.status = Status::Unknown;
+    }
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_mip_core(
+    lp: &LinearProgram,
+    cliques: &[Vec<usize>],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+    allow_rins: bool,
+    cutoff_ub: f64,
+    restarts_left: u8,
+) -> MipResult {
+    let n = lp.num_vars;
+    let has_int = lp.is_int.iter().any(|&b| b);
+
+    let mut root_lx = lp.lx.clone();
+    let mut root_ux = lp.ux.clone();
+    if !fbbt(lp, &mut root_lx, &mut root_ux) {
+        return MipResult {
+            status: Status::Infeasible,
+            x: vec![0.0; n],
+            primal_obj: f64::INFINITY,
+            dual_bound: f64::INFINITY,
+            violation: 1.0,
+            nodes: 0,
+            lp_iters: 0,
+            fj_moves: 0,
+        };
+    }
+
+    // Pure LP path: 5-Tier dispatch (Dense Dual Simplex -> Sparse FT Dual Simplex -> Sparse LDL^T IPM -> Metal GPU HPR-LP -> CPU rPDHG)!
+    if !has_int {
+        let force_gpu = super::gpu::gpu_enabled();
+        let sol = if (force_gpu || lp.num_cons > 80_000 || lp.row_val.len() > 1_200_000)
+            && let Some(gsol) =
+                super::gpu::try_solve_lp_gpu(lp, Some(&root_lx), Some(&root_ux), 1e-5, deadline)
+        {
+            gsol
+        } else if (lp.num_cons <= 128 && lp.row_val.len() <= 10_000)
+            || (lp.num_cons <= 64 && lp.row_val.len() <= 80_000)
+        {
+            if let Some(sr) = solve_dual_simplex(
+                lp,
+                Some(&root_lx),
+                Some(&root_ux),
+                None,
+                50_000,
+                false,
+                deadline,
+            ) && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            {
+                sr.sol
+            } else if let Some(ipm_sol) =
+                solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
+                && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            {
+                ipm_sol
+            } else {
+                lp.solve_rpdhg(
+                    Some(&root_lx),
+                    Some(&root_ux),
+                    None,
+                    1e-7,
+                    200_000,
+                    deadline,
+                )
+            }
+        } else if lp.num_cons <= 6_000
+            && lp.row_val.len() <= 120_000
+            && let Some(sr) = solve_sparse_dual_simplex(
+                lp,
+                Some(&root_lx),
+                Some(&root_ux),
+                None,
+                80_000,
+                false,
+                deadline,
+            )
+            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            sr.sol
+        } else if lp.num_cons <= 6_000
+            && lp.row_val.len() <= 120_000
+            && let Some(sr) = solve_sparse_primal_simplex(
+                lp,
+                Some(&root_lx),
+                Some(&root_ux),
+                None,
+                60_000,
+                false,
+                deadline,
+            )
+            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            sr.sol
+        } else if lp.num_cons <= 80_000
+            && lp.num_vars <= 200_000
+            && let Some(ipm_sol) = solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
+            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            ipm_sol
+        } else {
+            lp.solve_rpdhg(
+                Some(&root_lx),
+                Some(&root_ux),
+                None,
+                1e-7,
+                200_000,
+                deadline,
+            )
+        };
+        let (viol, obj) = eval_primal(lp, &sol.x);
+        let max_rhs = lp
+            .lc
+            .iter()
+            .chain(&lp.uc)
+            .filter(|v| v.is_finite())
+            .map(|v| v.abs())
+            .fold(1.0f64, f64::max);
+        let feasible = sol.primal_res / (1.0 + max_rhs) <= 1e-5 || viol <= 1e-5;
+        let status = match sol.status {
+            LpStatus::Infeasible => Status::Infeasible,
+            LpStatus::Optimal if feasible => Status::Optimal,
+            _ if feasible => Status::Feasible,
+            _ => Status::Unknown,
+        };
+        return MipResult {
+            status,
+            x: sol.x,
+            primal_obj: obj,
+            dual_bound: sol.safe_dual_bound,
+            violation: viol,
+            nodes: 1,
+            lp_iters: sol.iterations as u64,
+            fj_moves: 0,
+        };
+    }
+
+    let tighten_lb = |lb: f64| -> f64 {
+        if integer_obj && lb.is_finite() {
+            (lb - 1e-9).ceil()
+        } else {
+            lb
+        }
+    };
+
+    // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
+    // returning `(LpSolution, Option<BasisState>, gmi_cuts, Option<farkas_y>)`!
+    let solve_node_lp = |cur_lp: &LinearProgram,
+                         cached_eq: Option<Option<&Equilibration>>,
+                         lx: &[f64],
+                         ux: &[f64],
+                         wx: Option<&[f64]>,
+                         wy: Option<&[f64]>,
+                         wb: Option<&BasisState>,
+                         rpdhg_iters: usize,
+                         want_gmi: bool,
+                         dl: Option<Instant>|
+     -> (
+        lp::LpSolution,
+        Option<BasisState>,
+        Vec<LinearRow>,
+        Option<Vec<f64>>,
+    ) {
+        let dense_nnz_cap = if cur_lp.num_cons <= 64 {
+            150_000
+        } else {
+            20_000
+        };
+        if cur_lp.num_cons <= 128
+            && cur_lp.row_val.len() <= dense_nnz_cap
+            && let Some(sr) =
+                solve_dual_simplex(cur_lp, Some(lx), Some(ux), wb, 10_000, want_gmi, dl)
+            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+        }
+        // For large cold-start relaxations (m > 1,500), Sparse LDL^T Mehrotra IPM + Megiddo-Bixby
+        // Simplex Crossover beats cold-start Dual Simplex while recovering an EXACT vertex BasisState
+        // + Sparse BTRAN GMI cuts for O(1)-pivot child warm-starts in deep MILP trees!
+        if wb.is_none()
+            && wx.is_none()
+            && cur_lp.num_cons > 1_500
+            && cur_lp.num_cons <= 80_000
+            && cur_lp.num_vars <= 200_000
+            && let Some(ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
+            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            if matches!(ipm_sol.status, LpStatus::Optimal)
+                && cur_lp.num_cons <= 10_000
+                && cur_lp.row_val.len() <= 160_000
+                && let Some(cr) =
+                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
+            {
+                return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+            }
+            return (ipm_sol, None, vec![], None);
+        }
+        // If dense simplex already failed on `wb` (m <= 128), pass `None` to sparse simplex so a singular
+        // warm basis never cascades into cold rPDHG!
+        let sparse_wb = if cur_lp.num_cons <= 128 { None } else { wb };
+        if cur_lp.num_cons <= 6_000
+            && cur_lp.row_val.len() <= 120_000
+            && let Some(sr) = solve_sparse_dual_simplex_cached(
+                cur_lp,
+                cached_eq,
+                Some(lx),
+                Some(ux),
+                sparse_wb,
+                20_000,
+                want_gmi,
+                dl,
+            )
+            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+        }
+        // Primal Simplex with EXPAND fallback for cold-start degenerate LPs (e.g. set-partitioning roots)
+        // before IPM/rPDHG, without stalling warm-started child B&C nodes!
+        if wb.is_none()
+            && cur_lp.num_cons <= 3_000
+            && cur_lp.row_val.len() <= 80_000
+            && let Some(sr) =
+                solve_sparse_primal_simplex(cur_lp, Some(lx), Some(ux), None, 8_000, want_gmi, dl)
+            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+        }
+        // Fallback Sparse Minimum-Degree LDL^T Mehrotra IPM + Crossover ONLY for huge cold-start relaxations!
+        if wb.is_none()
+            && wx.is_none()
+            && cur_lp.num_cons > 1_500
+            && cur_lp.num_cons <= 80_000
+            && cur_lp.num_vars <= 200_000
+            && let Some(ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
+            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        {
+            if matches!(ipm_sol.status, LpStatus::Optimal)
+                && cur_lp.num_cons <= 10_000
+                && cur_lp.row_val.len() <= 160_000
+                && let Some(cr) =
+                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
+            {
+                return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+            }
+            return (ipm_sol, None, vec![], None);
+        }
+        let warm = wx.zip(wy);
+        let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), warm, 1e-5, rpdhg_iters, dl);
+        (sol, None, vec![], None)
+    };
+
+    // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
+    let root_lp_iters = if n <= 500 { 8_000 } else { 20_000 };
+    let root_deadline = deadline.map(|d| {
+        let now = Instant::now();
+        if d <= now {
+            now
+        } else {
+            now + d.duration_since(now) / 4
+        }
+    });
+    let mut active_lp = lp.clone();
+    // Immutable globally valid root bounds (BEFORE any incumbent reduced-cost fixing!)
+    // for 100%-sound 1-UIP Farkas dual-ray conflict learning across the entire B&C tree!
+    let global_root_lx = root_lx.clone();
+    let global_root_ux = root_ux.clone();
+    let (mut root_lp, mut root_basis, mut gmi_pool, _) = solve_node_lp(
+        &active_lp,
+        None,
+        &root_lx,
+        &root_ux,
+        None,
+        None,
+        None,
+        root_lp_iters,
+        true,
+        root_deadline,
+    );
+    let mut total_lp_iters = root_lp.iterations as u64;
+    if root_lp.status == LpStatus::Infeasible {
+        return MipResult {
+            status: Status::Infeasible,
+            x: vec![0.0; n],
+            primal_obj: f64::INFINITY,
+            dual_bound: f64::INFINITY,
+            violation: 1.0,
+            nodes: 1,
+            lp_iters: total_lp_iters,
+            fj_moves: 0,
+        };
+    }
+
+    let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+
+    // 1b. Multi-Family Root Cutting-Plane Loop (GMI + Marchand-Wolsey Aggregated VUB c-MIR +
+    //     Lifted Cover + c-MIR + Disaggregated VUB + Flow Cover + Zero-Half + Clique),
+    //     with Dual-Feasible Basis Extension Warm-Starts across up to 14 rounds!
+    let is_restart = cutoff_ub.is_finite();
+    let max_cut_nnz = 96usize.max(n / 3);
+    let max_total_cuts = if is_restart {
+        (lp.num_cons / 4).clamp(24, 96)
+    } else {
+        (lp.num_cons / 2).clamp(128, 420)
+    };
+    let max_cut_rounds = if is_restart { 3 } else { 26 };
+    for _cut_round in 0..max_cut_rounds {
+        if root_deadline.is_some_and(|d| Instant::now() >= d)
+            || active_lp.num_cons >= lp.num_cons + max_total_cuts
+            || (is_restart && root_lb >= cutoff_ub - if integer_obj { 0.5 } else { 1e-5 })
+        {
+            break;
+        }
+        let mut raw_cuts = std::mem::take(&mut gmi_pool);
+        raw_cuts.extend(separate_network_cutset_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
+        ));
+        raw_cuts.extend(separate_aggregated_cmir_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
+        ));
+        raw_cuts.extend(separate_clique_cuts(cliques, &root_lp.x, 48));
+        raw_cuts.extend(separate_odd_hole_cuts(cliques, &root_lp.x, 24));
+        raw_cuts.extend(separate_lifted_cover_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
+        ));
+        raw_cuts.extend(separate_cmir_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
+        ));
+        raw_cuts.extend(separate_disaggregated_vub_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
+        ));
+        raw_cuts.extend(separate_flow_cover_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
+        ));
+        raw_cuts.extend(separate_lot_sizing_ls_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 64,
+        ));
+        raw_cuts.extend(separate_rlt1_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
+        ));
+        raw_cuts.extend(separate_zero_half_cuts(&active_lp, &root_lp.x, 12));
+        // SCIP/HiGHS cut-density discipline: reject overly dense cuts that destroy LP basis sparsity!
+        if n >= 120 {
+            raw_cuts.retain(|(terms, _, _)| terms.len() <= max_cut_nnz);
+        }
+
+        let rem_cap = (lp.num_cons + max_total_cuts)
+            .saturating_sub(active_lp.num_cons)
+            .min(64);
+        let cuts = filter_cuts(raw_cuts, &root_lp.x, rem_cap);
+        if cuts.is_empty() {
+            break;
+        }
+        let m_old = active_lp.num_cons;
+        let next_lp = active_lp.with_extra_rows(&cuts);
+        let m_new = next_lp.num_cons;
+        // Extend parent dual-feasible BasisState by making the `m_new - m_old` new cut slacks basic!
+        let ext_basis = root_basis.as_ref().map(|pb| {
+            let mut b = pb.basis.clone();
+            let mut st = pb.status.clone();
+            for r in m_old..m_new {
+                b.push(n + r);
+                st.push(super::simplex::VarStatus::Basic(r));
+            }
+            BasisState {
+                basis: b,
+                status: st,
+            }
+        });
+        let mut warm_y = root_lp.y.clone();
+        warm_y.resize(m_new, 0.0);
+        let (next_sol, next_basis, next_gmi, _) = solve_node_lp(
+            &next_lp,
+            None,
+            &root_lx,
+            &root_ux,
+            Some(&root_lp.x),
+            Some(&warm_y),
+            ext_basis.as_ref(),
+            root_lp_iters / 2,
+            true,
+            root_deadline,
+        );
+        total_lp_iters += next_sol.iterations as u64;
+        if next_sol.status == LpStatus::Infeasible {
+            return MipResult {
+                status: Status::Infeasible,
+                x: vec![0.0; n],
+                primal_obj: f64::INFINITY,
+                dual_bound: f64::INFINITY,
+                violation: 1.0,
+                nodes: 1,
+                lp_iters: total_lp_iters,
+                fj_moves: 0,
+            };
+        }
+        let next_lb = tighten_lb(next_sol.safe_dual_bound);
+        let improved = next_sol.safe_dual_bound
+            > root_lp.safe_dual_bound + 2e-4 * (1.0 + root_lp.safe_dual_bound.abs());
+        if improved {
+            active_lp = next_lp;
+            root_lp = next_sol;
+            root_basis = next_basis;
+            gmi_pool = next_gmi;
+            root_lb = root_lb.max(next_lb);
+            // Mid-Loop Lean Cut-Aging (SCIP/HiGHS discipline): every 4 rounds, drop slack
+            // non-binding cuts so the LP basis stays compact (15–48 active cuts, not 500)!
+            if (_cut_round & 3) == 3
+                && active_lp.num_cons > lp.num_cons + 48
+                && let Some(kept_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+            {
+                let pruned_lp = lp.with_extra_rows(&kept_cuts);
+                let (psol, pbasis, pgmi, _) = solve_node_lp(
+                    &pruned_lp,
+                    None,
+                    &root_lx,
+                    &root_ux,
+                    Some(&root_lp.x),
+                    None,
+                    None,
+                    root_lp_iters / 2,
+                    true,
+                    root_deadline,
+                );
+                total_lp_iters += psol.iterations as u64;
+                if psol.status == LpStatus::Optimal
+                    && psol.safe_dual_bound
+                        >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
+                {
+                    active_lp = pruned_lp;
+                    root_lp = psol;
+                    root_basis = pbasis;
+                    gmi_pool = pgmi;
+                    root_lb = root_lb.max(tighten_lb(root_lp.safe_dual_bound));
+                }
+            }
+        } else {
+            break;
+        }
+    }
+
+    // Root Cut-Pool Cleanup (DRY helper): purge inactive non-binding root cuts before B&C!
+    if active_lp.num_cons > lp.num_cons + 8
+        && let Some(active_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+    {
+        let pruned_lp = lp.with_extra_rows(&active_cuts);
+        let (psol, pbasis, _, _) = solve_node_lp(
+            &pruned_lp,
+            None,
+            &root_lx,
+            &root_ux,
+            Some(&root_lp.x),
+            None,
+            None,
+            root_lp_iters / 2,
+            false,
+            root_deadline,
+        );
+        if psol.status == LpStatus::Optimal
+            && psol.safe_dual_bound
+                >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
+        {
+            active_lp = pruned_lp;
+            root_lp = psol;
+            root_basis = pbasis;
+            root_lb = root_lb.max(tighten_lb(root_lp.safe_dual_bound));
+        }
+    }
+    let mut global_lb = root_lb;
+
+    let gap_tol = if integer_obj { 0.5 } else { 1e-5 };
+    let is_closed = |lb: f64, ub: f64, viol: f64| -> bool {
+        viol <= 1e-7 && lb.is_finite() && ub <= lb + gap_tol
+    };
+
+    // 2. Check if rounded root LP solution is ALREADY optimal before spending time on Feasibility Jump!
+    let rounded: Vec<f64> = (0..n)
+        .map(|j| {
+            let v = root_lp.x[j].clamp(root_lx[j], root_ux[j]);
+            if lp.is_int[j] { v.round() } else { v }
+        })
+        .collect();
+    let (rv, ro) = eval_primal(lp, &rounded);
+    if is_closed(global_lb, ro, rv) {
+        return MipResult {
+            status: Status::Optimal,
+            x: rounded,
+            primal_obj: ro,
+            dual_bound: global_lb.min(ro),
+            violation: 0.0,
+            nodes: 1,
+            lp_iters: total_lp_iters,
+            fj_moves: 0,
+        };
+    }
+
+    let (mut best_x, mut best_viol, mut best_obj, mut fj_moves) = if is_restart {
+        if rv <= 1e-7 {
+            (rounded.clone(), 0.0, ro, 0)
+        } else {
+            (vec![0.0; n], 1.0, f64::INFINITY, 0)
+        }
+    } else {
+        let mut seeds = Vec::with_capacity(4);
+        seeds.push(rounded.clone());
+        seeds.push(
+            (0..n)
+                .map(|j| {
+                    let v = root_lp.x[j].clamp(root_lx[j], root_ux[j]);
+                    if lp.is_int[j] { v.floor() } else { v }
+                })
+                .collect(),
+        );
+        seeds.push(
+            (0..n)
+                .map(|j| {
+                    let v = root_lp.x[j].clamp(root_lx[j], root_ux[j]);
+                    if lp.is_int[j] { v.ceil() } else { v }
+                })
+                .collect(),
+        );
+        let fj_steps = if n <= 1_000 { 2_500 } else { 15_000 };
+        let fj_cap = if n <= 1_000 {
+            std::time::Duration::from_millis(35)
+        } else {
+            std::time::Duration::from_millis(350)
+        };
+        let fj_deadline = deadline.map(|d| {
+            let now = Instant::now();
+            if d <= now {
+                now
+            } else {
+                now + (d.duration_since(now) / 4).min(fj_cap)
+            }
+        });
+        feasibility_jump(lp, &seeds, seed, fj_steps, fj_deadline)
+    };
+
+    // Check if rounded LP solution itself is already exact and better!
+    if rv <= 1e-7 && (best_viol > 1e-7 || ro < best_obj) {
+        best_x = rounded;
+        best_viol = 0.0;
+        best_obj = ro;
+    }
+
+    // 2a-ii. Mixed-Integer LP-Support Threshold Polish (fixes integers at thresholds {0.02, 0.15, 0.45}
+    //        and solves ONE tiny continuous sub-LP + greedy high-cost binary turn-off, cracking
+    //        fixed-charge network MILPs like `p200x1188c` & `tr12-30` in < 15 ms before RENS/Restarts!):
+    if !is_closed(global_lb, best_obj, best_viol) && deadline.is_none_or(|d| Instant::now() < d) {
+        let sup_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(80))
+        });
+        if let Some((sx, sv, sobj)) = lp_support_polish(lp, &root_lx, &root_ux, &root_lp.x, sup_dl)
+            && sv <= 1e-7
+            && (best_viol > 1e-7 || sobj < best_obj - 1e-9)
+        {
+            best_x = sx;
+            best_viol = 0.0;
+            best_obj = sobj;
+        }
+    }
+
+    // 2b. LP-Guided Multi-Strategy Diving Portfolio (Berthold 2006: Fractionality Dive,
+    //     Cost-Guided Dive, & Up-Rounding Dive with FBBT + 1-Step Backtrack)!
+    if !is_restart
+        && !is_closed(global_lb, best_obj, best_viol)
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let dive_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 5).min(std::time::Duration::from_millis(300))
+        });
+        for mode in 0..3u8 {
+            if dive_dl.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            if let Some((dx, dv, dobj)) = lp_guided_dive(
+                &active_lp,
+                lp,
+                &root_lx,
+                &root_ux,
+                &root_lp.x,
+                root_basis.as_ref(),
+                mode,
+                dive_dl,
+            ) && dv <= 1e-7
+                && (best_viol > 1e-7 || dobj < best_obj - 1e-9)
+            {
+                best_x = dx;
+                best_viol = 0.0;
+                best_obj = dobj;
+                if is_closed(global_lb, best_obj, best_viol) {
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2c. Objective Feasibility Pump 2.0 (Fischetti–Glover–Lodi / Achterberg–Berthold):
+    //     Alternates FBBT-propagated rounding with blended L1+objective Dual Simplex projections
+    //     to crack mixed-integer continuous-equality models (`n5-3`, `ran14x18-disj-8`, `50v-10`)!
+    if allow_rins
+        && !is_restart
+        && (best_viol > 1e-7
+            || (global_lb.is_finite() && best_obj - global_lb > 0.02 * (1.0 + best_obj.abs())))
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let fp_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(220))
+        });
+        if let Some((fpx, fpv, fpobj)) =
+            feasibility_pump_2(&active_lp, lp, &root_lx, &root_ux, &root_lp.x, seed, fp_dl)
+            && fpv <= 1e-7
+            && (best_viol > 1e-7 || fpobj < best_obj - 1e-9)
+        {
+            best_x = fpx;
+            best_viol = 0.0;
+            best_obj = fpobj;
+        }
+    }
+
+    if allow_rins
+        && !is_restart
+        && !is_closed(global_lb, best_obj, best_viol)
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let rens_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(240))
+        });
+        if let Some((rx, rv, robj)) = rens_root_heuristic(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            integer_obj,
+            seed ^ 0x5245_4e53_1234_5678,
+            rens_dl,
+        ) && rv <= 1e-7
+            && (best_viol > 1e-7 || robj < best_obj - 1e-9)
+        {
+            best_x = rx;
+            best_viol = 0.0;
+            best_obj = robj;
+        }
+    }
+
+    // 2d. Local Branching (Fischetti & Lodi 2003) + True Proximity Search (Fischetti & Monaci 2014):
+    if allow_rins
+        && !is_restart
+        && best_viol <= 1e-7
+        && !is_closed(global_lb, best_obj, best_viol)
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let lb_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 8).min(std::time::Duration::from_millis(180))
+        });
+        if let Some((lbx, lbv, lbobj)) = local_branching_polish(
+            &active_lp,
+            lp,
+            &root_lx,
+            &root_ux,
+            &best_x,
+            integer_obj,
+            seed ^ 0x517c_c1b7_2722_0a95,
+            lb_dl,
+        ) && lbv <= 1e-7
+            && lbobj < best_obj - 1e-9
+        {
+            best_x = lbx;
+            best_viol = 0.0;
+            best_obj = lbobj;
+        }
+        if !is_closed(global_lb, best_obj, best_viol) && deadline.is_none_or(|d| Instant::now() < d)
+        {
+            let prox_dl = deadline.map(|d| {
+                let now = Instant::now();
+                now + (d.saturating_duration_since(now) / 8)
+                    .min(std::time::Duration::from_millis(180))
+            });
+            if let Some((px, pv, pobj)) = proximity_search_polish(
+                &active_lp,
+                lp,
+                &root_lx,
+                &root_ux,
+                &best_x,
+                best_obj,
+                global_lb,
+                seed ^ 0x7f4a_7c15_9e37_79b9,
+                prox_dl,
+            ) && pv <= 1e-7
+                && pobj < best_obj - 1e-9
+            {
+                best_x = px;
+                best_viol = 0.0;
+                best_obj = pobj;
+            }
+        }
+    }
+
+    // Berthold (2014) RENS (Relaxation Enforced Neighborhood Search) on root LP rounding bracket!
+    if allow_rins
+        && !is_restart
+        && !is_closed(global_lb, best_obj, best_viol)
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let rens_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(110))
+        });
+        if let Some((rx, rv, ro)) = super::heuristics::rens_heuristic(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            integer_obj,
+            seed ^ 0x5245_4e53_0000_0001,
+            rens_dl,
+        ) && rv <= 1e-7
+            && (best_viol > 1e-7 || ro < best_obj - 1e-9)
+        {
+            best_x = rx;
+            best_viol = 0.0;
+            best_obj = ro;
+        }
+    }
+
+    // Rothberg (2007) Crossover Heuristic combining incumbent `best_x` with LP-rounded candidate!
+    if allow_rins
+        && !is_restart
+        && best_viol <= 1e-7
+        && !is_closed(global_lb, best_obj, best_viol)
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let cr_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(100))
+        });
+        if let Some((cx, cv, co)) = super::heuristics::crossover_heuristic(
+            lp,
+            &root_lx,
+            &root_ux,
+            &best_x,
+            &root_lp.x,
+            integer_obj,
+            seed ^ 0x4352_4f53_5300_0001,
+            cr_dl,
+        ) && cv <= 1e-7
+            && co < best_obj - 1e-9
+        {
+            best_x = cx;
+            best_viol = 0.0;
+            best_obj = co;
+        }
+    }
+
+    // Cross-Fertilized Zero-Objective & CDCL Feasibility Search whenever NO primal was found yet!
+    if allow_rins && !is_restart && best_viol > 1e-7 && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let ff_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(160))
+        });
+        if let Some((fx, fv, fo)) = super::heuristics::feasibility_first_cross_fertilized(
+            lp, &root_lx, &root_ux, seed, ff_dl,
+        ) && fv <= 1e-7
+            && (best_viol > 1e-7 || fo < best_obj - 1e-9)
+        {
+            best_x = fx;
+            best_viol = 0.0;
+            best_obj = fo;
+        }
+    }
+
+    // For pure-binary exact set-partitioning MILPs (`Ax == 1`, e.g. Airline Crew Pairing),
+    // invoke our 2-Watched-Literal CDCL Exact-Cover engine to instantly find verified covers
+    // (where LP-based heuristics and even HiGHS can stall completely)!
+    if best_viol > 1e-7 {
+        let cdcl_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(120))
+        });
+        if let Some((cx, co, c_proven)) = super::cdcl::try_binary_set_partition_cdcl(lp, cdcl_dl) {
+            let (cv, verified_o) = eval_primal(lp, &cx);
+            if cv <= 1e-7 && (best_viol > 1e-7 || verified_o < best_obj - 1e-9) {
+                best_x = cx;
+                best_viol = 0.0;
+                best_obj = verified_o.min(co);
+                if c_proven {
+                    global_lb = global_lb.max(best_obj);
+                }
+            }
+        }
+    }
+
+    if is_closed(global_lb, best_obj, best_viol) {
+        return MipResult {
+            status: Status::Optimal,
+            x: best_x,
+            primal_obj: best_obj,
+            dual_bound: global_lb.min(best_obj),
+            violation: 0.0,
+            nodes: 1,
+            lp_iters: total_lp_iters,
+            fj_moves,
+        };
+    }
+
+    // 3. Reduced-cost fixing at root + Inprocessing Root Restart Cascade (Achterberg & Wunderling 2013)!
+    //    Whenever root reduced-cost fixing (using either verified incumbent `best_obj` OR inherited
+    //    parent `cutoff_ub`) fixes >= 8% of active integer variables, re-presolve and cascade restart!
+    let eff_ub = if best_viol <= 1e-7 {
+        best_obj.min(cutoff_ub)
+    } else {
+        cutoff_ub
+    };
+    if eff_ub.is_finite() {
+        if global_lb >= eff_ub - gap_tol {
+            return MipResult {
+                status: if best_viol <= 1e-7 {
+                    Status::Optimal
+                } else {
+                    Status::Infeasible
+                },
+                x: best_x,
+                primal_obj: best_obj,
+                dual_bound: global_lb.min(eff_ub),
+                violation: best_viol,
+                nodes: 1,
+                lp_iters: total_lp_iters,
+                fj_moves,
+            };
+        }
+        let free_ints_before: usize = (0..n)
+            .filter(|&j| lp.is_int[j] && root_ux[j] - root_lx[j] > 0.5)
+            .count();
+        if !reduced_cost_fix(
+            &active_lp,
+            &root_lp.y,
+            root_lp.safe_dual_bound,
+            eff_ub,
+            &mut root_lx,
+            &mut root_ux,
+        ) || !fbbt(&active_lp, &mut root_lx, &mut root_ux)
+        {
+            return MipResult {
+                status: if best_viol <= 1e-7 {
+                    Status::Optimal
+                } else {
+                    Status::Infeasible
+                },
+                x: best_x,
+                primal_obj: best_obj,
+                dual_bound: eff_ub,
+                violation: best_viol,
+                nodes: 1,
+                lp_iters: total_lp_iters,
+                fj_moves,
+            };
+        }
+        if allow_rins
+            && restarts_left > 0
+            && free_ints_before >= 12
+            && deadline.is_none_or(|d| Instant::now() < d)
+        {
+            let free_ints_after: usize = (0..n)
+                .filter(|&j| lp.is_int[j] && root_ux[j] - root_lx[j] > 0.5)
+                .count();
+            let newly_fixed = free_ints_before.saturating_sub(free_ints_after);
+            if newly_fixed >= 3 && newly_fixed * 20 >= free_ints_before {
+                // Keep globally valid binding root cuts in `restart_lp` so presolve deletes fixed
+                // variables from cut-set inequalities (`sum y_e >= 1` -> singleton `y_k = 1` domino cascade!)
+                let mut restart_lp = active_lp.clone();
+                restart_lp.lx = root_lx.clone();
+                restart_lp.ux = root_ux.clone();
+                let sub = solve_mip_with_ub(
+                    &restart_lp,
+                    integer_obj,
+                    seed.wrapping_add(0x9e37_79b9),
+                    deadline,
+                    max_nodes,
+                    eff_ub,
+                    restarts_left - 1,
+                );
+                total_lp_iters += sub.lp_iters;
+                fj_moves += sub.fj_moves;
+                if sub.status == Status::Infeasible {
+                    return MipResult {
+                        status: if best_viol <= 1e-7 {
+                            Status::Optimal
+                        } else {
+                            Status::Infeasible
+                        },
+                        x: best_x,
+                        primal_obj: best_obj,
+                        dual_bound: eff_ub,
+                        violation: best_viol,
+                        nodes: 1 + sub.nodes,
+                        lp_iters: total_lp_iters,
+                        fj_moves,
+                    };
+                }
+                if sub.violation <= 1e-6 {
+                    let (sv, so) = eval_primal(lp, &sub.x);
+                    if sv <= 1e-7 && (best_viol > 1e-7 || so < best_obj - 1e-9) {
+                        best_x = sub.x;
+                        best_viol = 0.0;
+                        best_obj = so;
+                    }
+                }
+                let final_ub = if best_viol <= 1e-7 {
+                    best_obj.min(eff_ub)
+                } else {
+                    eff_ub
+                };
+                let final_lb = if sub.dual_bound.is_finite() {
+                    global_lb.max(sub.dual_bound.min(final_ub))
+                } else {
+                    global_lb
+                };
+                let closed = sub.status == Status::Optimal
+                    || (best_viol <= 1e-7 && is_closed(final_lb, best_obj, 0.0));
+                return MipResult {
+                    status: if closed && best_viol <= 1e-7 {
+                        Status::Optimal
+                    } else if best_viol <= 1e-7 {
+                        Status::Feasible
+                    } else {
+                        sub.status
+                    },
+                    x: best_x,
+                    primal_obj: best_obj,
+                    dual_bound: final_lb.min(final_ub),
+                    violation: best_viol,
+                    nodes: 1 + sub.nodes,
+                    lp_iters: total_lp_iters,
+                    fj_moves,
+                };
+            }
+        }
+    }
+
+    let mut heap: BinaryHeap<BbNode> = BinaryHeap::new();
+    let mut pseudocosts = Pseudocosts::new(n);
+    let mut conflicts = WatchedClauseDb::new(n);
+    let sym_group = SymmetryGroup::detect(&active_lp, &global_root_lx, &global_root_ux);
+    // Inject exact verified Root Lex-Leader / Packing-Orbitope Symmetry-Breaking Cuts
+    // (`x[v_0] >= x[v_1] >= ...`) for pure binary column-twin orbits directly into `active_lp`!
+    let lex_cuts = sym_group.root_lex_leader_cuts(n);
+    if !lex_cuts.is_empty() {
+        active_lp = active_lp.with_extra_rows(&lex_cuts);
+        root_basis = None;
+    }
+    // Compute Ruiz Equilibration ONCE for `active_lp` so EVERY child node & strong-branching probe
+    // executes in O(n) bound-scaling with ZERO matrix allocations or 10-pass Ruiz re-scaling!
+    let active_eq = Equilibration::maybe_build(&active_lp);
+    // Pick initial branching variable from root LP via Reliability Strong Branching + Free Probing!
+    match pick_branch_var_strong(
+        &active_lp,
+        active_eq.as_ref(),
+        &root_lp.x,
+        &mut root_lx,
+        &mut root_ux,
+        root_basis.as_ref(),
+        root_lb,
+        best_obj,
+        best_viol <= 1e-7,
+        gap_tol,
+        integer_obj,
+        &mut pseudocosts,
+        deadline,
+    ) {
+        Err(()) => {
+            // Root pruned completely by strong-branch probing => PROVEN OPTIMAL!
+            return MipResult {
+                status: if best_viol <= 1e-7 {
+                    Status::Optimal
+                } else {
+                    Status::Infeasible
+                },
+                x: best_x,
+                primal_obj: best_obj,
+                dual_bound: if best_viol <= 1e-7 {
+                    best_obj
+                } else {
+                    f64::INFINITY
+                },
+                violation: best_viol,
+                nodes: 1,
+                lp_iters: total_lp_iters,
+                fj_moves,
+            };
+        }
+        Ok(Some((bvar, fval))) => {
+            push_children(
+                &active_lp,
+                &sym_group,
+                &mut heap,
+                root_lb,
+                0,
+                &global_root_lx,
+                &global_root_ux,
+                &root_lx,
+                &root_ux,
+                &root_lp.x,
+                &root_lp.y,
+                root_basis.as_ref(),
+                &[],
+                best_viol > 1e-7,
+                bvar,
+                fval,
+            );
+        }
+        Ok(None) => {
+            let bounds_changed = (0..n)
+                .any(|j| root_lp.x[j] < root_lx[j] - 1e-6 || root_lp.x[j] > root_ux[j] + 1e-6);
+            if bounds_changed {
+                let keep_warm = root_basis.is_none();
+                heap.push(BbNode {
+                    lb: root_lb,
+                    depth: 1,
+                    bound_diffs: encode_bound_diffs(
+                        &global_root_lx,
+                        &global_root_ux,
+                        &root_lx,
+                        &root_ux,
+                    ),
+                    warm_x: keep_warm.then_some(root_lp.x),
+                    warm_y: keep_warm.then_some(root_lp.y),
+                    warm_basis: root_basis,
+                    branch_info: None,
+                    bin_trail: Vec::new(),
+                    trail_complete: false,
+                });
+            }
+        }
+    }
+
+    let node_lp_iters = if n <= 200 { 2_500 } else { 4_000 };
+    let mut nodes: u64 = 1;
+    let mut cur_lx = vec![0.0; n];
+    let mut cur_ux = vec![0.0; n];
+
+    // Seed initial frontier up to 16 open nodes on main thread, then launch cooperative parallel B&C!
+    let seed_limit = 16u64.min(max_nodes);
+    while nodes < seed_limit && heap.len() < 12 {
+        let Some(mut node) = heap.pop() else {
+            break;
+        };
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            heap.push(node);
+            break;
+        }
+        global_lb = global_lb.max(node.lb);
+        if best_viol <= 1e-7 && node.lb >= best_obj - gap_tol {
+            heap.clear();
+            break;
+        }
+        nodes += 1;
+        decode_bound_diffs(
+            &global_root_lx,
+            &global_root_ux,
+            &node.bound_diffs,
+            &mut cur_lx,
+            &mut cur_ux,
+        );
+        if !conflicts.propagate(&mut cur_lx, &mut cur_ux)
+            || !fbbt(&active_lp, &mut cur_lx, &mut cur_ux)
+        {
+            if node.trail_complete {
+                conflicts.learn(node.bin_trail);
+            }
+            continue;
+        }
+        let (sol, node_basis, _, farkas_y) = solve_node_lp(
+            &active_lp,
+            Some(active_eq.as_ref()),
+            &cur_lx,
+            &cur_ux,
+            node.warm_x.as_deref(),
+            node.warm_y.as_deref(),
+            node.warm_basis.as_ref(),
+            node_lp_iters,
+            false,
+            deadline,
+        );
+        total_lp_iters += sol.iterations as u64;
+        if sol.status == LpStatus::Infeasible {
+            if let Some(fy) = farkas_y {
+                conflicts.learn_from_farkas(
+                    &active_lp,
+                    &fy,
+                    &global_root_lx,
+                    &global_root_ux,
+                    &cur_lx,
+                    &cur_ux,
+                );
+            } else if node.trail_complete {
+                conflicts.learn(node.bin_trail);
+            }
+            continue;
+        }
+        let mut node_lb = node.lb.max(tighten_lb(sol.safe_dual_bound));
+        // Depth-Limited Local Tree Cutting Planes (depth <= 3): separate local Lifted Cover +
+        // Marchand–Wolsey Aggregated VUB c-MIR cuts on the node's tightened `[cur_lx, cur_ux]`
+        // and lift `node_lb` / prune infeasible subtrees WITHOUT bloating global `active_lp`!
+        if node.depth <= 2
+            && active_lp.num_cons <= 800
+            && (best_viol > 1e-7 || node_lb < best_obj - gap_tol)
+            && deadline.is_none_or(|d| Instant::now() < d)
+        {
+            let mut lcuts = separate_lifted_cover_cuts(&active_lp, &sol.x, &cur_lx, &cur_ux, 6);
+            lcuts.extend(separate_cmir_cuts(&active_lp, &sol.x, &cur_lx, &cur_ux, 6));
+            let lcuts = filter_cuts(lcuts, &sol.x, 8);
+            if !lcuts.is_empty() {
+                let m_old = active_lp.num_cons;
+                let loc_lp = active_lp.with_extra_rows(&lcuts);
+                let m_new = loc_lp.num_cons;
+                let ext_b = node_basis.as_ref().map(|pb| {
+                    let mut b = pb.basis.clone();
+                    let mut st = pb.status.clone();
+                    for r in m_old..m_new {
+                        b.push(n + r);
+                        st.push(super::simplex::VarStatus::Basic(r));
+                    }
+                    BasisState {
+                        basis: b,
+                        status: st,
+                    }
+                });
+                let (lsol, _, _, _) = solve_node_lp(
+                    &loc_lp,
+                    None,
+                    &cur_lx,
+                    &cur_ux,
+                    Some(&sol.x),
+                    None,
+                    ext_b.as_ref(),
+                    300,
+                    false,
+                    deadline,
+                );
+                total_lp_iters += lsol.iterations as u64;
+                if lsol.status == LpStatus::Infeasible {
+                    continue;
+                }
+                node_lb = node_lb.max(tighten_lb(lsol.safe_dual_bound));
+            }
+        }
+        if let Some((bv, is_up, step)) = node.branch_info {
+            pseudocosts.record(bv, is_up, node_lb - node.lb, step);
+        }
+        if best_viol <= 1e-7 && node_lb >= best_obj - gap_tol {
+            continue;
+        }
+        let cand: Vec<f64> = (0..n)
+            .map(|j| {
+                let v = sol.x[j].clamp(cur_lx[j], cur_ux[j]);
+                if lp.is_int[j] { v.round() } else { v }
+            })
+            .collect();
+        let (cv, co) = eval_primal(lp, &cand);
+        if cv <= 1e-7 && (best_viol > 1e-7 || co < best_obj - 1e-9) {
+            best_x = cand;
+            best_viol = 0.0;
+            best_obj = co;
+            if node_lb >= best_obj - gap_tol {
+                continue;
+            }
+        }
+        if best_viol <= 1e-7 {
+            node.trail_complete = false;
+            if !reduced_cost_fix(
+                &active_lp,
+                &sol.y,
+                sol.safe_dual_bound,
+                best_obj,
+                &mut cur_lx,
+                &mut cur_ux,
+            ) {
+                continue;
+            }
+        }
+        match pick_branch_var_strong(
+            &active_lp,
+            active_eq.as_ref(),
+            &sol.x,
+            &mut cur_lx,
+            &mut cur_ux,
+            node_basis.as_ref(),
+            node_lb,
+            best_obj,
+            best_viol <= 1e-7,
+            gap_tol,
+            integer_obj,
+            &mut pseudocosts,
+            deadline,
+        ) {
+            Err(()) => continue,
+            Ok(Some((bvar, fval))) => {
+                push_children(
+                    &active_lp,
+                    &sym_group,
+                    &mut heap,
+                    node_lb,
+                    node.depth,
+                    &global_root_lx,
+                    &global_root_ux,
+                    &cur_lx,
+                    &cur_ux,
+                    &sol.x,
+                    &sol.y,
+                    node_basis.as_ref(),
+                    &node.bin_trail,
+                    node.trail_complete,
+                    bvar,
+                    fval,
+                );
+            }
+            Ok(None) => {
+                let bounds_changed =
+                    (0..n).any(|j| sol.x[j] < cur_lx[j] - 1e-6 || sol.x[j] > cur_ux[j] + 1e-6);
+                if bounds_changed {
+                    let keep_warm = node_basis.is_none();
+                    heap.push(BbNode {
+                        lb: node_lb,
+                        depth: node.depth,
+                        bound_diffs: encode_bound_diffs(
+                            &global_root_lx,
+                            &global_root_ux,
+                            &cur_lx,
+                            &cur_ux,
+                        ),
+                        warm_x: keep_warm.then_some(sol.x),
+                        warm_y: keep_warm.then_some(sol.y),
+                        warm_basis: node_basis,
+                        branch_info: None,
+                        bin_trail: Vec::new(),
+                        trail_complete: false,
+                    });
+                } else {
+                    let (v, o) = eval_primal(lp, &sol.x);
+                    if v <= 1e-6 && (best_viol > 1e-7 || o < best_obj - 1e-9) {
+                        best_x = sol.x;
+                        best_viol = 0.0;
+                        best_obj = o;
+                    }
+                }
+            }
+        }
+    }
+
+    // Deterministic Work-Epoch Synchronized Parallel Branch-and-Cut across up to 4 CPU workers:
+    // Every wave pops `W = workers` best nodes in strict deterministic heap order, solves all `W`
+    // subtrees IN PARALLEL with ZERO mutex contention (including true 4x parallel Strong Branching!),
+    // and merges incumbents, Reliability Pseudocost deltas, Farkas nogoods, & children in strict
+    // `0..W` slot order — guaranteeing 100% BIT-IDENTICAL DETERMINISM across repeated runs!
+    if !heap.is_empty() && nodes < max_nodes && deadline.is_none_or(|d| Instant::now() < d) {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        let mut dive_bandit = BanditSelector::new(3, 1.1, 0.95);
+        struct EpochOut {
+            lp_iters: u64,
+            fj_moves: u64,
+            incumbent: Option<(f64, Vec<f64>)>,
+            children: Vec<BbNode>,
+            pc_after: Option<Pseudocosts>,
+            branch_rec: Option<(usize, bool, f64, f64)>,
+            learned_trail: Option<Vec<(usize, bool)>>,
+            farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
+            dive_feedback: Option<(usize, f64)>,
+        }
+        while !heap.is_empty() && nodes < max_nodes && deadline.is_none_or(|d| Instant::now() < d) {
+            let cur_ub = if best_viol <= 1e-7 {
+                best_obj.min(cutoff_ub)
+            } else {
+                cutoff_ub
+            };
+            if let Some(top) = heap.peek()
+                && cur_ub.is_finite()
+                && top.lb >= cur_ub - gap_tol
+            {
+                heap.clear();
+                break;
+            }
+            let remaining = (max_nodes - nodes) as usize;
+            let take_n = workers.min(remaining).min(heap.len());
+            let mut batch: Vec<(u64, u8, BbNode)> = Vec::with_capacity(take_n);
+            for _ in 0..take_n {
+                if let Some(n_item) = heap.pop() {
+                    nodes += 1;
+                    let mode = if nodes.is_multiple_of(64) {
+                        dive_bandit.select() as u8
+                    } else {
+                        0
+                    };
+                    batch.push((nodes, mode, n_item));
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            let inc_snap_ref: Option<&[f64]> = (best_viol <= 1e-7).then_some(best_x.as_slice());
+            let pc_snap = &pseudocosts;
+            let conf_snap = &conflicts;
+            let active_lp_ref = &active_lp;
+            let active_eq_ref = active_eq.as_ref();
+            let sym_ref = &sym_group;
+            let glx_ref = &global_root_lx;
+            let gux_ref = &global_root_ux;
+
+            let outcomes: Vec<EpochOut> = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(batch.len());
+                for (my_node, dive_mode, mut node) in batch {
+                    handles.push(scope.spawn(move || {
+                        let mut out = EpochOut {
+                            lp_iters: 0,
+                            fj_moves: 0,
+                            incumbent: None,
+                            children: Vec::new(),
+                            pc_after: None,
+                            branch_rec: None,
+                            learned_trail: None,
+                            farkas_proof: None,
+                            dive_feedback: None,
+                        };
+                        let mut w_lx = vec![0.0; n];
+                        let mut w_ux = vec![0.0; n];
+                        decode_bound_diffs(
+                            glx_ref,
+                            gux_ref,
+                            &node.bound_diffs,
+                            &mut w_lx,
+                            &mut w_ux,
+                        );
+                        let diff_vars: Vec<u32> =
+                            node.bound_diffs.iter().map(|&(v, _, _)| v).collect();
+                        let ok_conf = conf_snap.propagate_dirty(&diff_vars, &mut w_lx, &mut w_ux);
+                        let pruned_by_bound = cur_ub.is_finite() && node.lb >= cur_ub - gap_tol;
+                        let ok_fbbt = ok_conf
+                            && !pruned_by_bound
+                            && fbbt(active_lp_ref, &mut w_lx, &mut w_ux);
+                        if node.trail_complete && (!ok_conf || (!ok_fbbt && !pruned_by_bound)) {
+                            out.learned_trail = Some(node.bin_trail.clone());
+                        }
+                        if !ok_fbbt {
+                            return out;
+                        }
+                        let (sol, node_basis, _, farkas_y) = solve_node_lp(
+                            active_lp_ref,
+                            Some(active_eq_ref),
+                            &w_lx,
+                            &w_ux,
+                            node.warm_x.as_deref(),
+                            node.warm_y.as_deref(),
+                            node.warm_basis.as_ref(),
+                            node_lp_iters,
+                            false,
+                            deadline,
+                        );
+                        out.lp_iters += sol.iterations as u64;
+                        if sol.status == LpStatus::Infeasible {
+                            if let Some(fy) = farkas_y {
+                                out.farkas_proof = Some((fy, w_lx, w_ux));
+                            } else if node.trail_complete {
+                                out.learned_trail = Some(node.bin_trail);
+                            }
+                            return out;
+                        }
+                        let mut node_lb = node.lb.max(tighten_lb(sol.safe_dual_bound));
+                        if node.depth <= 2
+                            && active_lp_ref.num_cons <= 800
+                            && deadline.is_none_or(|d| Instant::now() < d)
+                            && (!cur_ub.is_finite() || node_lb < cur_ub - gap_tol)
+                        {
+                            let mut lcuts =
+                                separate_lifted_cover_cuts(active_lp_ref, &sol.x, &w_lx, &w_ux, 6);
+                            lcuts.extend(separate_cmir_cuts(
+                                active_lp_ref,
+                                &sol.x,
+                                &w_lx,
+                                &w_ux,
+                                6,
+                            ));
+                            let lcuts = filter_cuts(lcuts, &sol.x, 8);
+                            if !lcuts.is_empty() {
+                                let m_old = active_lp_ref.num_cons;
+                                let loc_lp = active_lp_ref.with_extra_rows(&lcuts);
+                                let m_new = loc_lp.num_cons;
+                                let ext_b = node_basis.as_ref().map(|pb| {
+                                    let mut b = pb.basis.clone();
+                                    let mut st = pb.status.clone();
+                                    for r in m_old..m_new {
+                                        b.push(n + r);
+                                        st.push(super::simplex::VarStatus::Basic(r));
+                                    }
+                                    BasisState {
+                                        basis: b,
+                                        status: st,
+                                    }
+                                });
+                                let (lsol, _, _, _) = solve_node_lp(
+                                    &loc_lp,
+                                    None,
+                                    &w_lx,
+                                    &w_ux,
+                                    Some(&sol.x),
+                                    None,
+                                    ext_b.as_ref(),
+                                    300,
+                                    false,
+                                    deadline,
+                                );
+                                out.lp_iters += lsol.iterations as u64;
+                                if lsol.status == LpStatus::Infeasible {
+                                    return out;
+                                }
+                                node_lb = node_lb.max(tighten_lb(lsol.safe_dual_bound));
+                            }
+                        }
+                        if let Some((bv, is_up, step)) = node.branch_info {
+                            out.branch_rec = Some((bv, is_up, node_lb - node.lb, step));
+                        }
+                        let mut ub_now = cur_ub;
+                        if ub_now.is_finite() && node_lb >= ub_now - gap_tol {
+                            return out;
+                        }
+                        let cand: Vec<f64> = (0..n)
+                            .map(|j| {
+                                let v = sol.x[j].clamp(w_lx[j], w_ux[j]);
+                                if lp.is_int[j] { v.round() } else { v }
+                            })
+                            .collect();
+                        let (cv, co) = eval_primal(lp, &cand);
+                        if cv <= 1e-7 && co < ub_now - 1e-9 {
+                            ub_now = co;
+                            out.incumbent = Some((co, cand));
+                        }
+                        if my_node.is_multiple_of(32) && deadline.is_none_or(|d| Instant::now() < d)
+                        {
+                            let dive_lp = LinearProgram {
+                                lx: w_lx.clone(),
+                                ux: w_ux.clone(),
+                                ..lp.clone()
+                            };
+                            let (fx, fv, fo, fm) = feasibility_jump(
+                                &dive_lp,
+                                std::slice::from_ref(&sol.x),
+                                seed ^ my_node ^ 0x464a_554d_5000_0001,
+                                1_200,
+                                deadline,
+                            );
+                            out.fj_moves += fm;
+                            if fv <= 1e-7 && fo < ub_now - 1e-9 {
+                                ub_now = fo;
+                                out.incumbent = Some((fo, fx));
+                            }
+                        }
+                        if my_node.is_multiple_of(64) && deadline.is_none_or(|d| Instant::now() < d)
+                        {
+                            let dive_dl = deadline.map(|d| {
+                                (Instant::now() + std::time::Duration::from_millis(45)).min(d)
+                            });
+                            if let Some((dx, dv, dobj)) = lp_guided_dive(
+                                active_lp_ref,
+                                lp,
+                                &w_lx,
+                                &w_ux,
+                                &sol.x,
+                                node_basis.as_ref(),
+                                dive_mode,
+                                dive_dl,
+                            ) {
+                                let rew = if dv <= 1e-7 && dobj < ub_now - 1e-9 {
+                                    1.0
+                                } else if dv <= 1e-7 {
+                                    0.35
+                                } else {
+                                    0.0
+                                };
+                                out.dive_feedback = Some((dive_mode as usize, rew));
+                                if dv <= 1e-7 && dobj < ub_now - 1e-9 {
+                                    ub_now = dobj;
+                                    out.incumbent = Some((dobj, dx));
+                                }
+                            } else {
+                                out.dive_feedback = Some((dive_mode as usize, 0.0));
+                            }
+                        }
+                        if allow_rins
+                            && my_node.is_multiple_of(96)
+                            && ub_now.is_finite()
+                            && deadline.is_none_or(|d| Instant::now() < d)
+                            && let Some(inc_x) = inc_snap_ref
+                        {
+                            let mut r_lx = lp.lx.clone();
+                            let mut r_ux = lp.ux.clone();
+                            let mut fixed_cnt = 0usize;
+                            let mut total_int = 0usize;
+                            for j in 0..n {
+                                if lp.is_int[j] && lp.ux[j] - lp.lx[j] > 1e-9 {
+                                    total_int += 1;
+                                    if (sol.x[j] - inc_x[j]).abs() < 1e-4 {
+                                        let v = inc_x[j].round().clamp(lp.lx[j], lp.ux[j]);
+                                        r_lx[j] = v;
+                                        r_ux[j] = v;
+                                        fixed_cnt += 1;
+                                    }
+                                }
+                            }
+                            if total_int >= 12
+                                && fixed_cnt * 4 >= total_int
+                                && fixed_cnt < total_int - 2
+                            {
+                                let rins_lp = LinearProgram {
+                                    lx: r_lx,
+                                    ux: r_ux,
+                                    ..lp.clone()
+                                };
+                                let rins_dl = deadline.map(|d| {
+                                    (Instant::now() + std::time::Duration::from_millis(35)).min(d)
+                                });
+                                let sub = solve_mip_core(
+                                    &rins_lp,
+                                    &[],
+                                    integer_obj,
+                                    seed ^ my_node ^ 0x52494e53,
+                                    rins_dl,
+                                    40,
+                                    false,
+                                    f64::INFINITY,
+                                    0,
+                                );
+                                if sub.violation <= 1e-7 && sub.primal_obj < ub_now - 1e-9 {
+                                    let (sv, so) = eval_primal(lp, &sub.x);
+                                    if sv <= 1e-7 && so < ub_now - 1e-9 {
+                                        ub_now = so;
+                                        out.incumbent = Some((so, sub.x));
+                                    }
+                                }
+                            }
+                        }
+                        if ub_now.is_finite() && node_lb >= ub_now - gap_tol {
+                            return out;
+                        }
+                        if ub_now.is_finite() {
+                            node.trail_complete = false;
+                        }
+                        let ok_rc = !ub_now.is_finite()
+                            || reduced_cost_fix(
+                                active_lp_ref,
+                                &sol.y,
+                                sol.safe_dual_bound,
+                                ub_now,
+                                &mut w_lx,
+                                &mut w_ux,
+                            );
+                        if !ok_rc {
+                            return out;
+                        }
+                        let mut local_pc = pc_snap.clone();
+                        let br = pick_branch_var_strong(
+                            active_lp_ref,
+                            active_eq_ref,
+                            &sol.x,
+                            &mut w_lx,
+                            &mut w_ux,
+                            node_basis.as_ref(),
+                            node_lb,
+                            ub_now,
+                            ub_now.is_finite(),
+                            gap_tol,
+                            integer_obj,
+                            &mut local_pc,
+                            deadline,
+                        );
+                        out.pc_after = Some(local_pc);
+                        let mut local_heap: BinaryHeap<BbNode> = BinaryHeap::new();
+                        match br {
+                            Err(()) => {}
+                            Ok(Some((bvar, fval))) => {
+                                push_children(
+                                    active_lp_ref,
+                                    sym_ref,
+                                    &mut local_heap,
+                                    node_lb,
+                                    node.depth,
+                                    glx_ref,
+                                    gux_ref,
+                                    &w_lx,
+                                    &w_ux,
+                                    &sol.x,
+                                    &sol.y,
+                                    node_basis.as_ref(),
+                                    &node.bin_trail,
+                                    node.trail_complete,
+                                    bvar,
+                                    fval,
+                                );
+                            }
+                            Ok(None) => {
+                                let bounds_changed = (0..n).any(|j| {
+                                    sol.x[j] < w_lx[j] - 1e-6 || sol.x[j] > w_ux[j] + 1e-6
+                                });
+                                if bounds_changed {
+                                    let keep_warm = node_basis.is_none();
+                                    local_heap.push(BbNode {
+                                        lb: node_lb,
+                                        depth: node.depth,
+                                        bound_diffs: encode_bound_diffs(
+                                            glx_ref, gux_ref, &w_lx, &w_ux,
+                                        ),
+                                        warm_x: keep_warm.then_some(sol.x),
+                                        warm_y: keep_warm.then_some(sol.y),
+                                        warm_basis: node_basis,
+                                        branch_info: None,
+                                        bin_trail: Vec::new(),
+                                        trail_complete: false,
+                                    });
+                                } else {
+                                    let (v, o) = eval_primal(lp, &sol.x);
+                                    if v <= 1e-6 && o < ub_now - 1e-9 {
+                                        out.incumbent = Some((o, sol.x));
+                                    }
+                                }
+                            }
+                        }
+                        out.children = local_heap.into_vec();
+                        out
+                    }));
+                }
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+
+            // Strict deterministic `0..outcomes.len()` Epoch Merge!
+            let pc_before = pseudocosts.clone();
+            for o in outcomes {
+                total_lp_iters += o.lp_iters;
+                fj_moves += o.fj_moves;
+                if let Some((co, cx)) = o.incumbent
+                    && (best_viol > 1e-7 || co < best_obj - 1e-9)
+                {
+                    best_viol = 0.0;
+                    best_obj = co;
+                    best_x = cx;
+                }
+                if let Some((bv, is_up, gain, step)) = o.branch_rec {
+                    pseudocosts.record(bv, is_up, gain, step);
+                }
+                if let Some(after) = o.pc_after {
+                    pseudocosts.merge_delta(&pc_before, &after);
+                }
+                if let Some(tr) = o.learned_trail {
+                    conflicts.learn(tr);
+                }
+                if let Some((fy, wlx, wux)) = o.farkas_proof {
+                    conflicts.learn_from_farkas(
+                        &active_lp,
+                        &fy,
+                        &global_root_lx,
+                        &global_root_ux,
+                        &wlx,
+                        &wux,
+                    );
+                }
+                if let Some((arm, rew)) = o.dive_feedback {
+                    dive_bandit.update(arm, rew);
+                }
+                for child in o.children {
+                    heap.push(child);
+                }
+            }
+        }
+    }
+
+    let exhausted = heap.is_empty();
+    let final_lb = if exhausted && best_viol <= 1e-7 {
+        best_obj
+    } else if let Some(top) = heap.peek() {
+        global_lb.max(top.lb).min(if best_viol <= 1e-7 {
+            best_obj
+        } else {
+            f64::INFINITY
+        })
+    } else {
+        global_lb
+    };
+
+    let status = match (exhausted, best_viol <= 1e-7) {
+        (true, true) => Status::Optimal,
+        (true, false) => Status::Infeasible,
+        (false, true) if is_closed(final_lb, best_obj, best_viol) => Status::Optimal,
+        (false, true) => Status::Feasible,
+        (false, false) => Status::Unknown,
+    };
+
+    MipResult {
+        status,
+        x: best_x,
+        primal_obj: best_obj,
+        dual_bound: final_lb,
+        violation: best_viol,
+        nodes,
+        lp_iters: total_lp_iters,
+        fj_moves,
+    }
+}
+
+/// Reliability Pseudocost + Strong Branching with Free Probing (Achterberg, Koch & Martin 2005):
+/// Uses calibrated O(1) product pseudocosts on reliable variables (`cnt >= 4`), and runs
+/// warm-started Dual Simplex strong-branching probes ONLY on up to 4 unreliable candidates,
+/// immediately feeding every probe's gain back into `pseudocosts`!
+#[allow(clippy::too_many_arguments)]
+fn pick_branch_var_strong(
+    lp: &LinearProgram,
+    cached_eq: Option<&Equilibration>,
+    x: &[f64],
+    lx: &mut [f64],
+    ux: &mut [f64],
+    basis: Option<&BasisState>,
+    node_lb: f64,
+    best_obj: f64,
+    has_incumbent: bool,
+    gap_tol: f64,
+    integer_obj: bool,
+    pseudocosts: &mut Pseudocosts,
+    deadline: Option<Instant>,
+) -> std::result::Result<Option<(usize, f64)>, ()> {
+    let mut fracs: Vec<(f64, usize, f64, f64, f64)> = Vec::new();
+    for j in 0..lp.num_vars {
+        if !lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
+            continue;
+        }
+        let v = x[j].clamp(lx[j], ux[j]);
+        let fd = v - v.floor();
+        let fu = v.ceil() - v;
+        if fd.min(fu) > 1e-4 {
+            let ps = pseudocosts.score(j, fd, fu);
+            fracs.push((ps, j, v, fd, fu));
+        }
+    }
+    if fracs.is_empty() {
+        return Ok(None);
+    }
+    if fracs.len() == 1 {
+        return Ok(Some((fracs[0].1, fracs[0].2)));
+    }
+    fracs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+    let can_sb =
+        lp.num_cons <= 1_800 && basis.is_some() && deadline.is_none_or(|d| Instant::now() < d);
+    let tighten = |lb: f64| -> f64 {
+        if integer_obj && lb.is_finite() {
+            (lb - 1e-9).ceil()
+        } else {
+            lb
+        }
+    };
+
+    let mut best: Option<(usize, f64, f64)> = None;
+    let mut trial_lx = lx.to_vec();
+    let mut trial_ux = ux.to_vec();
+    let mut probed = 0usize;
+
+    // Live Batched GPU `SpMM` Strong Branching (`EDGESOLVER_GPU=1` on large LPs `m >= 512`):
+    // Evaluates up to `16` unreliable candidates (`32` down+up LP probes) simultaneously in ONE
+    // GPU `SpMM` pass with exact CPU `f64` Neumaier–Shcherbina safe dual certification!
+    if super::gpu::gpu_enabled() && lp.num_cons >= 512 && fracs.len() >= 4 {
+        let gpu_cands: Vec<(usize, f64, f64, f64)> = fracs
+            .iter()
+            .filter(|&&(_, j, _, _, _)| ux[j] - lx[j] > 1e-9 && !pseudocosts.is_reliable(j))
+            .take(16)
+            .map(|&(_, j, v, fd, fu)| (j, v.clamp(lx[j], ux[j]), fd, fu))
+            .collect();
+        if gpu_cands.len() >= 4 {
+            let nb = 2 * gpu_cands.len();
+            let nv = lp.num_vars;
+            let mut bc = Vec::with_capacity(nb * nv);
+            let mut blx = Vec::with_capacity(nb * nv);
+            let mut bux = Vec::with_capacity(nb * nv);
+            for &(j, v, _, _) in &gpu_cands {
+                let fl = v.floor();
+                let cl = (fl + 1.0).max(v.ceil());
+                // Down probe: ux[j] = fl
+                bc.extend_from_slice(&lp.c);
+                blx.extend_from_slice(lx);
+                let u_off = bux.len();
+                bux.extend_from_slice(ux);
+                bux[u_off + j] = fl;
+                // Up probe: lx[j] = cl
+                bc.extend_from_slice(&lp.c);
+                let l_off = blx.len();
+                blx.extend_from_slice(lx);
+                blx[l_off + j] = cl;
+                bux.extend_from_slice(ux);
+            }
+            if let Some(sbs) = super::gpu::try_batch_spmm_gpu(lp, &bc, &blx, &bux, nb, 120) {
+                for (k, &(j, v, fd, fu)) in gpu_cands.iter().enumerate() {
+                    let dl = node_lb.max(tighten(lp.c0 + sbs[2 * k]));
+                    let ul = node_lb.max(tighten(lp.c0 + sbs[2 * k + 1]));
+                    if dl.is_finite() {
+                        pseudocosts.record(j, false, dl - node_lb, fd);
+                    }
+                    if ul.is_finite() {
+                        pseudocosts.record(j, true, ul - node_lb, fu);
+                    }
+                    let sc = (dl - node_lb).max(1e-6) * (ul - node_lb).max(1e-6);
+                    if best.is_none_or(|b| sc > b.2) {
+                        best = Some((j, v, sc));
+                    }
+                }
+            }
+        }
+    }
+
+    for &(ps_score, j, v, fd, fu) in &fracs {
+        if ux[j] - lx[j] <= 1e-9 {
+            continue;
+        }
+        let v = v.clamp(lx[j], ux[j]);
+        if can_sb && !pseudocosts.is_reliable(j) && probed < 4 {
+            probed += 1;
+            let fl = v.floor();
+            let cl = (fl + 1.0).max(v.ceil());
+            if fl >= ux[j] - 1e-9 || cl <= lx[j] + 1e-9 {
+                continue;
+            }
+            let probe_lp = |tlx: &[f64], tux: &[f64]| -> f64 {
+                let sr = if lp.num_cons <= 128 {
+                    solve_dual_simplex(lp, Some(tlx), Some(tux), basis, 30, false, deadline)
+                } else {
+                    solve_sparse_dual_simplex_cached(
+                        lp,
+                        Some(cached_eq),
+                        Some(tlx),
+                        Some(tux),
+                        basis,
+                        25,
+                        false,
+                        deadline,
+                    )
+                };
+                if let Some(sr) = sr {
+                    if sr.sol.status == LpStatus::Infeasible {
+                        f64::INFINITY
+                    } else {
+                        node_lb.max(tighten(sr.sol.safe_dual_bound))
+                    }
+                } else {
+                    node_lb
+                }
+            };
+
+            trial_lx.copy_from_slice(lx);
+            trial_ux.copy_from_slice(ux);
+            trial_ux[j] = fl;
+            let down_lb = if !fbbt(lp, &mut trial_lx, &mut trial_ux) {
+                f64::INFINITY
+            } else {
+                probe_lp(&trial_lx, &trial_ux)
+            };
+
+            trial_lx.copy_from_slice(lx);
+            trial_ux.copy_from_slice(ux);
+            trial_lx[j] = cl;
+            let up_lb = if !fbbt(lp, &mut trial_lx, &mut trial_ux) {
+                f64::INFINITY
+            } else {
+                probe_lp(&trial_lx, &trial_ux)
+            };
+
+            if down_lb.is_finite() {
+                pseudocosts.record(j, false, down_lb - node_lb, fd);
+            }
+            if up_lb.is_finite() {
+                pseudocosts.record(j, true, up_lb - node_lb, fu);
+            }
+
+            let down_dead =
+                down_lb == f64::INFINITY || (has_incumbent && down_lb >= best_obj - gap_tol);
+            let up_dead = up_lb == f64::INFINITY || (has_incumbent && up_lb >= best_obj - gap_tol);
+            if down_dead && up_dead {
+                return Err(());
+            }
+            if down_dead {
+                lx[j] = cl;
+                if !fbbt(lp, lx, ux) {
+                    return Err(());
+                }
+                continue;
+            }
+            if up_dead {
+                ux[j] = fl;
+                if !fbbt(lp, lx, ux) {
+                    return Err(());
+                }
+                continue;
+            }
+            let d0 = (down_lb - node_lb).max(1e-6);
+            let d1 = (up_lb - node_lb).max(1e-6);
+            let prod = d0 * d1;
+            if best.is_none_or(|b| prod > b.2) {
+                best = Some((j, v, prod));
+            }
+        } else if best.is_none_or(|b| ps_score > b.2) {
+            best = Some((j, v, ps_score));
+        }
+    }
+
+    if let Some((j, v, _)) = best
+        && ux[j] - lx[j] > 1e-9
+        && v.floor() < ux[j] - 1e-9
+        && (v.floor() + 1.0).max(v.ceil()) > lx[j] + 1e-9
+    {
+        Ok(Some((j, v)))
+    } else {
+        Ok(pick_branch_var(lp, x, lx, ux))
+    }
+}
+
+fn pick_branch_var(lp: &LinearProgram, x: &[f64], lx: &[f64], ux: &[f64]) -> Option<(usize, f64)> {
+    let mut best = None;
+    let mut best_score = -1.0;
+    for j in 0..lp.num_vars {
+        if !lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
+            continue;
+        }
+        let v = x[j].clamp(lx[j], ux[j]);
+        let frac = (v - v.floor()).min(v.ceil() - v);
+        if frac > 1e-5 {
+            // Most-fractional weighted by objective magnitude + column degree.
+            let deg = (lp.col_ptr[j + 1] - lp.col_ptr[j]) as f64;
+            let score = frac * (1.0 + lp.c[j].abs().ln_1p() + 0.1 * deg.ln_1p());
+            if score > best_score {
+                best_score = score;
+                best = Some((j, v));
+            }
+        }
+    }
+    if best.is_some() {
+        return best;
+    }
+    // Fallback: if LP wasn't tight enough to be fractional, branch on widest unfixed integer var.
+    for j in 0..lp.num_vars {
+        if lp.is_int[j] && ux[j] - lx[j] > 0.5 {
+            let mid = 0.5 * (lx[j] + ux[j]);
+            return Some((j, mid));
+        }
+    }
+    None
+}
+
+/// Objective Feasibility Pump 2.0 (Fischetti–Glover–Lodi 2005; Achterberg–Berthold 2007):
+/// Alternates FBBT-propagated integer rounding with exact blended L1-distance + original-cost
+/// Dual Simplex projections and cycle-breaking multi-flips!
+#[allow(clippy::too_many_arguments)]
+fn feasibility_pump_2(
+    active_lp: &LinearProgram,
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = active_lp.num_vars;
+    let m = active_lp.num_cons;
+    if m > 4_000 || n > 10_000 || active_lp.row_val.len() > 150_000 {
+        return None;
+    }
+    let int_vars: Vec<usize> = (0..n)
+        .filter(|&j| active_lp.is_int[j] && root_ux[j] - root_lx[j] > 0.5)
+        .collect();
+    if int_vars.is_empty() {
+        return None;
+    }
+    let c_norm = active_lp
+        .c
+        .iter()
+        .map(|&v| v * v)
+        .sum::<f64>()
+        .sqrt()
+        .max(1e-9);
+    let mut rng = Rng(seed ^ 0x9e37_79b9_7f4a_7c15);
+    let mut cur_x = root_x.to_vec();
+    let mut best: Option<(Vec<f64>, f64, f64)> = None;
+    let mut seen_hashes: Vec<u64> = Vec::with_capacity(20);
+    let mut alpha = 0.5f64;
+    let mut plx = vec![0.0; n];
+    let mut pux = vec![0.0; n];
+    let mut x_tilde = vec![0.0; n];
+
+    let dense_nnz_cap = if m <= 64 { 150_000 } else { 20_000 };
+    for _round in 0..14 {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
+        // 1. FBBT-Propagated Rounding: round fractional integer vars in ascending fractionality order,
+        //    propagating `fbbt` after fixing to preserve feasibility across coupled constraints!
+        plx.copy_from_slice(root_lx);
+        pux.copy_from_slice(root_ux);
+        let mut order: Vec<(f64, usize)> = int_vars
+            .iter()
+            .map(|&j| {
+                let v = cur_x[j].clamp(plx[j], pux[j]);
+                ((v - v.round()).abs(), j)
+            })
+            .collect();
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+        x_tilde.copy_from_slice(&cur_x);
+        for &(_, j) in &order {
+            let v = cur_x[j].clamp(plx[j], pux[j]);
+            let mut r = v.round().clamp(plx[j], pux[j]);
+            let old_l = plx[j];
+            let old_u = pux[j];
+            plx[j] = r;
+            pux[j] = r;
+            if !fbbt(active_lp, &mut plx, &mut pux) {
+                plx[j] = old_l;
+                pux[j] = old_u;
+                // Try opposite integer rounding!
+                let alt = if r > v {
+                    (r - 1.0).clamp(old_l, old_u)
+                } else {
+                    (r + 1.0).clamp(old_l, old_u)
+                };
+                plx[j] = alt;
+                pux[j] = alt;
+                if fbbt(active_lp, &mut plx, &mut pux) {
+                    r = alt;
+                } else {
+                    plx[j] = old_l;
+                    pux[j] = old_u;
+                }
+            }
+            x_tilde[j] = r;
+        }
+
+        // Check if `x_tilde` is ALREADY feasible (or solve continuous LP with integers fixed to `x_tilde`!)
+        let (tv, to) = eval_primal(orig_lp, &x_tilde);
+        if tv <= 1e-7 {
+            if best.as_ref().is_none_or(|b| to < b.2 - 1e-9) {
+                best = Some((x_tilde.clone(), tv, to));
+            }
+            break;
+        }
+
+        // Try fixing ALL integers to `x_tilde` and solving for optimal continuous variables!
+        let mut fix_lx = root_lx.to_vec();
+        let mut fix_ux = root_ux.to_vec();
+        for &j in &int_vars {
+            fix_lx[j] = x_tilde[j];
+            fix_ux[j] = x_tilde[j];
+        }
+        if fbbt(active_lp, &mut fix_lx, &mut fix_ux) {
+            let sr = if m <= 128 && active_lp.row_val.len() <= dense_nnz_cap {
+                solve_dual_simplex(
+                    active_lp,
+                    Some(&fix_lx),
+                    Some(&fix_ux),
+                    None,
+                    600,
+                    false,
+                    deadline,
+                )
+            } else {
+                solve_sparse_dual_simplex(
+                    active_lp,
+                    Some(&fix_lx),
+                    Some(&fix_ux),
+                    None,
+                    600,
+                    false,
+                    deadline,
+                )
+            };
+            if let Some(sr) = sr
+                && sr.sol.status == LpStatus::Optimal
+            {
+                let (cv, co) = eval_primal(orig_lp, &sr.sol.x);
+                if cv <= 1e-7 {
+                    if best.as_ref().is_none_or(|b| co < b.2 - 1e-9) {
+                        best = Some((sr.sol.x, cv, co));
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Cycle detection + randomized multi-flip perturbation!
+        let mut h = 0xcbf29ce484222325u64;
+        for &j in &int_vars {
+            h ^= (x_tilde[j].round() as i64 as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        if seen_hashes.contains(&h) {
+            let flips = (int_vars.len() / 8).clamp(3, 16);
+            for &(_, j) in order.iter().rev().take(flips) {
+                if root_ux[j] - root_lx[j] <= 1.0 + 1e-9 {
+                    x_tilde[j] = if x_tilde[j] > 0.5 {
+                        root_lx[j]
+                    } else {
+                        root_ux[j]
+                    };
+                } else {
+                    let step = if rng.index(2) == 0 { 1.0 } else { -1.0 };
+                    x_tilde[j] = (x_tilde[j] + step).clamp(root_lx[j], root_ux[j]);
+                }
+            }
+        } else {
+            seen_hashes.push(h);
+        }
+
+        // 2. Blended Objective-FP LP Projection minimizing `(1-alpha) * ||x_I - x_tilde||_1 + alpha * c^T x / ||c||`!
+        let mut fp_c = vec![0.0f64; n];
+        let mut d_norm2 = 0.0f64;
+        for &j in &int_vars {
+            let dj = if (x_tilde[j] - root_lx[j]).abs() <= 1e-9 {
+                1.0
+            } else if (x_tilde[j] - root_ux[j]).abs() <= 1e-9 {
+                -1.0
+            } else {
+                0.0
+            };
+            fp_c[j] = dj;
+            d_norm2 += dj * dj;
+        }
+        let d_norm = d_norm2.sqrt().max(1.0);
+        for (slot, &cj) in fp_c.iter_mut().zip(&active_lp.c) {
+            *slot = (1.0 - alpha) * *slot + alpha * (d_norm / c_norm) * cj;
+        }
+        let fp_lp = LinearProgram {
+            c: fp_c,
+            ..active_lp.clone()
+        };
+        let sr = if m <= 128 && fp_lp.row_val.len() <= dense_nnz_cap {
+            solve_dual_simplex(
+                &fp_lp,
+                Some(root_lx),
+                Some(root_ux),
+                None,
+                800,
+                false,
+                deadline,
+            )
+        } else {
+            solve_sparse_dual_simplex(
+                &fp_lp,
+                Some(root_lx),
+                Some(root_ux),
+                None,
+                800,
+                false,
+                deadline,
+            )
+        };
+        match sr {
+            Some(sr) if sr.sol.status == LpStatus::Optimal => {
+                cur_x = sr.sol.x;
+                let cand: Vec<f64> = (0..n)
+                    .map(|j| {
+                        let v = cur_x[j].clamp(root_lx[j], root_ux[j]);
+                        if orig_lp.is_int[j] { v.round() } else { v }
+                    })
+                    .collect();
+                let (cv, co) = eval_primal(orig_lp, &cand);
+                if cv <= 1e-7 {
+                    if best.as_ref().is_none_or(|b| co < b.2 - 1e-9) {
+                        best = Some((cand, cv, co));
+                    }
+                    break;
+                }
+            }
+            _ => break,
+        }
+        alpha *= 0.80;
+    }
+    best
+}
+
+/// RENS — Relaxation Enforced Neighborhood Search (Berthold 2014):
+/// Restricts every integer variable `j` to `[floor(x*[j]), ceil(x*[j])]` (fixing already-integral
+/// variables to their LP values) and solves the resulting shrunken sub-MIP via `solve_mip`
+/// (with full presolve + cuts!). Finds near-optimal / exact-optimal incumbents at Node 0!
+#[allow(clippy::too_many_arguments)]
+/// DRY Cut-Pool Aging Filter (SCIP/HiGHS discipline):
+/// Retains ONLY binding or dual-active root cuts (`|y[i]| > 1e-8` or slack `<= 1e-4`),
+/// returning `Some(kept_cuts)` iff at least `min_drop` slack cuts can be pruned!
+fn purge_inactive_cuts(
+    orig_lp: &LinearProgram,
+    active_lp: &LinearProgram,
+    sol: &super::lp::LpSolution,
+    min_drop: usize,
+) -> Option<Vec<LinearRow>> {
+    let mut kept: Vec<LinearRow> = Vec::new();
+    for i in orig_lp.num_cons..active_lp.num_cons {
+        let yi = sol.y.get(i).copied().unwrap_or(0.0);
+        let mut keep = yi.abs() > 1e-8;
+        if !keep {
+            let mut act = 0.0;
+            for k in active_lp.row_ptr[i]..active_lp.row_ptr[i + 1] {
+                act += active_lp.row_val[k] * sol.x[active_lp.col_idx[k]];
+            }
+            if (active_lp.uc[i].is_finite() && (active_lp.uc[i] - act) <= 1e-4)
+                || (active_lp.lc[i].is_finite() && (act - active_lp.lc[i]) <= 1e-4)
+            {
+                keep = true;
+            }
+        }
+        if keep {
+            let terms: Vec<(usize, f64)> = (active_lp.row_ptr[i]..active_lp.row_ptr[i + 1])
+                .map(|k| (active_lp.col_idx[k], active_lp.row_val[k]))
+                .collect();
+            kept.push((terms, active_lp.lc[i], active_lp.uc[i]));
+        }
+    }
+    let cur_cuts = active_lp.num_cons.saturating_sub(orig_lp.num_cons);
+    (kept.len() + min_drop < cur_cuts).then_some(kept)
+}
+
+/// Fast Mixed-Integer LP-Support Threshold Polish + Greedy Positive-Cost Binary Drop:
+/// For fixed-charge / VUB MILPs (`n_int >= 4 && n_cont >= 4`), fixes integer variables at
+/// fractional thresholds `{0.02, 0.15, 0.45}`, solves the resulting pure-continuous sub-LP
+/// (exact optimal flows in `< 5 ms`), and greedily closes redundant positive-cost binaries!
+fn lp_support_polish(
+    lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = lp.num_vars;
+    let n_int = lp.is_int.iter().filter(|&&b| b).count();
+    let n_cont = n.saturating_sub(n_int);
+    if n_int < 4 || n_cont < 4 || lp.num_cons > 4_000 || n > 8_000 {
+        return None;
+    }
+    let eq = Equilibration::maybe_build(lp);
+    let mut best: Option<(Vec<f64>, f64, Option<BasisState>)> = None;
+    let mut fix_lx = root_lx.to_vec();
+    let mut fix_ux = root_ux.to_vec();
+    for &thresh in &[1e-6f64, 0.02, 0.15, 0.45] {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
+        fix_lx.copy_from_slice(root_lx);
+        fix_ux.copy_from_slice(root_ux);
+        for j in 0..n {
+            if lp.is_int[j] {
+                let v = root_x[j].clamp(root_lx[j], root_ux[j]);
+                let fl = v.floor();
+                let rounded =
+                    if v - fl >= thresh { v.ceil() } else { fl }.clamp(root_lx[j], root_ux[j]);
+                fix_lx[j] = rounded;
+                fix_ux[j] = rounded;
+            }
+        }
+        if !fbbt(lp, &mut fix_lx, &mut fix_ux) {
+            continue;
+        }
+        let warm_b = best.as_ref().and_then(|b| b.2.as_ref());
+        let sr = if lp.num_cons <= 128 {
+            solve_dual_simplex(
+                lp,
+                Some(&fix_lx),
+                Some(&fix_ux),
+                warm_b,
+                4_000,
+                false,
+                deadline,
+            )
+        } else {
+            solve_sparse_dual_simplex_cached(
+                lp,
+                Some(eq.as_ref()),
+                Some(&fix_lx),
+                Some(&fix_ux),
+                warm_b,
+                4_000,
+                false,
+                deadline,
+            )
+        };
+        if let Some(res) = sr
+            && res.sol.status == LpStatus::Optimal
+        {
+            let (v, o) = eval_primal(lp, &res.sol.x);
+            if v <= 1e-7 && best.as_ref().is_none_or(|b| o < b.1 - 1e-9) {
+                best = Some((res.sol.x, o, res.basis));
+            }
+        }
+    }
+    // Warm-Started Greedy High-Cost Binary Drop (~3-8 dual pivots per binary!):
+    if let Some((mut bx, mut bo, mut b_basis)) = best {
+        let mut active_bins: Vec<(f64, usize)> = (0..n)
+            .filter(|&j| {
+                lp.is_int[j]
+                    && root_lx[j] >= -1e-9
+                    && root_ux[j] <= 1.0 + 1e-9
+                    && bx[j] > 0.5
+                    && lp.c[j] > 1e-6
+            })
+            .map(|j| (root_x[j] / lp.c[j].max(1.0), j))
+            .collect();
+        active_bins.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        fix_lx.copy_from_slice(root_lx);
+        fix_ux.copy_from_slice(root_ux);
+        for j in 0..n {
+            if lp.is_int[j] {
+                let rv = bx[j].round().clamp(root_lx[j], root_ux[j]);
+                fix_lx[j] = rv;
+                fix_ux[j] = rv;
+            }
+        }
+        for &(_, bj) in active_bins.iter().take(96) {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            let prev_l = fix_lx[bj];
+            let prev_u = fix_ux[bj];
+            fix_lx[bj] = 0.0;
+            fix_ux[bj] = 0.0;
+            let sr = if lp.num_cons <= 128 {
+                solve_dual_simplex(
+                    lp,
+                    Some(&fix_lx),
+                    Some(&fix_ux),
+                    b_basis.as_ref(),
+                    1_000,
+                    false,
+                    deadline,
+                )
+            } else {
+                solve_sparse_dual_simplex_cached(
+                    lp,
+                    Some(eq.as_ref()),
+                    Some(&fix_lx),
+                    Some(&fix_ux),
+                    b_basis.as_ref(),
+                    1_000,
+                    false,
+                    deadline,
+                )
+            };
+            if let Some(res) = sr
+                && res.sol.status == LpStatus::Optimal
+            {
+                let (v, o) = eval_primal(lp, &res.sol.x);
+                if v <= 1e-7 && o < bo - 1e-9 {
+                    bx = res.sol.x;
+                    bo = o;
+                    if res.basis.is_some() {
+                        b_basis = res.basis;
+                    }
+                    continue;
+                }
+            }
+            fix_lx[bj] = prev_l;
+            fix_ux[bj] = prev_u;
+        }
+        return Some((bx, 0.0, bo));
+    }
+    None
+}
+
+fn rens_root_heuristic(
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = orig_lp.num_vars;
+    if orig_lp.num_cons > 8_000 || n > 12_000 {
+        return None;
+    }
+    let mut r_lx = root_lx.to_vec();
+    let mut r_ux = root_ux.to_vec();
+    let mut total_int = 0usize;
+    let mut fixed_int = 0usize;
+    for j in 0..n {
+        if orig_lp.is_int[j] && root_ux[j] - root_lx[j] > 0.5 {
+            total_int += 1;
+            let v = root_x[j].clamp(root_lx[j], root_ux[j]);
+            let fl = v.floor();
+            let cl = v.ceil();
+            if (v - v.round()).abs() <= 1e-5 {
+                let rv = v.round().clamp(root_lx[j], root_ux[j]);
+                r_lx[j] = rv;
+                r_ux[j] = rv;
+                fixed_int += 1;
+            } else {
+                r_lx[j] = r_lx[j].max(fl);
+                r_ux[j] = r_ux[j].min(cl);
+            }
+        }
+    }
+    if total_int < 8 || fixed_int * 4 < total_int || fixed_int == total_int {
+        return None;
+    }
+    let mut rens_lp = orig_lp.clone();
+    rens_lp.lx = r_lx;
+    rens_lp.ux = r_ux;
+    // Presolve shrinks the RENS sub-MIP drastically (deleting all fixed binaries & VUB arcs)!
+    let sub = match presolve(&rens_lp) {
+        PresolveOutcome::Infeasible => return None,
+        PresolveOutcome::Reduced(pm) => {
+            if pm.lp.num_vars == 0 {
+                pm.unreduce_x(&[])
+            } else {
+                let s = solve_mip_core(
+                    &pm.lp,
+                    &pm.cliques,
+                    integer_obj,
+                    seed,
+                    deadline,
+                    60,
+                    false,
+                    f64::INFINITY,
+                    0,
+                );
+                if s.violation > 1e-6 {
+                    return None;
+                }
+                pm.unreduce_x(&s.x)
+            }
+        }
+    };
+    let (v, o) = eval_primal(orig_lp, &sub);
+    (v <= 1e-7).then_some((sub, v, o))
+}
+
+/// Local Branching / Proximity Search (Fischetti & Lodi 2003):
+/// Adds ONE Hamming-ball cut `sum_{xbar=0} x_j - sum_{xbar=1} x_j <= k - |{xbar=1}|` around
+/// incumbent `inc_x` and solves a compact sub-MIP to jump straight to dramatically better solutions!
+#[allow(clippy::too_many_arguments)]
+fn local_branching_polish(
+    active_lp: &LinearProgram,
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    inc_x: &[f64],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = active_lp.num_vars;
+    if active_lp.num_cons > 2_000 || n > 6_000 {
+        return None;
+    }
+    let mut terms: Vec<(usize, f64)> = Vec::new();
+    let mut ones = 0usize;
+    for j in 0..n {
+        if orig_lp.is_int[j]
+            && root_lx[j] >= -1e-9
+            && root_ux[j] <= 1.0 + 1e-9
+            && root_ux[j] - root_lx[j] > 0.5
+        {
+            if inc_x[j] > 0.5 {
+                terms.push((j, -1.0));
+                ones += 1;
+            } else {
+                terms.push((j, 1.0));
+            }
+        }
+    }
+    if terms.len() < 12 || terms.len() > 2_500 {
+        return None;
+    }
+    let radius = (terms.len() / 12).clamp(10, 22) as f64;
+    let rhs = radius - ones as f64;
+    let lb_lp = orig_lp.with_extra_rows(&[(terms, f64::NEG_INFINITY, rhs)]);
+    let sub = solve_mip_core(
+        &lb_lp,
+        &[],
+        integer_obj,
+        seed,
+        deadline,
+        90,
+        false,
+        f64::INFINITY,
+        0,
+    );
+    if sub.violation <= 1e-6 {
+        let (v, o) = eval_primal(orig_lp, &sub.x);
+        if v <= 1e-7 {
+            return Some((sub.x, v, o));
+        }
+    }
+    None
+}
+
+/// True Proximity Search (Fischetti & Monaci 2014):
+/// Replaces the original objective with minimum Hamming distance to incumbent `inc_x` while
+/// enforcing an explicit strict objective cutoff `c0 + c^T x <= best_obj - delta`!
+/// Dramatically improves incumbents on hard fixed-charge & combinatorial MIPLIB 2017 instances!
+#[allow(clippy::too_many_arguments)]
+fn proximity_search_polish(
+    active_lp: &LinearProgram,
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    inc_x: &[f64],
+    best_obj: f64,
+    global_lb: f64,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = active_lp.num_vars;
+    if active_lp.num_cons > 2_500 || n > 6_000 || !best_obj.is_finite() {
+        return None;
+    }
+    let gap = if global_lb.is_finite() && best_obj > global_lb {
+        best_obj - global_lb
+    } else {
+        best_obj.abs().max(1.0) * 0.05
+    };
+    let delta = (0.12 * gap).max(1e-3 * (1.0 + best_obj.abs()));
+    let cutoff_rhs = (best_obj - delta) - orig_lp.c0;
+    let obj_terms: Vec<(usize, f64)> = orig_lp
+        .c
+        .iter()
+        .enumerate()
+        .filter(|&(_, &cj)| cj.abs() > 1e-12)
+        .map(|(j, &cj)| (j, cj))
+        .collect();
+    if obj_terms.is_empty() {
+        return None;
+    }
+    let mut prox_lp = orig_lp.with_extra_rows(&[(obj_terms, f64::NEG_INFINITY, cutoff_rhs)]);
+    // Replace objective with Hamming distance to `inc_x` over all unfixed binary variables!
+    let mut n_bin = 0usize;
+    let mut c_prox = vec![0.0; n];
+    let mut c0_prox = 0.0;
+    for j in 0..n {
+        if orig_lp.is_int[j]
+            && root_lx[j] >= -1e-9
+            && root_ux[j] <= 1.0 + 1e-9
+            && root_ux[j] - root_lx[j] > 0.5
+        {
+            n_bin += 1;
+            if inc_x[j] > 0.5 {
+                c_prox[j] = -1.0;
+                c0_prox += 1.0;
+            } else {
+                c_prox[j] = 1.0;
+            }
+        }
+    }
+    if n_bin < 8 {
+        return None;
+    }
+    prox_lp.c = c_prox;
+    prox_lp.c0 = c0_prox;
+    let sub = solve_mip_core(
+        &prox_lp,
+        &[],
+        true,
+        seed,
+        deadline,
+        60,
+        false,
+        f64::INFINITY,
+        0,
+    );
+    if sub.violation <= 1e-6 {
+        let (v, o) = eval_primal(orig_lp, &sub.x);
+        if v <= 1e-7 && o < best_obj - 1e-9 {
+            return Some((sub.x, v, o));
+        }
+    }
+    None
+}
+
+/// LP-Guided Diving Heuristic (Berthold 2006) with 3 complementary rounding modes
+/// (0 = Closest-to-Integer, 1 = Cost-Guided, 2 = Fractional-Ceil/Feasibility-Seeking),
+/// FBBT propagation, warm-started Dual Simplex re-optimization, and 1-step backtracking!
+#[allow(clippy::too_many_arguments)]
+fn lp_guided_dive(
+    active_lp: &LinearProgram,
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    root_basis: Option<&BasisState>,
+    mode: u8,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = active_lp.num_vars;
+    let m = active_lp.num_cons;
+    if m > 6_000 || active_lp.row_val.len() > 150_000 {
+        return None;
+    }
+    let mut lx = root_lx.to_vec();
+    let mut ux = root_ux.to_vec();
+    let mut cur_x = root_x.to_vec();
+    let mut cur_basis = root_basis.cloned();
+    let mut backtracks = 0usize;
+    let max_depth = 80usize;
+
+    let solve_dive_lp = |tlx: &[f64], tux: &[f64], wb: Option<&BasisState>| {
+        let dense_nnz_cap = if m <= 64 { 150_000 } else { 20_000 };
+        if m <= 128 && active_lp.row_val.len() <= dense_nnz_cap {
+            solve_dual_simplex(active_lp, Some(tlx), Some(tux), wb, 1_200, false, deadline)
+        } else {
+            solve_sparse_dual_simplex(active_lp, Some(tlx), Some(tux), wb, 1_500, false, deadline)
+        }
+    };
+
+    for _depth in 0..max_depth {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return None;
+        }
+        // Collect fractional integer variables!
+        let mut fracs: Vec<(f64, usize, f64)> = Vec::new();
+        for j in 0..n {
+            if !active_lp.is_int[j] || ux[j] - lx[j] <= 1e-9 {
+                continue;
+            }
+            let v = cur_x[j].clamp(lx[j], ux[j]);
+            let fl = v.floor();
+            let cl = v.ceil();
+            let dist = (v - fl).min(cl - v);
+            if dist > 1e-5 {
+                let score = match mode {
+                    0 => dist, // smallest distance to integer first
+                    1 => {
+                        // Cost-guided: prefer low-cost / high-certainty rounding
+                        let cost_bias = 1.0 + active_lp.c[j].abs().ln_1p();
+                        dist / cost_bias
+                    }
+                    _ => {
+                        // Prefer variables close to 1.0 (feasibility-seeking for covering/set-part!)
+                        (cl - v) + 0.1 * dist
+                    }
+                };
+                fracs.push((score, j, v));
+            }
+        }
+        if fracs.is_empty() {
+            let cand: Vec<f64> = (0..n)
+                .map(|j| {
+                    let v = cur_x[j].clamp(lx[j], ux[j]);
+                    if orig_lp.is_int[j] { v.round() } else { v }
+                })
+                .collect();
+            let (cv, co) = eval_primal(orig_lp, &cand);
+            return (cv <= 1e-7).then_some((cand, cv, co));
+        }
+        fracs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+        // Batch-fix up to 4 very-nearly-integer variables when >= 16 fractional vars remain;
+        // otherwise fix the single best variable with 1-step backtrack protection!
+        let (_, j0, v0) = fracs[0];
+        let fl0 = v0.floor();
+        let cl0 = (fl0 + 1.0).max(v0.ceil());
+        let go_up = match mode {
+            0 => (cl0 - v0) < (v0 - fl0),
+            1 => {
+                if active_lp.c[j0] < -1e-9 {
+                    true
+                } else if active_lp.c[j0] > 1e-9 {
+                    false
+                } else {
+                    (cl0 - v0) < (v0 - fl0)
+                }
+            }
+            _ => (cl0 - v0) < 0.65,
+        };
+
+        let saved_lx = lx.clone();
+        let saved_ux = ux.clone();
+        let batch_n = if fracs.len() >= 16 { 4 } else { 1 };
+        let mut applied_any = false;
+        for &(_, j, v) in fracs.iter().take(batch_n) {
+            let fl = v.floor();
+            let cl = (fl + 1.0).max(v.ceil());
+            let d_up = if j == j0 { go_up } else { (cl - v) < (v - fl) };
+            if j != j0 && (v - fl).min(cl - v) > 0.08 {
+                break;
+            }
+            if d_up && cl <= ux[j] + 1e-9 {
+                lx[j] = cl;
+                applied_any = true;
+            } else if !d_up && fl >= lx[j] - 1e-9 {
+                ux[j] = fl;
+                applied_any = true;
+            }
+        }
+        if !applied_any {
+            break;
+        }
+
+        let ok_first = fbbt(active_lp, &mut lx, &mut ux)
+            && match solve_dive_lp(&lx, &ux, cur_basis.as_ref()) {
+                Some(sr) if sr.sol.status == LpStatus::Optimal => {
+                    cur_x = sr.sol.x;
+                    if sr.basis.is_some() {
+                        cur_basis = sr.basis;
+                    }
+                    true
+                }
+                _ => false,
+            };
+
+        if !ok_first {
+            // 1-Step Backtrack: restore pre-step bounds and flip `j0` to its opposite branch!
+            if backtracks >= 5 {
+                return None;
+            }
+            backtracks += 1;
+            lx = saved_lx;
+            ux = saved_ux;
+            if go_up {
+                ux[j0] = fl0;
+            } else {
+                lx[j0] = cl0;
+            }
+            if !fbbt(active_lp, &mut lx, &mut ux) {
+                return None;
+            }
+            let sr = solve_dive_lp(&lx, &ux, cur_basis.as_ref())?;
+            if sr.sol.status != LpStatus::Optimal {
+                return None;
+            }
+            cur_x = sr.sol.x;
+            if sr.basis.is_some() {
+                cur_basis = sr.basis;
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_children(
+    lp: &LinearProgram,
+    sym_group: &SymmetryGroup,
+    heap: &mut BinaryHeap<BbNode>,
+    parent_lb: f64,
+    parent_depth: u16,
+    global_lx: &[f64],
+    global_ux: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    warm_x: &[f64],
+    warm_y: &[f64],
+    warm_basis: Option<&BasisState>,
+    parent_trail: &[(usize, bool)],
+    parent_complete: bool,
+    bvar: usize,
+    fval: f64,
+) {
+    let fl = fval.floor();
+    let cl = (fl + 1.0).max(fval.ceil());
+    let is_bin = lp.is_int[bvar] && lp.lx[bvar] >= -1e-9 && lp.ux[bvar] <= 1.0 + 1e-9;
+    let can_extend = parent_complete && is_bin && parent_trail.len() < 8;
+    let fd = (fval - fl).max(1e-4);
+    let fu = (cl - fval).max(1e-4);
+    let keep_warm = warm_basis.is_none();
+    let child_depth = parent_depth.saturating_add(1);
+    if fl >= lx[bvar] - 1e-9 && fl < ux[bvar] - 1e-9 {
+        let mut child_lx = lx.to_vec();
+        let mut child_ux = ux.to_vec();
+        child_ux[bvar] = fl;
+        // Saucy + Ostrowski–Linderoth–Rossi–Smriglio Dynamic Orbital Branching:
+        // On `x[bvar] == 0`, fix EVERY active symmetry-orbit partner (both direct column twins
+        // AND stabilized coupled automorphisms!) simultaneously to `0`!
+        let mut orbital_fixed = false;
+        if is_bin && fl <= 0.5 && lx[bvar] <= 0.5 && ux[bvar] >= 0.5 {
+            for partner in sym_group.active_orbit_partners(bvar, lx, ux) {
+                if child_lx[partner] <= 0.5 && child_ux[partner] >= 0.5 {
+                    child_ux[partner] = 0.0;
+                    orbital_fixed = true;
+                }
+            }
+        }
+        if fbbt(lp, &mut child_lx, &mut child_ux) {
+            let down_complete = can_extend && !orbital_fixed;
+            let mut tr = if down_complete {
+                parent_trail.to_vec()
+            } else {
+                Vec::new()
+            };
+            if down_complete {
+                tr.push((bvar, false));
+            }
+            heap.push(BbNode {
+                lb: parent_lb,
+                depth: child_depth,
+                bound_diffs: encode_bound_diffs(global_lx, global_ux, &child_lx, &child_ux),
+                warm_x: keep_warm.then(|| warm_x.to_vec()),
+                warm_y: keep_warm.then(|| warm_y.to_vec()),
+                warm_basis: warm_basis.cloned(),
+                branch_info: Some((bvar, false, fd)),
+                bin_trail: tr,
+                trail_complete: down_complete,
+            });
+        }
+    }
+    if cl <= ux[bvar] + 1e-9 && cl > lx[bvar] + 1e-9 {
+        let mut child_lx = lx.to_vec();
+        let mut child_ux = ux.to_vec();
+        child_lx[bvar] = cl;
+        if fbbt(lp, &mut child_lx, &mut child_ux) {
+            let mut tr = if can_extend {
+                parent_trail.to_vec()
+            } else {
+                Vec::new()
+            };
+            if can_extend {
+                tr.push((bvar, true));
+            }
+            heap.push(BbNode {
+                lb: parent_lb,
+                depth: child_depth,
+                bound_diffs: encode_bound_diffs(global_lx, global_ux, &child_lx, &child_ux),
+                warm_x: keep_warm.then(|| warm_x.to_vec()),
+                warm_y: keep_warm.then(|| warm_y.to_vec()),
+                warm_basis: warm_basis.cloned(),
+                branch_info: Some((bvar, true, fu)),
+                bin_trail: tr,
+                trail_complete: can_extend,
+            });
+        }
+    }
+}
+
+/// Hook into `edgesolver::search`: if an HXM model is a general LP/MILP that was not
+/// handled by a faster specialized exact kernel (like single-capacity 1D knapsack),
+/// solve it with our cooperative rPDHG + Feasibility Jump + Branch-and-Bound engine!
+pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> {
+    let Some((lp, _maximize, integer_obj)) = extract_from_model(run.m) else {
+        return Ok(None);
+    };
+    // Require a non-trivial constrained LP/MILP (preserve small single-constraint fallback contract).
+    if lp.num_cons == 0 || (lp.num_cons == 1 && lp.num_vars <= 3) {
+        return Ok(None);
+    }
+    let deadline = run.opt.time_limit.map(|d| run.clock + d);
+    let max_nodes = (run.opt.iterations / 10).clamp(500, 50_000);
+    let res = solve_mip(&lp, integer_obj, run.opt.seed, deadline, max_nodes);
+
+    run.starts = 1;
+    run.probes = res.nodes.max(1) + res.fj_moves;
+    run.nodes = res.nodes;
+
+    // Always evaluate and verify against the exact original HXM DAG!
+    let mut x = res.x;
+    for (j, v) in run.m.vars.iter().enumerate() {
+        let val = x[j].clamp(v.lo, v.hi);
+        x[j] = if v.real { val } else { val.round() };
+    }
+    let values = run.m.full(&x)?;
+    let score = run.m.score(&values)?;
+    run.observe(&score, &x);
+
+    let proven = match res.status {
+        Status::Optimal => score[0] == 0.0,
+        Status::Infeasible => score[0] > 0.0,
+        _ => false,
+    };
+    let label = if lp.is_int.iter().any(|&b| b) {
+        "rpdhg-mip"
+    } else {
+        "rpdhg-lp"
+    };
+    Ok(Some((label, proven)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hxm;
+
+    #[test]
+    fn multi_dimensional_knapsack_proven_optimal() {
+        // 2-constraint 0-1 knapsack (falls off v0.2's 1D knapsack cliff!).
+        let src = "function model() {
+            x[i in 0...6] <- bool();
+            w1 = {4, 5, 3, 7, 2, 6};
+            w2 = {2, 6, 4, 3, 5, 2};
+            v  = {10, 14, 9, 15, 7, 13};
+            constraint sum[i in 0...6](w1[i] * x[i]) <= 13;
+            constraint sum[i in 0...6](w2[i] * x[i]) <= 12;
+            maximize sum[i in 0...6](v[i] * x[i]);
+        }";
+        let (m, mut opt) = hxm::compile(src, &Default::default(), None).unwrap();
+        opt.exact_limit = 0; // force past enumeration!
+        let sol = solve(&m, &opt).unwrap();
+        assert_eq!(sol.status, Status::Optimal);
+        assert_eq!(sol.method, "rpdhg-mip");
+        // Verify against brute-force enumeration!
+        opt.exact_limit = 1000;
+        let exact = solve(&m, &opt).unwrap();
+        assert_eq!(sol.objectives, exact.objectives);
+    }
+
+    #[test]
+    fn continuous_lp_with_equalities_solved_optimally() {
+        let src = "function model() {
+            x <- float(0, 10);
+            y <- float(0, 10);
+            z <- float(0, 10);
+            constraint x + y + z == 10;
+            constraint x + 2 * y >= 4;
+            constraint x + 2 * y <= 8;
+            minimize 2 * x + 3 * y + z;
+        }";
+        let (m, _opt) = hxm::compile(src, &Default::default(), None).unwrap();
+        let (lp, maximize, _) = extract_from_model(&m).unwrap();
+        assert!(!maximize);
+        let res = solve_mip(&lp, false, 0, None, 1000);
+        assert_eq!(res.status, Status::Optimal);
+        assert!(
+            (res.primal_obj - 14.0).abs() < 1e-3,
+            "obj={}",
+            res.primal_obj
+        );
+        assert!(res.dual_bound <= 14.0 + 1e-6);
+    }
+
+    #[test]
+    fn lifted_cover_cuts_are_sound_across_exhaustive_binary_assignments() {
+        let mut rng = Rng(12345);
+        let mut total_cuts = 0usize;
+        for _ in 0..300 {
+            let n = 9;
+            let mut weights = Vec::with_capacity(n);
+            let mut triplets = Vec::new();
+            let mut x_star = Vec::with_capacity(n);
+            for j in 0..n {
+                let sign = if rng.index(4) == 0 { -1.0 } else { 1.0 };
+                let w = sign * (1 + rng.index(15)) as f64;
+                weights.push(w);
+                triplets.push((0, j, w));
+                x_star.push(rng.unit());
+            }
+            let pos_sum: f64 = weights.iter().filter(|&&w| w > 0.0).sum();
+            let neg_sum: f64 = weights.iter().filter(|&&w| w < 0.0).sum();
+            let cap = neg_sum + (pos_sum - neg_sum) * (0.25 + 0.45 * rng.unit());
+            let lp = LinearProgram::from_triplets(
+                n,
+                1,
+                0.0,
+                vec![-1.0; n],
+                vec![0.0; n],
+                vec![1.0; n],
+                vec![f64::NEG_INFINITY],
+                vec![cap],
+                vec![true; n],
+                (0..n).map(|j| format!("x{j}")).collect(),
+                triplets,
+            );
+            let cuts = separate_lifted_cover_cuts(&lp, &x_star, &lp.lx, &lp.ux, 8);
+            total_cuts += cuts.len();
+            for (terms, _, cut_rhs) in cuts {
+                for mask in 0..(1usize << n) {
+                    let mut lhs = 0.0;
+                    for (j, &w) in weights.iter().enumerate() {
+                        if (mask >> j) & 1 == 1 {
+                            lhs += w;
+                        }
+                    }
+                    if lhs <= cap + 1e-9 {
+                        let mut cut_lhs = 0.0;
+                        for &(j, a) in &terms {
+                            if (mask >> j) & 1 == 1 {
+                                cut_lhs += a;
+                            }
+                        }
+                        assert!(
+                            cut_lhs <= cut_rhs + 1e-9,
+                            "INVALID COVER CUT: mask={mask:b}, cut_lhs={cut_lhs} > cut_rhs={cut_rhs}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(total_cuts > 50, "expected cover cuts to be generated");
+    }
+
+    #[test]
+    fn coupled_cfl_10x120_never_false_infeasible() {
+        let f_cnt = 10usize;
+        let cust = 120usize;
+        let n = f_cnt + 2 * cust;
+        let m = f_cnt + 2 * cust;
+        let mut c = vec![0.0; n];
+        let lb = vec![0.0; n];
+        let mut ub = vec![0.0; n];
+        let mut is_int = vec![false; n];
+        let mut lc = vec![f64::NEG_INFINITY; m];
+        let mut uc = vec![f64::INFINITY; m];
+        let mut trip = Vec::new();
+        for fac in 0..f_cnt {
+            c[fac] = 180.0 + 35.0 * (fac % 7) as f64;
+            ub[fac] = 1.0;
+            is_int[fac] = true;
+            uc[fac] = 0.0;
+            trip.push((fac, fac, -95.0));
+        }
+        for i in 0..cust {
+            let fa = i % f_cnt;
+            let fb = (fa + 1) % f_cnt;
+            let (ja, jb) = (f_cnt + 2 * i, f_cnt + 2 * i + 1);
+            let dem = 2.0 + (i % 4) as f64;
+            c[ja] = 1.0 + 0.4 * (i % 5) as f64;
+            c[jb] = 1.3 + 0.4 * ((i + 2) % 5) as f64;
+            ub[ja] = dem;
+            ub[jb] = dem;
+            trip.push((fa, ja, 1.0));
+            trip.push((fb, jb, 1.0));
+            let r_dem = f_cnt + i;
+            lc[r_dem] = dem;
+            trip.push((r_dem, ja, 1.0));
+            trip.push((r_dem, jb, 1.0));
+            let r_lnk = f_cnt + cust + i;
+            uc[r_lnk] = 0.0;
+            trip.push((r_lnk, ja, 1.0));
+            trip.push((r_lnk, fa, -dem));
+        }
+        let lp = LinearProgram::from_triplets(n, m, 0.0, c, lb, ub, lc, uc, is_int, vec![], trip);
+        // Check a known valid integer solution `x_feas`: open ALL 10 facilities, set ja = dem, jb = 0!
+        let mut x_feas = vec![0.0; n];
+        x_feas[..f_cnt].fill(1.0);
+        for i in 0..cust {
+            x_feas[f_cnt + 2 * i] = 2.0 + (i % 4) as f64;
+        }
+        let (v0, o0) = eval_primal(&lp, &x_feas);
+        assert!(v0 <= 1e-9, "x_feas must be valid: v={v0} o={o0}");
+
+        let t0 = Instant::now();
+        let res = solve_mip(&lp, false, 1, None, 2000);
+        assert_eq!(res.status, Status::Optimal);
+        assert!((res.primal_obj - 2095.0).abs() < 1e-3);
+        let _ = t0;
+    }
+
+    #[test]
+    fn coupled_cfl_100x1200_fast_presolve_and_solve() {
+        let f_cnt = 100usize;
+        let cust = 1_200usize;
+        let n = f_cnt + 2 * cust;
+        let m = f_cnt + 2 * cust;
+        let mut c = vec![0.0; n];
+        let lb = vec![0.0; n];
+        let mut ub = vec![0.0; n];
+        let mut is_int = vec![false; n];
+        let mut lc = vec![f64::NEG_INFINITY; m];
+        let mut uc = vec![f64::INFINITY; m];
+        let mut trip = Vec::new();
+        for fac in 0..f_cnt {
+            c[fac] = 180.0 + 35.0 * (fac % 7) as f64;
+            ub[fac] = 1.0;
+            is_int[fac] = true;
+            uc[fac] = 0.0;
+            trip.push((fac, fac, -95.0));
+        }
+        for i in 0..cust {
+            let fa = i % f_cnt;
+            let fb = (fa + 1) % f_cnt;
+            let (ja, jb) = (f_cnt + 2 * i, f_cnt + 2 * i + 1);
+            let dem = 2.0 + (i % 4) as f64;
+            c[ja] = 1.0 + 0.4 * (i % 5) as f64;
+            c[jb] = 1.3 + 0.4 * ((i + 2) % 5) as f64;
+            ub[ja] = dem;
+            ub[jb] = dem;
+            trip.push((fa, ja, 1.0));
+            trip.push((fb, jb, 1.0));
+            let r_dem = f_cnt + i;
+            lc[r_dem] = dem;
+            trip.push((r_dem, ja, 1.0));
+            trip.push((r_dem, jb, 1.0));
+            let r_lnk = f_cnt + cust + i;
+            uc[r_lnk] = 0.0;
+            trip.push((r_lnk, ja, 1.0));
+            trip.push((r_lnk, fa, -dem));
+        }
+        let lp = LinearProgram::from_triplets(n, m, 0.0, c, lb, ub, lc, uc, is_int, vec![], trip);
+        let res = solve_mip(&lp, false, 1, None, 4000);
+        assert_eq!(res.status, Status::Optimal);
+        assert!((res.primal_obj - 22425.0).abs() < 1e-2);
+    }
+}

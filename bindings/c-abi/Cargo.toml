@@ -1,0 +1,14 @@
+[package]
+name = "edgesolver-capi"
+version = "0.2.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/raphaelmansuy/edgesolver"
+description = "Native C-ABI shared library for in-process Python/C/C++/C#/Java embedding of EdgeSolver"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = "1"
+edgesolver = { path = "../.." }

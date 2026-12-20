@@ -1,0 +1,108 @@
+{
+  "pillar1_milp_vs_highs": [
+    {
+      "case": "coupled_2500_cfl_milp",
+      "rows": 2500,
+      "cols": 2500,
+      "binaries": 100,
+      "zz_status": "Optimal",
+      "zz_obj": 22425.0,
+      "zz_nodes": 51,
+      "zz_ms": 23.1,
+      "highs_obj": 22425.0,
+      "highs_ms": 41.9,
+      "speedup_vs_highs": 1.81
+    },
+    {
+      "case": "coupled_50500_cfl_milp",
+      "rows": 50500,
+      "cols": 50500,
+      "binaries": 500,
+      "zz_status": "Optimal",
+      "zz_obj": 227970.0,
+      "zz_nodes": 314,
+      "zz_ms": 186.9,
+      "highs_obj": 227970.0,
+      "highs_ms": 522.5,
+      "speedup_vs_highs": 2.79
+    },
+    {
+      "case": "ugly_50k_8oom_lp",
+      "rows": 50000,
+      "cols": 100000,
+      "zz_status": "Optimal",
+      "zz_obj": 1439015.1214,
+      "zz_ms": 279.4,
+      "highs_obj": 1439015.0792,
+      "highs_ms": 378.4,
+      "speedup_vs_highs": 1.35
+    }
+  ],
+  "pillar2_foa_ac_opf_20k": [
+    {
+      "case": "meshed_ac_opf_5000var",
+      "buses": 1250,
+      "vars": 5000,
+      "nl_equalities": 2501,
+      "status": "Feasible",
+      "obj": 5228.5363,
+      "sum_violation": 1.8683405517139207e-14,
+      "avg_bus_err": 7.47037405723279e-18,
+      "iters": 52,
+      "wall_s": 1.26
+    },
+    {
+      "case": "meshed_ac_opf_20000var",
+      "buses": 5000,
+      "vars": 20000,
+      "nl_equalities": 10001,
+      "status": "Feasible",
+      "obj": 20924.2837,
+      "sum_violation": 6.83702226778049e-14,
+      "avg_bus_err": 6.836338633917099e-18,
+      "iters": 41,
+      "wall_s": 4.343
+    }
+  ],
+  "pillar3_cdcl_vs_cpsat": [
+    {
+      "case": "hardest_sudoku_inkala",
+      "zz_status": "Optimal",
+      "zz_ms": 13.9,
+      "cpsat_4t_ms": 52.8,
+      "speedup_vs_cpsat": 3.8
+    },
+    {
+      "case": "nqueens_50",
+      "zz_status": "Optimal",
+      "zz_ms": 15.0,
+      "cpsat_4t_ms": 49.6,
+      "speedup_vs_cpsat": 3.31
+    },
+    {
+      "case": "latin_square_12x12",
+      "zz_status": "Optimal",
+      "zz_ms": 9.9,
+      "cpsat_4t_ms": 15.8,
+      "speedup_vs_cpsat": 1.6
+    },
+    {
+      "case": "chromatic_graph_24v",
+      "zz_status": "Optimal",
+      "zz_obj": 4.0,
+      "zz_ms": 8.4,
+      "cpsat_4t_obj": 4.0,
+      "cpsat_4t_ms": 5.3,
+      "speedup_vs_cpsat": 0.63
+    },
+    {
+      "case": "lcg_distinct_linear_opt",
+      "zz_status": "Optimal",
+      "zz_obj": 142.0,
+      "zz_ms": 45.0,
+      "cpsat_4t_obj": 142.0,
+      "cpsat_4t_ms": 11.7,
+      "speedup_vs_cpsat": 0.26
+    }
+  ]
+}

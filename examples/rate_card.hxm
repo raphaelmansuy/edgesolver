@@ -1,0 +1,24 @@
+// Synthetic procurement case. Choose a fleet-wide data plan.
+// Annual usage is in MB. The alternative charges a fixed annual fee
+// per device plus a usage charge, in cents, from a banded rate card.
+use io;
+function input() {
+    if (devices == nil) devices = 12000;
+    if (fixed == nil) fixed = 30000;
+    if (access == nil) access = 4000;
+    rates = stepArray({100001,500001,1000001,1500001,2000000},
+                      {6000,10000,18000,32000,48000});
+    variableCost = devices * access
+        + sum[i in 0...devices](rates[(i * 7919 + 137) % 2000000]);
+}
+function model() {
+    metered <- bool();
+    bill <- metered ? variableCost : devices * fixed;
+    minimize bill;
+}
+function output() {
+    if (solFileName == nil) return;
+    with (f = io.openWrite(solFileName)) {
+        f.println(metered.value, " ", bill.value);
+    }
+}

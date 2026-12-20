@@ -1,0 +1,869 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index acaebd3..0224b5b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -17,7 +17,7 @@ mod model;
+ mod search;
+ 
+ pub use model::Model;
+-pub use search::{Options, Solution, Status, solve};
++pub use search::{Certificate, Options, Region, Solution, Status, certify_job_shop, solve};
+ pub type Result<T> = std::result::Result<T, String>;
+ 
+ /// SplitMix64 for reproducible, independent local search trajectories.
+diff --git a/src/search/shop/certify.rs b/src/search/shop/certify.rs
+new file mode 100644
+index 0000000..1684714
+--- /dev/null
++++ b/src/search/shop/certify.rs
+@@ -0,0 +1,193 @@
++//! Verify an externally supplied permutation, then try to refute a
++//! strictly shorter makespan. Each prefix is a disjoint search region.
++use super::*;
++use proof::Outcome;
++use serde::Serialize;
++use std::sync::atomic::{AtomicBool, AtomicUsize};
++
++/// Completed search under one assignment to the split pairs.
++#[derive(Serialize, Debug)]
++pub struct Region {
++    pub id: usize,
++    pub excluded: bool,
++    pub conflicts: u64,
++    /// Wall time since certification started, including the scout.
++    pub finished_s: f64,
++}
++
++/// Solver evidence for a verified permutation. Replay the search to check
++/// exclusions. A region count alone is not an independent proof trace.
++#[derive(Serialize, Debug)]
++pub struct Certificate {
++    pub makespan: u32,
++    pub lower_bound: u32,
++    pub status: Status,
++    pub regions: usize,
++    pub excluded: usize,
++    pub nodes: u64,
++    pub conflicts: u64,
++    pub elapsed: f64,
++    /// (machine, earlier, later) in local list indices. Bit i of a region
++    /// reverses split i. Empty if the scout finished the decision.
++    pub splits: Vec<[usize; 3]>,
++    pub scout_conflicts: u64,
++    pub completed: Vec<Region>,
++}
++
++/// Recompute a job-shop incumbent from model-local machine orders, then
++/// partition the search for any shorter schedule across proof workers.
++/// The time and iteration limits are cooperative. The order is a guide only.
++pub fn certify_job_shop(
++    model: &Model,
++    orders: &[Vec<usize>],
++    options: &Options,
++    depth: usize,
++) -> Result<Certificate> {
++    let clock = Instant::now();
++    let shop = Shop::recognize(model).ok_or("unsupported job shop")?;
++    if !learn::Engine::eligible(&shop)
++        || orders.len() != shop.by_machine.len()
++        || depth > 16
++        || options.iterations == 0
++    {
++        return Err("unsupported proof dimensions or budget".into());
++    }
++    let mut plan = Schedule::new(shop.tasks.len());
++    for (order, ids) in orders.iter().zip(&shop.by_machine) {
++        if order.len() != ids.len() {
++            return Err("incorrect order length".into());
++        }
++        let mut seen = 0u32;
++        let mut prev = NIL;
++        for &k in order {
++            if k >= ids.len() || seen & (1 << k) != 0 {
++                return Err("invalid permutation".into());
++            }
++            seen |= 1 << k;
++            plan.link(prev, ids[k]);
++            prev = ids[k];
++        }
++        plan.link(prev, NIL);
++    }
++    let cost = plan.evaluate(&shop.tasks).ok_or("cyclic machine orders")?.0;
++    let mut x = vec![0.; model.vars.len()];
++    plan.export(model, &shop.tasks, &mut x);
++    if model.score(&model.full(&x)?)? != [0., cost as f64] {
++        return Err("invalid incumbent".into());
++    }
++    let lb = initial_bound(&shop).1;
++    let cap = cost - 1;
++    let regions = 1usize << depth;
++    let mut cuts = Vec::new();
++    let mut scout = learn::Engine::new(&shop, cap, &plan);
++    let mut nodes = 0u64;
++    let expired = || {
++        options
++            .time_limit
++            .is_some_and(|limit| clock.elapsed() >= limit)
++    };
++    let result = scout.solve(|| {
++        if expired() || nodes >= options.iterations.min(3000) {
++            return true;
++        }
++        nodes += 1;
++        false
++    });
++    let mut conflicts = scout.failures;
++    let mut completed = Vec::new();
++    let mut excluded = 0;
++    let mut better = false;
++    match result {
++        Outcome::Impossible => excluded = regions,
++        Outcome::Witness => better = true,
++        Outcome::Interrupted => {
++            cuts.extend(scout.split(depth));
++            if cuts.len() < depth && !expired() {
++                return Err("insufficient split choices".into());
++            }
++        }
++    }
++    if excluded == 0 && !better && !expired() && nodes < options.iterations {
++        let cores = std::thread::available_parallelism().map_or(1, usize::from);
++        let workers = if options.threads == 0 {
++            cores
++        } else {
++            options.threads.min(cores)
++        }
++        .min(regions);
++        let next = AtomicUsize::new(0);
++        let found = AtomicBool::new(false);
++        let quota = (options.iterations - nodes) / workers as u64;
++        let job = || {
++            let mut count = 0;
++            let mut failures = 0;
++            let mut done = Vec::new();
++            while !expired() && count < quota && !found.load(Relaxed) {
++                let k = next.fetch_add(1, Relaxed);
++                if k >= regions {
++                    break;
++                }
++                let mut engine = learn::Engine::new(&shop, cap, &plan);
++                engine.temporal = false;
++                engine.start_region(&cuts, k, &scout);
++                let result = engine.solve(|| {
++                    if count >= quota || expired() || found.load(Relaxed) {
++                        return true;
++                    }
++                    count += 1;
++                    false
++                });
++                failures += engine.failures;
++                match result {
++                    Outcome::Impossible => {}
++                    Outcome::Witness => found.store(true, Relaxed),
++                    Outcome::Interrupted => break,
++                }
++                done.push(Region {
++                    id: k,
++                    excluded: matches!(result, Outcome::Impossible),
++                    conflicts: engine.failures,
++                    finished_s: clock.elapsed().as_secs_f64(),
++                });
++            }
++            (count, failures, done)
++        };
++        std::thread::scope(|scope| -> Result<()> {
++            let mut jobs = Vec::new();
++            for _ in 0..workers {
++                jobs.push(
++                    std::thread::Builder::new()
++                        .spawn_scoped(scope, job)
++                        .map_err(|e| e.to_string())?,
++                )
++            }
++            for j in jobs {
++                let (n, c, e) = j.join().map_err(|_| "proof worker panicked")?;
++                nodes += n;
++                conflicts += c;
++                excluded += e.iter().filter(|r| r.excluded).count();
++                completed.extend(e);
++            }
++            Ok(())
++        })?;
++    }
++    completed.sort_unstable_by_key(|r| r.id);
++    let optimal = excluded == regions || lb == cost;
++    Ok(Certificate {
++        makespan: cost,
++        lower_bound: if optimal { cost } else { lb },
++        status: if optimal {
++            Status::Optimal
++        } else {
++            Status::Feasible
++        },
++        regions,
++        excluded,
++        nodes,
++        conflicts,
++        elapsed: clock.elapsed().as_secs_f64(),
++        splits: cuts.into_iter().map(|l| scout.describe(l)).collect(),
++        scout_conflicts: scout.failures,
++        completed,
++    })
++}
+diff --git a/src/search/shop/learn.rs b/src/search/shop/learn.rs
+index 0ff166e..6c8dfa3 100644
+--- a/src/search/shop/learn.rs
++++ b/src/search/shop/learn.rs
+@@ -1,5 +1,5 @@
+ //! Lazy explanations for a single makespan decision. Literals are machine
+-//! orders. A clause stores a forbidden conjunction of true literals.
++//! orders or time thresholds. Each clause forbids a conjunction of facts.
+ use super::*;
+ use proof::Outcome;
+ 
+@@ -35,6 +35,7 @@ pub(super) struct Engine<'a> {
+     cuts: Vec<Vec<(u32, Lit)>>,
+     pub(super) temporal: bool,
+     decay: f64,
++    pub(super) strong: bool,
+     times: Vec<Time>, // head and tail, interleaved
+     edges: Vec<(usize, usize)>,
+     index: Vec<[Lit; 32]>,
+@@ -63,7 +64,9 @@ pub(super) struct Engine<'a> {
+ 
+ impl<'a> Engine<'a> {
+     pub(super) fn eligible(shop: &Shop) -> bool {
+-        shop.by_machine.len() <= 64 && shop.tasks.iter().all(|t| t.duration > 0)
++        proof::Tree::eligible(shop)
++            && shop.by_machine.len() <= 64
++            && shop.tasks.iter().all(|t| t.duration > 0)
+     }
+     pub(super) fn new(shop: &'a Shop, cap: u32, guide: &Schedule) -> Self {
+         debug_assert!(Self::eligible(shop));
+@@ -88,7 +91,7 @@ impl<'a> Engine<'a> {
+             }
+         }
+         let k = edges.len();
+-        let (rem, _) = initial_bound(shop);
++        let rem = remaining_work(shop);
+         let mut times = vec![Time::default(); 2 * n];
+         for (i, t) in shop.tasks.iter().enumerate() {
+             if t.prev != NIL {
+@@ -108,6 +111,7 @@ impl<'a> Engine<'a> {
+             cuts: vec![vec![]; 2 * n],
+             temporal: true,
+             decay: 1.015,
++            strong: false,
+             times,
+             edges,
+             index,
+@@ -394,6 +398,48 @@ impl<'a> Engine<'a> {
+         self.filter |= 1 << m;
+         true
+     }
++    // Not-last: if the tasks in a release suffix cannot all finish by
++    // j's latest start, at least one must follow j. Its shortest possible
++    // tail (including processing) is necessary even without knowing which.
++    fn not_last(&mut self, ids: &[usize], d: usize, rows: &[(u32, u32, usize)]) -> bool {
++        let t = &self.shop.tasks;
++        for &j in ids {
++            let v = 2 * j + d;
++            let q = self.times[v ^ 1];
++            let mut extra = 0;
++            let mut tail = u32::MAX;
++            for &(r, p, i) in rows.iter().rev() {
++                if i == j {
++                    continue;
++                }
++                let after = self.times[(2 * i + d) ^ 1].value + p;
++                if after <= q.value {
++                    continue;
++                }
++                tail = tail.min(after);
++                extra += p;
++                if r + extra + t[j].duration + q.value > self.cap {
++                    self.reason.push(q.why);
++                    for &(s, dur, k) in rows.iter() {
++                        if s < r || j == k {
++                            continue;
++                        }
++                        let other = 2 * k + d;
++                        if self.times[other ^ 1].value + dur >= tail {
++                            self.reason
++                                .extend([self.times[other].why, self.times[other ^ 1].why]);
++                        }
++                    }
++                    if !self.raise(v ^ 1, tail) {
++                        return false;
++                    }
++                    break;
++                }
++            }
++        }
++        true
++    }
++
+     fn edges(&mut self, m: usize) -> bool {
+         let ids = &self.shop.by_machine[m];
+         let ts = &self.shop.tasks;
+@@ -404,6 +450,9 @@ impl<'a> Engine<'a> {
+                 *row = (self.times[2 * i + d].value, ts[i].duration, i);
+             }
+             rows.sort_unstable_by_key(|r| r.0);
++            if self.strong && !self.not_last(ids, d, rows) {
++                return false;
++            }
+             // Release cuts for all distinct deadlines. If the prefix due
+             // by D overloads D with j, every prefix member precedes j.
+             let mut omega = 0u32;
+@@ -478,7 +527,7 @@ impl<'a> Engine<'a> {
+         true
+     }
+ 
+-    fn propagate(&mut self) -> bool {
++    fn propagate(&mut self) -> Option<bool> {
+         while self.propagated < self.events.len() || !self.queue.is_empty() || self.filter != 0 {
+             while self.propagated < self.events.len() {
+                 let id = self.propagated;
+@@ -487,34 +536,34 @@ impl<'a> Engine<'a> {
+                     let mut k = self.cuts[v].partition_point(|e| e.0 <= old.value);
+                     while k < self.cuts[v].len() && self.cuts[v][k].0 <= new {
+                         if !self.boolean(self.cuts[v][k].1) {
+-                            return false;
++                            return Some(false);
+                         }
+                         k += 1;
+                     }
+                 }
+-                if let Change::Order(l) = self.events[id].change {
+-                    if !self.boolean(l) || !self.transitive(l) {
+-                        return false;
+-                    }
++                if let Change::Order(l) = self.events[id].change
++                    && (!self.boolean(l) || !self.transitive(l))
++                {
++                    return Some(false);
+                 }
+             }
+             if self.arena.len() > 1 << 20 || self.events.len() > 1 << 17 {
+-                return true;
++                return None;
+             }
+             if let Some(m) = self.queue.pop() {
+                 self.dirty[m] = false;
+                 if !self.machine(m) {
+-                    return false;
++                    return Some(false);
+                 }
+             } else if self.filter != 0 {
+                 let m = self.filter.trailing_zeros() as usize;
+                 self.filter &= self.filter - 1;
+                 if !self.edges(m) {
+-                    return false;
++                    return Some(false);
+                 }
+             }
+         }
+-        true
++        Some(true)
+     }
+     // Resolve time labels to their supporting order literals and continue
+     // resolution at the highest level until a single order remains there.
+@@ -688,6 +737,7 @@ impl<'a> Engine<'a> {
+     }
+ 
+     pub(super) fn guide(&mut self, plan: &Schedule, worker: usize) {
++        self.strong = matches!(worker, 1 | 5 | 8);
+         self.decay = match worker % 4 {
+             0 => 1.01,
+             1 => 1.015,
+@@ -725,6 +775,15 @@ impl<'a> Engine<'a> {
+             }
+         }
+     }
++    pub(super) fn intersect(&mut self, plan: &Schedule, peer: &[u32], free: &[bool]) {
++        for v in 0..self.phase.len() {
++            let l = self.phase[v];
++            let (i, j) = self.edges[l];
++            if !free[i] && !free[j] && peer[i] < peer[j] && plan.finish[i] < plan.finish[j] {
++                assert!(self.assign(l));
++            }
++        }
++    }
+     fn collect(&mut self) {
+         // Reasons were copied into the trail, so no clause is pinned.
+         for list in &mut self.watch {
+@@ -749,12 +808,13 @@ impl<'a> Engine<'a> {
+             if stop() || self.bounds.len() > 500000 || self.clauses.len() >= 150000 {
+                 return Outcome::Interrupted;
+             }
+-            if !self.propagate() {
++            let Some(ok) = self.propagate() else {
++                return Outcome::Interrupted;
++            };
++            if !ok {
+                 if !self.analyze() {
+                     return Outcome::Impossible;
+                 }
+-            } else if self.arena.len() > 1 << 20 || self.events.len() > 1 << 17 {
+-                return Outcome::Interrupted;
+             } else if self.failures >= restart {
+                 self.undo(0);
+                 if self.clauses.len() > 16000 {
+@@ -788,3 +848,26 @@ impl<'a> Engine<'a> {
+         plan.evaluate(&self.shop.tasks).map(|v| v.0)
+     }
+ }
++
++impl Engine<'_> {
++    pub(super) fn describe(&self, l: Lit) -> [usize; 3] {
++        let (i, j) = self.edges[l];
++        let t = &self.shop.tasks;
++        [t[i].machine, t[i].job, t[j].job]
++    }
++    pub(super) fn split(&self, depth: usize) -> Vec<Lit> {
++        let mut vars: Vec<_> = (0..self.phase.len()).collect();
++        vars.sort_unstable_by(|&a, &b| self.activity[b].total_cmp(&self.activity[a]));
++        vars.into_iter()
++            .take(depth)
++            .map(|i| self.phase[i])
++            .collect()
++    }
++    pub(super) fn start_region(&mut self, cuts: &[Lit], region: usize, scout: &Self) {
++        self.activity.clone_from(&scout.activity);
++        self.bump = scout.bump;
++        for (k, &l) in cuts.iter().enumerate() {
++            assert!(self.assign(l ^ ((region >> k) & 1)));
++        }
++    }
++}
+diff --git a/src/search/shop/lns.rs b/src/search/shop/lns.rs
+index 0a640d3..52e67dc 100644
+--- a/src/search/shop/lns.rs
++++ b/src/search/shop/lns.rs
+@@ -8,7 +8,9 @@ struct Arm {
+     credit: f64,
+ }
+ pub(super) struct Repair {
+-    arms: [Arm; 4],
++    arms: [Arm; 5],
++    // Incumbent-relative permutations from other local minima.
++    pool: Vec<(u32, Vec<u32>)>,
+     rng: Rng,
+     free: Vec<bool>,
+     order: Vec<usize>,
+@@ -34,6 +36,7 @@ impl Repair {
+                 fraction: 0.32,
+                 credit: 1.,
+             }),
++            pool: Vec::with_capacity(8),
+             rng: Rng(seed),
+             free: vec![false; chains.len()],
+             order: (0..chains.len()).collect(),
+@@ -41,11 +44,33 @@ impl Repair {
+             count: 0,
+         }
+     }
++    pub(super) fn remember(&mut self, cost: u32, plan: &Schedule) {
++        if self.pool.iter().any(|(c, _)| *c == cost) {
++            return;
++        }
++        if self.pool.len() < 8 {
++            self.pool.push((cost, plan.finish.clone()));
++            return;
++        }
++        let worst = self
++            .pool
++            .iter()
++            .enumerate()
++            .max_by_key(|(_, e)| e.0)
++            .unwrap()
++            .0;
++        if cost < self.pool[worst].0 {
++            self.pool[worst].0 = cost;
++            self.pool[worst].1.copy_from_slice(&plan.finish);
++        }
++    }
+     fn destroy(&mut self, shop: &Shop, plan: &Schedule, cost: u32) -> usize {
+-        let mut arm = self.count % 4;
+-        if self.count >= 4 && self.rng.index(5) != 0 {
+-            let mut draw = self.rng.unit() * self.arms.iter().map(|a| a.credit).sum::<f64>();
+-            for (k, a) in self.arms.iter().enumerate() {
++        let n_arms = if self.pool.len() >= 2 { 5 } else { 4 };
++        let mut arm = self.count % n_arms;
++        if self.count >= n_arms && self.rng.index(5) != 0 {
++            let mut draw =
++                self.rng.unit() * self.arms[..n_arms].iter().map(|a| a.credit).sum::<f64>();
++            for (k, a) in self.arms[..n_arms].iter().enumerate() {
+                 draw -= a.credit;
+                 if draw <= 0. {
+                     arm = k;
+@@ -98,11 +123,31 @@ impl Repair {
+     ) -> Result<()> {
+         let cost = plan.evaluate(&shop.tasks).ok_or("invalid repair order")?.0;
+         let arm = self.destroy(shop, plan, cost);
+-        let cap = if self.count % 3 == 0 { cost } else { cost - 1 };
++        let cap = if self.count.is_multiple_of(3) {
++            cost
++        } else {
++            cost - 1
++        };
+         let mut sub = learn::Engine::new(shop, cap, plan);
+-        sub.freeze(plan, &self.free);
++        if arm == 4 {
++            // Keep relative orders shared by two good schedules. A small
++            // set of free operations may cross even those common arcs.
++            let peer = &self.pool[self.rng.index(self.pool.len())].1;
++            sub.intersect(plan, peer, &self.free);
++        } else {
++            sub.freeze(plan, &self.free)
++        }
+         run.repairs += 1;
+-        let end = run.probes.saturating_add(120);
++        // Vary repair depth. Shallow calls diversify, deeper ones explore
++        // a larger fraction of the incumbent's critical region.
++        let end = run
++            .probes
++            .saturating_add(if self.count.is_multiple_of(8) {
++                900
++            } else {
++                120
++            })
++            .min(run.opt.iterations - 1);
+         let result = sub.solve(|| {
+             if run.done()
+                 || run.probes >= end
+@@ -132,3 +177,63 @@ impl Repair {
+         Ok(())
+     }
+ }
++
++#[test]
++fn adaptive_repairs_only_return_feasible_schedules() {
++    let shop = super::tests::generate(&mut Rng(308), 7, 6, false);
++    let mut plan = Schedule::new(shop.tasks.len());
++    let mut repair = Repair::new(&shop, 54);
++    // Start with two valid schedules, reversing the job order on all
++    // machines at once. Both are acyclic by job rank.
++    for reverse in [true, false] {
++        for ids in &shop.by_machine {
++            let mut prev = NIL;
++            for k in 0..ids.len() {
++                let i = ids[if reverse { ids.len() - 1 - k } else { k }];
++                plan.link(prev, i);
++                prev = i;
++            }
++            plan.link(prev, NIL);
++        }
++        repair.remember(plan.evaluate(&shop.tasks).unwrap().0, &plan);
++    }
++    assert_eq!(repair.pool.len(), 2);
++    let mut cost = plan.evaluate(&shop.tasks).unwrap().0;
++    let initial = cost;
++    let exchange = Exchange::new();
++    let mut run = Run {
++        m: &Model::default(),
++        opt: &Options::default(),
++        clock: Instant::now(),
++        probes: 0,
++        visits: 0,
++        bound: None,
++        nodes: 0,
++        failures: 0,
++        repairs: 0,
++        starts: 0,
++        best: vec![],
++        x: vec![],
++    };
++    for _ in 0..100 {
++        repair
++            .attempt(&shop, &mut plan, &mut run, &exchange)
++            .unwrap();
++        let new = plan.evaluate(&shop.tasks).unwrap().0;
++        assert!(new <= cost);
++        repair.remember(new, &plan);
++        cost = new;
++    }
++    assert!(cost < initial);
++    assert!(
++        repair
++            .arms
++            .iter()
++            .all(|a| a.credit != 1. && (0.1..=0.8).contains(&a.fraction))
++    );
++    assert_eq!(run.repairs, 100);
++    assert!(run.probes <= 88 * 120 + 12 * 900);
++    assert_eq!(exchange.lower.load(Relaxed), 0);
++    assert_eq!(exchange.upper.load(Relaxed), u32::MAX);
++    assert_eq!(run.nodes, 0);
++}
+diff --git a/src/search/shop/proof.rs b/src/search/shop/proof.rs
+index 2385c05..fdc550e 100644
+--- a/src/search/shop/proof.rs
++++ b/src/search/shop/proof.rs
+@@ -29,13 +29,15 @@ pub(super) struct Tree<'a> {
+ }
+ 
+ impl<'a> Tree<'a> {
+-    pub(super) fn new(shop: &'a Shop) -> Option<Self> {
++    pub(super) fn eligible(shop: &Shop) -> bool {
+         // Keep sums of up to three time bounds representable, and limit
+         // memory for exact search independently of heuristic eligibility.
+-        if shop.tasks.len() > 1024
+-            || shop.by_machine.iter().any(|m| m.len() > 32)
+-            || shop.tasks.iter().map(|t| t.duration).sum::<u32>() > u32::MAX / 4
+-        {
++        shop.tasks.len() <= 1024
++            && shop.by_machine.iter().all(|m| m.len() <= 32)
++            && shop.tasks.iter().map(|t| t.duration).sum::<u32>() <= u32::MAX / 4
++    }
++    pub(super) fn new(shop: &'a Shop) -> Option<Self> {
++        if !Self::eligible(shop) {
+             return None;
+         }
+         let m = shop.by_machine.len();
+@@ -363,12 +365,13 @@ impl<'a> Tree<'a> {
+             _ => 0.36,
+         };
+         let deadline = run.opt.time_limit.map(|d| d.mul_f64(fraction));
+-        let budget = run
+-            .opt
+-            .iterations
+-            .min(run.probes.saturating_add((run.opt.iterations / 20).max(1)));
++        let budget = run.opt.iterations.min(
++            run.probes
++                .saturating_add((run.opt.iterations / if parallel { 2 } else { 20 }).max(1)),
++        );
+         let mut root_only = worker != 1;
+         let mut learner: Option<learn::Engine<'_>> = None;
++        let mut guide = Schedule::new(self.shop.tasks.len());
+         let mut hi = exchange.upper.load(Relaxed);
+         loop {
+             let (lb, ub) = (exchange.lower.load(Relaxed), exchange.upper.load(Relaxed));
+@@ -423,10 +426,11 @@ impl<'a> Tree<'a> {
+                     .elite
+                     .lock()
+                     .map_err(|_| "failed to read job-shop order")?
+-                    .restore(plan);
+-                plan.evaluate(&self.shop.tasks)
++                    .restore(&mut guide);
++                guide
++                    .evaluate(&self.shop.tasks)
+                     .ok_or("invalid shared order")?;
+-                engine.guide(plan, worker);
++                engine.guide(&guide, worker);
+                 let old = engine.failures;
+                 let outcome = engine.solve(&mut stop);
+                 run.failures += engine.failures - old;
+@@ -454,6 +458,14 @@ impl<'a> Tree<'a> {
+                 }
+                 Outcome::Interrupted => {
+                     if run.nodes == start_nodes {
++                        if !run.done()
++                            && run.probes < budget
++                            && deadline.is_none_or(|d| run.clock.elapsed() < d)
++                            && (cap >= exchange.upper.load(Relaxed)
++                                || cap < exchange.lower.load(Relaxed))
++                        {
++                            continue;
++                        }
+                         break;
+                     }
+                     if root_only {
+diff --git a/src/search/shop/tests.rs b/src/search/shop/tests.rs
+index 90298ac..1302454 100644
+--- a/src/search/shop/tests.rs
++++ b/src/search/shop/tests.rs
+@@ -1,7 +1,7 @@
+ use super::*;
+ use proof::Outcome;
+ 
+-fn generate(rng: &mut Rng, jobs: usize, machines: usize, zero: bool) -> Shop {
++pub(super) fn generate(rng: &mut Rng, jobs: usize, machines: usize, zero: bool) -> Shop {
+     let mut tasks = Vec::new();
+     let mut by_machine = vec![vec![]; machines];
+     let mut order: Vec<_> = (0..machines).collect();
+@@ -212,3 +212,109 @@ fn learning_caps() {
+         }
+     }
+ }
++
++#[test]
++fn learned_bounds_and_reuse_match_independent_tree() {
++    let mut rng = Rng(729);
++    let mut total = [0; 3];
++    for k in 0..160 {
++        let shop = generate(&mut rng, 5 + k % 2, 5, false);
++        let mut plan = Schedule::new(shop.tasks.len());
++        for ids in &shop.by_machine {
++            for w in ids.windows(2) {
++                plan.link(w[0], w[1])
++            }
++        }
++        let mut upper = plan.evaluate(&shop.tasks).unwrap().0;
++        let mut lower = initial_bound(&shop).1;
++        let mut tree = proof::Tree::new(&shop).unwrap();
++        while lower < upper {
++            let mid = (lower + upper) / 2;
++            match tree.decide(mid, || false) {
++                Outcome::Impossible => lower = mid + 1,
++                Outcome::Witness => upper = mid,
++                Outcome::Interrupted => panic!("unexpected interruption"),
++            }
++        }
++        let optimum = upper;
++        let mut e = learn::Engine::new(&shop, optimum + 1, &plan);
++        e.temporal = false;
++        for cap in [optimum + 1, optimum, optimum - 1] {
++            e.tighten(cap);
++            let r = e.solve(|| false);
++            if cap < optimum {
++                assert!(matches!(r, Outcome::Impossible))
++            } else {
++                assert!(matches!(r, Outcome::Witness));
++                assert!((optimum..=cap).contains(&e.witness(&mut plan).unwrap()));
++            }
++            let mut f = learn::Engine::new(&shop, cap, &plan);
++            f.strong = true;
++            let result = f.solve(|| false);
++            assert_eq!(matches!(result, Outcome::Impossible), cap < optimum);
++            total[0] += f.failures;
++            total[1] += f.jumps;
++            total[2] += f.units;
++        }
++    }
++    assert!(total.iter().all(|&n| n > 0), "{total:?}");
++}
++
++#[test]
++fn fixed_repair_is_not_a_global_refutation() {
++    let mut rng = Rng(47);
++    let shop = generate(&mut rng, 5, 5, false);
++    let mut plan = Schedule::new(shop.tasks.len());
++    for ids in &shop.by_machine {
++        for w in ids.windows(2) {
++            plan.link(w[0], w[1])
++        }
++    }
++    let cap = plan.evaluate(&shop.tasks).unwrap().0 - 1;
++    let mut e = learn::Engine::new(&shop, cap, &plan);
++    e.freeze(&plan, &[false; 25]);
++    assert!(matches!(e.solve(|| false), Outcome::Impossible));
++    let mut f = learn::Engine::new(&shop, cap, &plan);
++    f.strong = true;
++    assert!(matches!(f.solve(|| true), Outcome::Interrupted));
++    assert!(matches!(f.solve(|| false), Outcome::Witness));
++    assert!(f.witness(&mut plan).unwrap() <= cap);
++}
++
++#[test]
++fn region_partition_covers_every_schedule() {
++    let mut rng = Rng(12);
++    for _ in 0..45 {
++        let shop = generate(&mut rng, 3, 3, false);
++        let mut optimum = u32::MAX;
++        enumerate(
++            &shop,
++            &mut [0, 3, 6],
++            &mut [0; 3],
++            &mut [0; 3],
++            &mut optimum,
++        );
++        let plan = Schedule::new(9);
++        for cap in [optimum - 1, optimum] {
++            let mut scout = learn::Engine::new(&shop, cap, &plan);
++            let mut steps = 0;
++            scout.solve(|| {
++                steps += 1;
++                steps > 4
++            });
++            let cuts = scout.split(4);
++            let mut fits = false;
++            for region in 0..16 {
++                let mut e = learn::Engine::new(&shop, cap, &plan);
++                e.temporal = false;
++                e.start_region(&cuts, region, &scout);
++                match e.solve(|| false) {
++                    Outcome::Witness => fits = true,
++                    Outcome::Impossible => {}
++                    Outcome::Interrupted => panic!("unexpected interruption"),
++                }
++            }
++            assert_eq!(fits, cap == optimum);
++        }
++    }
++}
+diff --git a/src/search/shop.rs b/src/search/shop.rs
+index 7cbd41b..7bf23ca 100644
+--- a/src/search/shop.rs
++++ b/src/search/shop.rs
+@@ -2,6 +2,7 @@
+ //! Only certify a bound when all machine arcs and terminal operations match.
+ use super::{kernels::call, *};
+ 
++pub(crate) mod certify;
+ mod learn;
+ mod lns;
+ mod proof;
+@@ -550,7 +551,7 @@ fn publish(
+     Ok(())
+ }
+ 
+-fn initial_bound(shop: &Shop) -> (Vec<u32>, u32) {
++fn remaining_work(shop: &Shop) -> Vec<u32> {
+     let tasks = &shop.tasks;
+     // Most work remaining first provides an informed initial conflict order.
+     let n = tasks.len();
+@@ -566,6 +567,12 @@ fn initial_bound(shop: &Shop) -> (Vec<u32>, u32) {
+             }
+         }
+     }
++    remaining
++}
++fn initial_bound(shop: &Shop) -> (Vec<u32>, u32) {
++    let tasks = &shop.tasks;
++    let n = tasks.len();
++    let remaining = remaining_work(shop);
+     // Machine release/load/delivery bound. Consider every suffix of
+     // release times intersected with each distinct tail threshold.
+     let mut release = vec![0; n];
+@@ -635,8 +642,7 @@ pub(super) fn search(
+     let mut attempted = false;
+     let mut elite = Elite::default();
+     let varied = worker % 2 == 1;
+-    let mut repair = (learn::Engine::eligible(&shop) && proof::Tree::new(&shop).is_some())
+-        .then(|| lns::Repair::new(&shop, run.opt.seed));
++    let mut repair = learn::Engine::eligible(&shop).then(|| lns::Repair::new(&shop, run.opt.seed));
+     let (remaining, lower) = initial_bound(&shop);
+     exchange.lower.fetch_max(lower, Relaxed);
+     for start in 0..run.opt.starts {
+@@ -720,8 +726,17 @@ pub(super) fn search(
+         }
+         plan.evaluate(tasks).ok_or("cyclic dispatch")?;
+         let mut stale = 0;
++        let mut local_best = u32::MAX;
+         for step in 0..20000 {
+             let (cost, i) = local.terminal(&plan);
++            if cost < local_best {
++                local_best = cost;
++                if cost <= exchange.upper.load(Relaxed).saturating_add(cost / 15)
++                    && let Some(r) = &mut repair
++                {
++                    r.remember(cost, &plan)
++                }
++            }
+             if cost < best {
+                 elite.save(&plan);
+                 best = cost;
+diff --git a/src/search.rs b/src/search.rs
+index 53de488..1d4761e 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -12,6 +12,7 @@ use crate::{
+     model::{Op, State},
+ };
+ use serde::Serialize;
++pub use shop::certify::{Certificate, Region, certify_job_shop};
+ use std::{
+     collections::{BTreeMap, HashSet},
+     time::{Duration, Instant},

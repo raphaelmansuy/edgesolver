@@ -1,0 +1,9 @@
+// Split six jobs across two machines. Minimize makespan.
+function input() { duration = {8, 7, 6, 5, 3, 1}; }
+function model() {
+    jobs[m in 0...2] <- set(6);
+    constraint partition[m in 0...2](jobs[m]);
+    load[m in 0...2] <- sum(jobs[m], j => duration[j]);
+    constraint contains(jobs[0], 0);
+    minimize max[m in 0...2](load[m]);
+}

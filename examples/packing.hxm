@@ -1,0 +1,18 @@
+use io;
+function input() {
+    local stream = io.openRead(inFileName);
+    n = stream.readInt();
+    mass[i in 0...n] = stream.readInt();
+    benefit[i in 0...n] = stream.readInt();
+    limit = stream.readInt();
+}
+function model() {
+    take[i in 0...n] <- bool();
+    used <- sum[i in 0...n](take[i] * mass[i]);
+    constraint used <= limit;
+    maximize sum[i in 0...n](take[i] * benefit[i]);
+    minimize used;
+}
+function param() {
+    if (hxIterationLimit == nil) hxIterationLimit = 50000;
+}

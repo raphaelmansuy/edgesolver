@@ -1,0 +1,34 @@
+model,instance,args,method,status,objectives,probes
+toy,,,enumeration,Optimal,280.0,256
+knapsack,toy.in,,enumeration,Optimal,280.0,256
+knapsack,kp_100_1.in,,capacity-dp,Optimal,41700.0,1
+knapsack,kp_100_2.in,,capacity-dp,Optimal,38400.0,1
+knapsack,kp_10000_1.in,,capacity-dp,Optimal,4092641.0,1
+knapsack,kp_1000_1.in,,capacity-dp,Optimal,396688.0,1
+knapsack,kp_100000_1.in,,capacity-dp,Optimal,40686622.0,1
+tsp,br17.atsp,,descent,Feasible,39.0,7957
+maxcut,g05_60.0,,cut-flip,Feasible,536.0,14412
+kmeans,iris.dat,k=3,partition-relocation,Feasible,78.940841426146,12
+kmeans,ruspini.dat,k=4,partition-relocation,Feasible,12881.051236146634,12
+jobshop,ft06.txt,,critical-path,Optimal,55.0,229
+jobshop,la01.txt,,critical-path,Optimal,666.0,163
+cvrp,A-n32-k5.vrp,,route-partition,Feasible,5.0 784.0,100000
+cvrp,A-n33-k5.vrp,,route-partition,Feasible,5.0 661.0,100000
+qap,esc32a.dat,,assignment-tabu,Feasible,156.0,100000
+bin_packing,t60_00.txt,,bin-packing,Feasible,20.0,1
+bin_packing_conflicts,BPPC_5_1_3.txt,,bin-packing,Feasible,20.0,1
+facility_location,pmed1.in,,median-exchange,Feasible,5819.0,12
+facility_location,pmed2.in,,median-exchange,Feasible,4093.0,12
+facility_location,pmed3.in,,median-exchange,Feasible,4250.0,12
+facility_location,pmed4.in,,median-exchange,Feasible,3034.0,12
+facility_location,pmed5.in,,median-exchange,Feasible,1355.0,12
+car_sequencing,41_66.in,,descent,Feasible,0.0,100000
+smallest_circle,20points.txt,,descent,Feasible,5.825893908744917,6222
+optimal_bucket,,,descent,Feasible,0.685493171500839,6041
+flowshop,tai20_5.txt,,flow-insertion,Feasible,1278.0,14412
+flowshop,tai20_10.txt,,flow-insertion,Feasible,1583.0,14412
+cvrp,A-n32-k5.vrp,hxIterationLimit=500000 --starts 24,route-partition,Feasible,5.0 784.0,500000
+cvrp,A-n33-k5.vrp,hxIterationLimit=500000 --starts 24,route-partition,Feasible,5.0 661.0,500000
+cvrp,A-n33-k5.vrp,hxIterationLimit=4000000 --starts 160 hxTimeLimit=120,route-partition,Feasible,5.0 661.0,4000000
+qap,esc32a.dat,hxIterationLimit=50000000 --starts 320 hxTimeLimit=120,assignment-tabu,Feasible,130.0,50000000
+flowshop,tai20_10.txt,--starts 48,flow-insertion,Feasible,1582.0,57648

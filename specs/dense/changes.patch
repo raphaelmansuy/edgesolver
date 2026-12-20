@@ -1,0 +1,1083 @@
+diff --git a/src/hxm/dense.rs b/src/hxm/dense.rs
+index 9f0cae4..2b3a454 100644
+--- a/src/hxm/dense.rs
++++ b/src/hxm/dense.rs
+@@ -132,7 +132,7 @@ impl Compiler<'_> {
+         {
+             return Ok(false);
+         }
+-        if ticks > 2_000_000 - self.expanded {
++        if ticks > self.expansion_limit - self.expanded {
+             return Err("expansion limit exceeded".into());
+         }
+         self.expanded += ticks;
+@@ -294,7 +294,7 @@ impl Compiler<'_> {
+                 && len == n
+                 && cells.len() == n
+             {
+-                if n > 2_000_000 - self.expanded {
++                if n > self.expansion_limit - self.expanded {
+                     return Err("expansion limit exceeded".into());
+                 }
+                 self.expanded += n;
+@@ -358,7 +358,7 @@ impl Compiler<'_> {
+             [j, Expr(_, Kind::Text(s))] if variable(j) == Some(i) => s.as_str(),
+             _ => return Ok(false),
+         };
+-        if len > 2_000_000 - self.expanded {
++        if len > self.expansion_limit - self.expanded {
+             return Err("expansion limit exceeded".into());
+         }
+         self.expanded += len;
+diff --git a/src/hxm/machine.rs b/src/hxm/machine.rs
+index a80777d..21221f3 100644
+--- a/src/hxm/machine.rs
++++ b/src/hxm/machine.rs
+@@ -161,10 +161,10 @@ impl Compiler<'_> {
+     pub(super) fn machine_constraint(&mut self, binds: &[Bind], body: &Expr) -> Result<bool> {
+         if let Some((machine, args)) = self.machine_operands(binds, body) {
+             let n = self.m.lists[machine].len();
+-            self.expanded += n - 1;
+-            if self.expanded > 2_000_000 {
++            if n - 1 > self.expansion_limit - self.expanded {
+                 return Err("expansion limit exceeded".into());
+             }
++            self.expanded += n - 1;
+             let id = self.m.push(Op::Machine(machine), args);
+             self.m.constraints.push(id);
+             return Ok(true);
+diff --git a/src/hxm/mod.rs b/src/hxm/mod.rs
+index 67ce21b..f56c36c 100644
+--- a/src/hxm/mod.rs
++++ b/src/hxm/mod.rs
+@@ -91,6 +91,7 @@ struct Compiler<'a> {
+     values: Vec<f64>,
+     phase: &'static str,
+     expanded: usize,
++    expansion_limit: usize,
+     program: std::rc::Rc<Program>,
+     flow: Flow,
+     depth: usize,
+@@ -258,6 +259,9 @@ pub fn prepare<'a>(
+     Template::parse(src)?.bind(globals, strings, data)
+ }
+ 
++/// Default cumulative loop-visit budget for all phases of an HXM script.
++pub const DEFAULT_EXPANSION_LIMIT: usize = 2_000_000;
++
+ /// Parsed HXM for repeated, independent data bindings on the current thread.
+ /// Only syntax is shared. No inputs, solutions or mutable globals are retained.
+ #[derive(Clone)]
+@@ -271,8 +275,20 @@ impl Template {
+         globals: &BTreeMap<String, f64>,
+         strings: &BTreeMap<String, String>,
+         data: Option<&'a str>,
++    ) -> Result<Script<'a>> {
++        self.bind_with_limit(globals, strings, data, DEFAULT_EXPANSION_LIMIT)
++    }
++    /// Set a per-binding visit budget for trusted large inputs. This does
++    /// not relax individual collection bounds or allocate the budget up front.
++    pub fn bind_with_limit<'a>(
++        &self,
++        globals: &BTreeMap<String, f64>,
++        strings: &BTreeMap<String, String>,
++        data: Option<&'a str>,
++        expansion_limit: usize,
+     ) -> Result<Script<'a>> {
+         let mut c = Compiler {
++            expansion_limit,
+             program: self.0.clone(),
+             data,
+             ..Default::default()
+@@ -412,10 +428,10 @@ impl Compiler<'_> {
+         self.lengths[i]
+     }
+     fn tick(&mut self) -> Result<()> {
+-        self.expanded += 1;
+-        if self.expanded > 2_000_000 {
++        if self.expanded >= self.expansion_limit {
+             return Err("expansion limit exceeded".into());
+         }
++        self.expanded += 1;
+         Ok(())
+     }
+     fn get(&self, k: &str) -> Option<Val> {
+diff --git a/src/main.rs b/src/main.rs
+index c000a5c..42be2d6 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -7,7 +7,7 @@ use std::{
+ };
+ use zz_solver::{Result, cluster, hxm, median::Graph};
+ 
+-const HELP:&str="zz-solver MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N]
++const HELP:&str="zz-solver MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N] [--expansion-limit N]
+ zz-solver pmedian GRAPH [--seed N] [--starts N]
+ zz-solver kmeans CSV K [--seed N] [--starts N]
+ Result is JSON. See specs/02-hxm.md for language support.";
+@@ -47,11 +47,13 @@ fn run() -> Result<()> {
+     let mut strings = BTreeMap::new();
+     let mut output = None;
+     let mut generic = false;
++    let mut expansion_limit = hxm::DEFAULT_EXPANSION_LIMIT;
+     while let Some(arg) = args.next() {
+         match arg.as_str() {
+             "--generic" if !special => generic = true,
+             "--starts" => starts = Some(number(&args.next().ok_or(HELP)?)?),
+             "--seed" if special => seed = number(&args.next().ok_or(HELP)?)?,
++            "--expansion-limit" if !special => expansion_limit = number(&args.next().ok_or(HELP)?)?,
+             "--exact-limit" if !special => exact = Some(number(&args.next().ok_or(HELP)?)?),
+             _ if !special => {
+                 let (key, val) = arg
+@@ -87,7 +89,10 @@ fn run() -> Result<()> {
+             starts.unwrap_or(12),
+         )?),
+         _ => {
+-            let script = hxm::prepare(&source, &globals, &strings, input.as_deref())
++            let script = hxm::Template::parse(&source)
++                .and_then(|p| {
++                    p.bind_with_limit(&globals, &strings, input.as_deref(), expansion_limit)
++                })
+                 .map_err(|e| format!("{path}:{e}"))?;
+             let mut opt = script.options.clone();
+             opt.generic = generic;
+diff --git a/src/search/shop/dense/delay.rs b/src/search/shop/dense/delay.rs
+new file mode 100644
+index 0000000..b6f8f94
+--- /dev/null
++++ b/src/search/shop/dense/delay.rs
+@@ -0,0 +1,372 @@
++//! Minimize machine overlaps while preserving fixed job order and a
++//! trial horizon. Only an acyclic, fully re-evaluated order can win.
++use super::*;
++
++pub(super) fn eligible(shop: &Shop) -> bool {
++    let mut seen = vec![NIL; shop.by_machine.len()];
++    for (root, task) in shop.tasks.iter().enumerate() {
++        if task.prev != NIL {
++            continue;
++        }
++        let mut i = root;
++        while i != NIL {
++            let t = shop.tasks[i];
++            if t.duration == 0 || seen[t.machine] == root {
++                return false;
++            }
++            seen[t.machine] = root;
++            i = t.next;
++        }
++    }
++    true
++}
++
++#[derive(Clone, Copy, Default)]
++struct Change {
++    first: usize,
++    time: u32,
++    later: bool,
++}
++
++struct Delays<'a> {
++    t: &'a [Task],
++    time: Vec<u32>,
++    low: Vec<u32>,
++    high: Vec<u32>,
++    prev: Vec<usize>,
++    next: Vec<usize>,
++    conflict: Vec<usize>,
++    pos: Vec<usize>,
++}
++
++impl<'a> Delays<'a> {
++    fn new(shop: &'a Shop, rem: &[u32], target: u32) -> Self {
++        let t = &shop.tasks;
++        let n = t.len();
++        let mut low = vec![0; n];
++        let mut high = vec![0; n];
++        let mut time = vec![0; n];
++        for (root, task) in t.iter().enumerate() {
++            if task.prev != NIL {
++                continue;
++            }
++            let mut i = root;
++            while i != NIL {
++                low[i] = rem[root] - rem[i];
++                high[i] = target - rem[i];
++                time[i] = low[i]
++                    + ((high[i] - low[i]) as u64 * low[i] as u64 / rem[root].max(1) as u64) as u32;
++                i = t[i].next;
++            }
++        }
++        let mut d = Self {
++            t,
++            time,
++            low,
++            high,
++            prev: vec![NIL; n],
++            next: vec![NIL; n],
++            conflict: vec![],
++            pos: vec![NIL; n],
++        };
++        let mut row = vec![];
++        for ids in &shop.by_machine {
++            row.clear();
++            row.extend_from_slice(ids);
++            row.sort_unstable_by_key(|&i| (d.time[i], i));
++            for w in row.windows(2) {
++                d.next[w[0]] = w[1];
++                d.prev[w[1]] = w[0];
++                d.update(w[0]);
++            }
++        }
++        d
++    }
++    fn end(&self, i: usize) -> u32 {
++        self.time[i] + self.t[i].duration
++    }
++    fn gap(&self, i: usize, j: usize) -> u32 {
++        if i == NIL || j == NIL {
++            0
++        } else {
++            self.end(i).saturating_sub(self.time[j])
++        }
++    }
++    fn update(&mut self, i: usize) {
++        if i == NIL {
++            return;
++        }
++        let conflict = self.gap(i, self.next[i]) > 0;
++        let k = self.pos[i];
++        if conflict && k == NIL {
++            self.pos[i] = self.conflict.len();
++            self.conflict.push(i);
++        } else if !conflict && k != NIL {
++            self.conflict.swap_remove(k);
++            if k < self.conflict.len() {
++                self.pos[self.conflict[k]] = k;
++            }
++            self.pos[i] = NIL;
++        }
++    }
++    fn shift<const APPLY: bool>(&mut self, mv: Change) -> Option<i64> {
++        let mut i = mv.first;
++        let mut time = mv.time;
++        let mut delta = 0;
++        for _ in 0..64 {
++            if time < self.low[i] || time > self.high[i] {
++                return None;
++            }
++            let a = self.prev[i];
++            let b = self.next[i];
++            let mut l = a;
++            let mut r = b;
++            if mv.later {
++                while r != NIL && self.time[r] < time {
++                    l = r;
++                    r = self.next[r];
++                }
++            } else {
++                while l != NIL && self.time[l] > time {
++                    r = l;
++                    l = self.prev[l];
++                }
++            }
++            let end = time + self.t[i].duration;
++            if APPLY {
++                if l != a {
++                    if a != NIL {
++                        self.next[a] = b;
++                    }
++                    if b != NIL {
++                        self.prev[b] = a;
++                    }
++                    if l != NIL {
++                        self.next[l] = i;
++                    }
++                    if r != NIL {
++                        self.prev[r] = i;
++                    }
++                    self.prev[i] = l;
++                    self.next[i] = r;
++                }
++                self.time[i] = time;
++                self.update(a);
++                if l != a {
++                    self.update(l);
++                }
++                self.update(i);
++            } else {
++                delta -= i64::from(self.gap(a, i)) + i64::from(self.gap(i, b));
++                if l != a {
++                    delta += i64::from(self.gap(a, b)) - i64::from(self.gap(l, r));
++                }
++                if l != NIL {
++                    delta += i64::from(self.end(l).saturating_sub(time));
++                }
++                if r != NIL {
++                    delta += i64::from(end.saturating_sub(self.time[r]));
++                }
++            }
++            if mv.later {
++                i = self.t[i].next;
++                if i == NIL || self.time[i] >= end {
++                    return Some(delta);
++                }
++                time = end;
++            } else {
++                i = self.t[i].prev;
++                if i == NIL || self.end(i) <= time {
++                    return Some(delta);
++                }
++                time = time.checked_sub(self.t[i].duration)?;
++            }
++        }
++        None
++    }
++    fn step(&mut self, rng: &mut Rng) {
++        let a = self.conflict[rng.index(self.conflict.len())];
++        let b = self.next[a];
++        let mut choice = Change::default();
++        let mut best = i64::MAX;
++        let mut count = 0;
++        let random = rng.index(16) == 0;
++        for (i, j) in [(a, b), (b, a)] {
++            for later in [true, false] {
++                let t = if later {
++                    self.end(j)
++                } else {
++                    let Some(x) = self.time[j].checked_sub(self.t[i].duration) else {
++                        continue;
++                    };
++                    x
++                };
++                let mv = Change {
++                    first: i,
++                    time: t,
++                    later,
++                };
++                if let Some(delta) = self.shift::<false>(mv) {
++                    let score = if random { 0 } else { delta };
++                    if score < best {
++                        best = score;
++                        count = 0;
++                    }
++                    if score == best {
++                        count += 1;
++                        if rng.index(count) == 0 {
++                            choice = mv;
++                        }
++                    }
++                }
++            }
++        }
++        if count > 0 {
++            self.shift::<true>(choice).unwrap();
++        }
++    }
++}
++
++// A corridor is a search target only. Even if machine conflicts
++// remain, sorting by tentative start can yield a useful DAG.
++pub(super) fn improve(
++    shop: &Shop,
++    rem: &[u32],
++    target: u32,
++    rng: &mut Rng,
++    plan: &mut Schedule,
++    run: &mut Run<'_>,
++    state: &mut Progress,
++) {
++    let mut d = Delays::new(shop, rem, target);
++    let mut remaining = usize::MAX;
++    let mut steps = 0;
++    loop {
++        let stop = d.conflict.is_empty()
++            || steps
++                >= if shop.tasks.len() / shop.by_machine.len() <= 16 {
++                    16_384
++                } else {
++                    1_500_000
++                }
++            || state.done(run)
++            || run.opt.iterations - run.probes <= 5;
++        if (stop || steps % 32768 == 0 && d.conflict.len() < remaining)
++            && run.probes < run.opt.iterations
++        {
++            remaining = d.conflict.len();
++            std::mem::swap(&mut d.next, &mut plan.after);
++            std::mem::swap(&mut d.prev, &mut plan.before);
++            if let Some((cost, _)) = plan.evaluate(&shop.tasks) {
++                state.consider(cost, plan);
++            }
++            std::mem::swap(&mut d.next, &mut plan.after);
++            std::mem::swap(&mut d.prev, &mut plan.before);
++            run.probes += 1;
++            run.repairs += 1;
++        }
++        // Charge all four separation directions, leaving one order
++        // evaluation in reserve even with a fixed probe budget.
++        if stop || run.opt.iterations - run.probes <= 4 || state.done(run) {
++            break;
++        }
++        d.step(rng);
++        run.probes += 4;
++        steps += 1;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::super::tests::generate;
++    use super::*;
++
++    fn check(d: &Delays<'_>, shop: &Shop) -> i64 {
++        let mut score = 0;
++        let mut active = 0;
++        for (m, row) in shop.by_machine.iter().enumerate() {
++            let mut prev = NIL;
++            let mut i = *row.iter().find(|&&i| d.prev[i] == NIL).unwrap();
++            for _ in row {
++                let task = d.t[i];
++                assert_eq!(task.machine, m);
++                assert_eq!(d.prev[i], prev);
++                if prev != NIL {
++                    assert!(d.time[prev] <= d.time[i]);
++                }
++                assert!((d.low[i]..=d.high[i]).contains(&d.time[i]));
++                if task.prev != NIL {
++                    assert!(d.end(task.prev) <= d.time[i]);
++                }
++                let gap = d.gap(i, d.next[i]);
++                score += i64::from(gap);
++                if gap > 0 {
++                    active += 1;
++                    assert_eq!(d.conflict[d.pos[i]], i);
++                } else {
++                    assert_eq!(d.pos[i], NIL);
++                }
++                prev = i;
++                i = d.next[i];
++            }
++            assert_eq!(i, NIL);
++        }
++        assert_eq!(active, d.conflict.len());
++        score
++    }
++
++    #[test]
++    fn corridor_deltas_match_full_overlap_and_preserve_jobs() {
++        let mut rng = Rng(8);
++        let mut shop = generate(&mut rng, 9, 35, false);
++        assert!(eligible(&shop));
++        let (rem, lb) = initial_bound(&shop);
++        let mut d = Delays::new(&shop, &rem, lb + 60);
++        let mut hits = [0; 2];
++        for _ in 0..1800 {
++            let i = rng.index(d.t.len());
++            let time = d.low[i] + rng.index((d.high[i] - d.low[i] + 1) as usize) as u32;
++            let later = time > d.time[i];
++            let mv = Change {
++                first: i,
++                time,
++                later,
++            };
++            let before = check(&d, &shop);
++            let delta = d.shift::<false>(mv);
++            assert_eq!(before, check(&d, &shop));
++            if let Some(v) = delta {
++                d.shift::<true>(mv).unwrap();
++                assert_eq!(before + v, check(&d, &shop));
++                hits[later as usize] += 1;
++            }
++            if !d.conflict.is_empty() {
++                d.step(&mut rng);
++            }
++        }
++        assert!(hits.iter().all(|&n| n > 300));
++        check(&d, &shop);
++        shop.tasks[1].machine = shop.tasks[0].machine;
++        assert!(!eligible(&shop));
++        assert!(!eligible(&generate(&mut rng, 10, 32, true)));
++    }
++
++    #[test]
++    fn oversized_or_out_of_window_shift_has_no_effect() {
++        let shop = generate(&mut Rng(10), 2, 100, false);
++        let (rem, lb) = initial_bound(&shop);
++        let mut d = Delays::new(&shop, &rem, lb + 200);
++        let old = d.time.clone();
++        for time in [d.high[0], d.high[0] + 1] {
++            assert!(
++                d.shift::<false>(Change {
++                    first: 0,
++                    time,
++                    later: true
++                })
++                .is_none()
++            );
++            assert_eq!(old, d.time);
++        }
++    }
++}
+diff --git a/src/search/shop/dense.rs b/src/search/shop/dense.rs
+new file mode 100644
+index 0000000..f743287
+--- /dev/null
++++ b/src/search/shop/dense.rs
+@@ -0,0 +1,413 @@
++//! Large shops use only the static bound. Keep tentative orders local
++//! and leave full verification to the common final result check.
++use super::*;
++mod delay;
++use std::{cmp::Reverse, collections::BinaryHeap};
++
++fn dispatch(shop: &Shop, plan: &mut Schedule, rem: &[u32], backward: bool, style: usize) {
++    let tasks = &shop.tasks;
++    // Heap entries are lower envelopes of completion times, one live
++    // minimum per machine. Earlier arrivals can invalidate a queued key.
++    let mut ready = BinaryHeap::new();
++    let mut waiting = vec![Vec::new(); shop.by_machine.len()];
++    let mut free = vec![0; waiting.len()];
++    let mut last = vec![NIL; waiting.len()];
++    let mut head = vec![0; if backward { tasks.len() } else { 0 }];
++    let average = tasks.iter().map(|t| t.duration).sum::<u32>() as i64 / tasks.len() as i64;
++    let wide = tasks.len() / waiting.len() >= waiting.len().saturating_mul(3);
++    plan.before.fill(NIL);
++    plan.after.fill(NIL);
++    for (i, t) in tasks.iter().enumerate() {
++        if backward && t.prev == NIL {
++            let mut k = i;
++            while k != NIL {
++                head[k] = rem[i] - rem[k];
++                k = tasks[k].next;
++            }
++        }
++        if (if backward { t.next } else { t.prev }) == NIL {
++            ready.push(Reverse((t.duration, t.machine)));
++            waiting[t.machine].push((i, 0));
++        }
++    }
++    let mut due = vec![u32::MAX; waiting.len()];
++    for &Reverse((k, m)) in &ready {
++        due[m] = due[m].min(k);
++    }
++    while let Some(Reverse((cut, m))) = ready.pop() {
++        if due[m] != cut {
++            continue;
++        }
++        due[m] = u32::MAX;
++        let mut best = None;
++        for (pos, &(i, r)) in waiting[m].iter().enumerate() {
++            let p = tasks[i].duration;
++            if r < cut || (r == cut && p == 0) {
++                let work = if backward { head[i] + p } else { rem[i] };
++                // Keep downstream machines supplied. Queue length, scaled
++                // by mean processing time, approximates their pending work.
++                let key = if wide && style > 0 {
++                    let j = if backward {
++                        tasks[i].prev
++                    } else {
++                        tasks[i].next
++                    };
++                    let pressure = if j == NIL {
++                        0
++                    } else {
++                        waiting[tasks[j].machine].len() as i64
++                    };
++                    i64::from(work) * 10 - pressure * average * [0, 5, 9, 3][style]
++                } else {
++                    i64::from(work) - i64::from(p) * style as i64
++                };
++                best = best.max(Some((key, pos)));
++            }
++        }
++        let (i, r) = waiting[m].swap_remove(best.unwrap().1);
++        let end = free[m].max(r) + tasks[i].duration;
++        free[m] = end;
++        if backward {
++            plan.link(i, last[m])
++        } else {
++            plan.link(last[m], i)
++        }
++        last[m] = i;
++        if let Some(next) = waiting[m]
++            .iter()
++            .map(|&(j, r)| end.max(r) + tasks[j].duration)
++            .min()
++        {
++            due[m] = next;
++            ready.push(Reverse((next, m)));
++        }
++        let next = if backward {
++            tasks[i].prev
++        } else {
++            tasks[i].next
++        };
++        if next != NIL {
++            let l = tasks[next].machine;
++            let cost = free[l].max(end) + tasks[next].duration;
++            waiting[l].push((next, end));
++            if cost < due[l] {
++                due[l] = cost;
++                ready.push(Reverse((cost, l)));
++            }
++        }
++    }
++}
++
++struct Progress {
++    best: u32,
++    lower: u32,
++    order: Elite,
++    role: usize,
++}
++
++impl Progress {
++    fn consider(&mut self, cost: u32, plan: &Schedule) -> bool {
++        if cost >= self.best {
++            return false;
++        }
++        self.best = cost;
++        self.order.save(plan);
++        true
++    }
++
++    fn done(&self, run: &Run<'_>) -> bool {
++        run.done()
++            || self.best == self.lower
++            || (self.best != u32::MAX && run.m.threshold.is_some_and(|x| self.best as f64 <= x))
++    }
++
++    fn restore(&self, plan: &mut Schedule, t: &[Task]) -> Result<()> {
++        self.order.restore(plan);
++        if plan.evaluate(t).map(|v| v.0) != Some(self.best) {
++            return Err("invalid large schedule".into());
++        }
++        Ok(())
++    }
++
++    // Adjacent swaps are disjoint on each machine, but can interact
++    // through jobs. Only a successful topological pass admits the batch.
++    fn batch(
++        &mut self,
++        t: &[Task],
++        plan: &mut Schedule,
++        mut cost: u32,
++        local: &mut Local,
++        run: &mut Run<'_>,
++    ) -> Result<()> {
++        let mut candidate = Schedule::new(t.len());
++        let mut last = 0;
++        // At very high density simultaneous independent improvements can
++        // make many new critical paths. Thin proposals before scoring.
++        let huge = t.len() >= 250_000;
++        let patience = if huge { 50 } else { 18 };
++        for round in 1..=500 {
++            if self.done(run) || round > last + patience {
++                break;
++            }
++            candidate.after.copy_from_slice(&plan.after);
++            candidate.before.copy_from_slice(&plan.before);
++            let mut count = 0;
++            let scale = if huge {
++                [40, 80, 120, 180][self.role]
++            } else {
++                4 + round.min(100) as u32
++            };
++            let cutoff = cost - cost / scale;
++            for (x, a) in t.iter().enumerate() {
++                let y = plan.after[x];
++                // Once a pair has moved its arc is reversed. A proposal
++                // sharing either endpoint no longer has the original arc.
++                if y == NIL || candidate.after[x] != y || plan.finish[x] + plan.tail[y] < cutoff {
++                    continue;
++                }
++                if plan.tail[y] <= at(&plan.tail, a.next) {
++                    continue;
++                }
++                if huge {
++                    let rate = if round <= 32 {
++                        [3, 4, 5, 7][self.role]
++                    } else {
++                        [6, 8, 10, 12][self.role]
++                    };
++                    if local.rng.index(rate) != 0 {
++                        continue;
++                    }
++                }
++                if run.probes + 1 >= run.opt.iterations {
++                    break;
++                }
++                run.probes += 1;
++                let before = plan.before[x];
++                let after = plan.after[y];
++                let score = Segment::one(t[y], plan)
++                    .then(Segment::one(*a, plan))
++                    .score(at(&plan.finish, before), at(&plan.tail, after));
++                if score >= plan.finish[x] + plan.tail[y] {
++                    continue;
++                }
++                if !huge && local.extend && local.rng.index(4) == 0 {
++                    continue;
++                }
++                let right = candidate.after[y];
++                candidate.link(candidate.before[x], y);
++                candidate.link(y, x);
++                candidate.link(x, right);
++                count += 1;
++            }
++            if count == 0 {
++                break;
++            }
++            run.probes += 1;
++            run.repairs += 1;
++            if let Some((v, _)) = candidate.evaluate(t) {
++                cost = v;
++                if self.consider(v, &candidate) {
++                    last = round;
++                }
++                std::mem::swap(plan, &mut candidate);
++            }
++        }
++        if self.best != cost {
++            self.restore(plan, t)?;
++        }
++        Ok(())
++    }
++}
++
++pub(super) struct Prepared {
++    shop: Shop,
++    remaining: Vec<u32>,
++    lower: u32,
++}
++impl Prepared {
++    pub(super) fn new(shop: Shop) -> Self {
++        let (remaining, lower) = initial_bound(&shop);
++        Self {
++            shop,
++            remaining,
++            lower,
++        }
++    }
++}
++
++pub(super) fn search(run: &mut Run<'_>, prepared: &Prepared, worker: usize) -> Result<bool> {
++    let shop = &prepared.shop;
++    let rem = &prepared.remaining;
++    let lower = prepared.lower;
++    let t = &shop.tasks;
++    let mut plan = Schedule::new(t.len());
++    let mut state = Progress {
++        best: u32::MAX,
++        lower,
++        order: Elite::default(),
++        role: worker % 4,
++    };
++    let mut local = Local {
++        policy: None,
++        forbidden: vec![],
++        narrow: false,
++        extend: worker % 2 == 1,
++        block: vec![],
++        terminals: t
++            .iter()
++            .enumerate()
++            .filter_map(|(i, t)| (t.next == NIL).then_some(i))
++            .collect(),
++        rng: Rng(run.opt.seed),
++    };
++    // Each shifted path must touch a given machine at most once so
++    // that the separate arc deltas add exactly.
++    let long = shop.by_machine.len() >= 3 * local.terminals.len() && delay::eligible(shop);
++    for start in 0..run.opt.starts {
++        if state.done(run) {
++            break;
++        }
++        run.starts += 1;
++        local.forbidden.clear();
++        let role = worker.wrapping_add(start);
++        dispatch(shop, &mut plan, rem, role % 2 == 1, role / 2 % 4);
++        let cost = plan.evaluate(t).ok_or("cyclic dispatch")?.0;
++        state.consider(cost, &plan);
++        run.probes += 1;
++        if state.done(run) {
++            break;
++        }
++        if long {
++            let fraction = if local.terminals.len() <= 16 {
++                0
++            } else {
++                [35, 48, 26, 60][role % 4]
++            };
++            let target = lower + ((state.best - lower) as u64 * fraction / 100) as u32;
++            delay::improve(
++                shop,
++                rem,
++                target,
++                &mut local.rng,
++                &mut plan,
++                run,
++                &mut state,
++            );
++            state.restore(&mut plan, t)?;
++        } else {
++            state.batch(t, &mut plan, cost, &mut local, run)?;
++        }
++        let mut stale = 0;
++        let (_, mut i) = local.terminal(&plan);
++        for step in 0..20000 {
++            if state.done(run) || stale > 1500 {
++                break;
++            }
++
++            let Some(mv) = local.choose(t, &plan, i, step, state.best, run) else {
++                break;
++            };
++            let until = step + 5 + local.rng.index(12);
++            local.forbid(&plan, mv, until);
++            // Multiple paths can wake the same task many times. Bound
++            // queue growth and tail latency by switching to a DAG pass.
++            let (heads, tails) = plan.rotate(mv);
++            let limit = t.len();
++            let visited = plan.repair_until::<false>(t, heads, limit).and_then(|n| {
++                plan.repair_until::<true>(t, tails, limit - n as usize)
++                    .map(|m| n + m)
++            });
++            if let Some(n) = visited {
++                run.visits += n;
++            } else {
++                plan.evaluate(t).ok_or("cycle in dense rotation")?;
++                run.visits += limit as u64;
++            }
++            run.probes += 1;
++            let (cost, terminal) = local.terminal(&plan);
++            i = terminal;
++            if state.consider(cost, &plan) {
++                stale = 0;
++            } else {
++                stale += 1;
++            }
++        }
++    }
++    state.restore(&mut plan, t)?;
++    // No peer reads this unverified vector. The ordinary portfolio
++    // reduction always calls finish(), which checks the winning assignment
++    // against the full original HXM graph before disclosing any result.
++    run.x.resize(run.m.vars.len(), 0.);
++    plan.export(run.m, t, &mut run.x);
++    run.best = vec![0., state.best as f64];
++    run.bound = Some(lower);
++    Ok(lower == state.best)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::tests::generate;
++    use super::*;
++
++    #[test]
++    fn heap_dispatch_covers_ties_terminal_zeros_and_reverse_time() {
++        let mut rng = Rng(58);
++        for (jobs, machines) in [(2, 70), (33, 7), (80, 80), (300, 3)] {
++            let mut shop = generate(&mut rng, jobs, machines, true);
++            let mut plan = Schedule::new(shop.tasks.len());
++            for uniform in [false, true] {
++                if uniform {
++                    for t in &mut shop.tasks {
++                        t.duration = t.duration.min(1);
++                    }
++                }
++                let (rem, lb) = initial_bound(&shop);
++                for backward in [false, true] {
++                    for style in 0..4 {
++                        dispatch(&shop, &mut plan, &rem, backward, style);
++                        assert!(plan.evaluate(&shop.tasks).unwrap().0 >= lb);
++                        for (m, row) in shop.by_machine.iter().enumerate() {
++                            let mut i = *row.iter().find(|&&i| plan.before[i] == NIL).unwrap();
++                            let mut prev = NIL;
++                            for _ in row {
++                                assert_eq!(shop.tasks[i].machine, m);
++                                assert_eq!(plan.before[i], prev);
++                                prev = i;
++                                i = plan.after[i];
++                            }
++                            assert_eq!(i, NIL);
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn bounded_repair_recovers_from_partial_updates() {
++        let shop = generate(&mut Rng(90), 200, 10, false);
++        let t = &shop.tasks;
++        let mut plan = Schedule::new(t.len());
++        dispatch(&shop, &mut plan, &remaining_work(&shop), false, 0);
++        plan.evaluate(t).unwrap();
++        let x = (0..t.len())
++            .find(|&i| plan.after[i] != NIL && plan.tail[plan.after[i]] > at(&plan.tail, t[i].next))
++            .unwrap();
++        let mv = Move {
++            a: x,
++            b: plan.after[x],
++            later: true,
++        };
++        let mut full = Schedule::new(t.len());
++        full.before.clone_from(&plan.before);
++        full.after.clone_from(&plan.after);
++        full.evaluate(t).unwrap();
++        full.insert(t, mv);
++        let (seeds, _) = plan.rotate(mv);
++        assert_eq!(plan.repair_until::<false>(t, seeds, 1), None);
++        plan.evaluate(t).unwrap();
++        assert_eq!(plan.finish, full.finish);
++        assert_eq!(plan.tail, full.tail);
++        assert!(plan.queue.is_empty() && plan.degree.iter().all(|&x| x == 0));
++    }
++}
+diff --git a/src/search/shop.rs b/src/search/shop.rs
+index a005091..4cbca7d 100644
+--- a/src/search/shop.rs
++++ b/src/search/shop.rs
+@@ -3,6 +3,8 @@
+ use super::{kernels::call, *};
+ 
+ mod bottleneck;
++mod dense;
++
+ use bottleneck::Start;
+ pub(crate) mod certify;
+ mod learn;
+@@ -17,6 +19,7 @@ pub(super) struct Exchange {
+     lower: AtomicU32,
+     upper: AtomicU32,
+     elite: std::sync::Mutex<Elite>,
++    large: std::sync::OnceLock<Option<dense::Prepared>>,
+ }
+ impl Exchange {
+     pub(super) fn new() -> Self {
+@@ -24,6 +27,7 @@ impl Exchange {
+             lower: AtomicU32::new(0),
+             upper: AtomicU32::new(u32::MAX),
+             elite: std::sync::Mutex::new(Elite::default()),
++            large: std::sync::OnceLock::new(),
+         }
+     }
+ }
+@@ -450,11 +454,22 @@ impl Schedule {
+     // Recompute only nodes reached by changed labels. A node may be
+     // revisited when job and machine paths reconverge at different depths.
+     fn repair<const REV: bool>(&mut self, tasks: &[Task], seeds: [usize; 3]) -> u64 {
++        self.repair_until::<REV>(tasks, seeds, usize::MAX).unwrap()
++    }
++    fn repair_until<const REV: bool>(
++        &mut self,
++        tasks: &[Task],
++        seeds: [usize; 3],
++        limit: usize,
++    ) -> Option<u64> {
+         for i in seeds {
+             self.wake(i)
+         }
+         let mut pos = 0;
+         while pos < self.queue.len() {
++            if pos == limit {
++                return None;
++            }
+             let i = self.queue[pos];
+             self.degree[i] = 0;
+             pos += 1;
+@@ -484,10 +499,10 @@ impl Schedule {
+             }
+         }
+         self.queue.clear();
+-        pos as u64
++        Some(pos as u64)
+     }
+ 
+-    fn insert(&mut self, tasks: &[Task], mv: Move) -> u64 {
++    fn rotate(&mut self, mv: Move) -> ([usize; 3], [usize; 3]) {
+         let Move { a, b, later } = mv;
+         let (p, q) = (self.before[a], self.after[a]);
+         self.link(p, q);
+@@ -498,7 +513,11 @@ impl Schedule {
+         };
+         self.link(left, a);
+         self.link(a, right);
+-        self.repair::<false>(tasks, [q, a, right]) + self.repair::<true>(tasks, [p, a, left])
++        ([q, a, right], [p, a, left])
++    }
++    fn insert(&mut self, tasks: &[Task], mv: Move) -> u64 {
++        let (heads, tails) = self.rotate(mv);
++        self.repair::<false>(tasks, heads) + self.repair::<true>(tasks, tails)
+     }
+ 
+     // Score paths intersecting the reordered segment. Paths bypassing it
+@@ -576,6 +595,19 @@ struct Local {
+ }
+ 
+ impl Local {
++    fn forbid(&mut self, plan: &Schedule, mv: Move, until: usize) {
++        let (a, b) = (mv.a, mv.b);
++        let (u, v) = if mv.later {
++            (b, plan.after[b])
++        } else {
++            (plan.before[b], b)
++        };
++        for (j, k) in [(plan.before[a], a), (a, plan.after[a]), (u, v)] {
++            if j != NIL && k != NIL {
++                self.forbidden.push((j, k, until));
++            }
++        }
++    }
+     fn terminal(&mut self, plan: &Schedule) -> (u32, usize) {
+         let mut best = (0, 0);
+         let mut count = 0;
+@@ -888,6 +920,17 @@ pub(super) fn search(
+     worker: usize,
+ ) -> Result<Option<bool>> {
+     let m = run.m;
++    if m.intervals.len() > 8192 {
++        // Scope immutable preparation to this solve. No worker publishes
++        // provisional schedules or uses a peer as a proof premise.
++        let private = Exchange::new();
++        let cache = &shared.unwrap_or(&private).large;
++        return cache
++            .get_or_init(|| Shop::recognize(m).map(dense::Prepared::new))
++            .as_ref()
++            .map(|p| dense::search(run, p, worker))
++            .transpose();
++    }
+     let Some(shop) = Shop::recognize(m) else {
+         return Ok(None);
+     };
+@@ -896,6 +939,7 @@ pub(super) fn search(
+ 
+     let tasks = &shop.tasks;
+     let n = tasks.len();
++
+     let mut plan = Schedule::new(n);
+     let mut local = Local {
+         policy: None,
+@@ -1125,17 +1169,7 @@ pub(super) fn search(
+                 } else {
+                     5 + local.rng.index(9)
+                 };
+-            let (a, b) = (mv.a, mv.b);
+-            let (u, v) = if mv.later {
+-                (b, plan.after[b])
+-            } else {
+-                (plan.before[b], b)
+-            };
+-            for (j, k) in [(plan.before[a], a), (a, plan.after[a]), (u, v)] {
+-                if j != NIL && k != NIL {
+-                    local.forbidden.push((j, k, until));
+-                }
+-            }
++            local.forbid(&plan, mv, until);
+             run.visits += plan.insert(tasks, mv);
+         }
+         if exchange.lower.load(Relaxed) >= exchange.upper.load(Relaxed) || run.done() {

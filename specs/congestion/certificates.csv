@@ -1,0 +1,13 @@
+instance,seed,makespan,lower_bound,status,nodes
+lta23,1,508161,508161,Optimal,0
+lta29,1,511213,511213,Optimal,0
+lta41,1,84072,62493,Feasible,74
+lta42,1,83731,62367,Feasible,1
+lta43,1,82728,61169,Feasible,44
+lta44,1,85122,64247,Feasible,40
+lta45,1,83837,61281,Feasible,58
+lta46,1,83731,60919,Feasible,60
+lta47,1,83898,63421,Feasible,44
+lta48,1,84585,62669,Feasible,24
+lta49,1,85787,62269,Feasible,56
+lta50,1,83316,64625,Feasible,1

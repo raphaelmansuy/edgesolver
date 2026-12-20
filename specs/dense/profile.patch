@@ -1,0 +1,71 @@
+diff --git a/src/search/shop.rs b/src/search/shop.rs
+index a005091..2b12bf7 100644
+--- a/src/search/shop.rs
++++ b/src/search/shop.rs
+@@ -887,7 +887,7 @@ pub(super) fn search(
+     shared: Option<&Exchange>,
+     worker: usize,
+ ) -> Result<Option<bool>> {
+-    let m = run.m;
++    let begin=Instant::now(); let mut times=[0u128;6];let mut count=[0;2];let m = run.m;
+     let Some(shop) = Shop::recognize(m) else {
+         return Ok(None);
+     };
+@@ -935,7 +935,7 @@ pub(super) fn search(
+         ));
+     }
+     exchange.lower.fetch_max(lower, Relaxed);
+-    for start in 0..run.opt.starts {
++    times[0]=begin.elapsed().as_nanos();for start in 0..run.opt.starts {let tick=Instant::now();
+         if run.done() {
+             break;
+         }
+@@ -1071,7 +1071,7 @@ pub(super) fn search(
+                 .order(&shop, &mut plan, &remaining, mode == Start::Head);
+         }
+         plan.evaluate(tasks).ok_or("cyclic dispatch")?;
+-        let patience = local
++        times[1]+=tick.elapsed().as_nanos();let patience = local
+             .policy
+             .as_ref()
+             .map_or(if varied && !local.narrow { 3000 } else { 1500 }, |p| {
+@@ -1094,10 +1094,10 @@ pub(super) fn search(
+                 }
+             }
+             if cost < best {
+-                elite.save(&plan);
++                let tick=Instant::now();elite.save(&plan);
+                 best = cost;
+                 stale = 0;
+-                publish(run, &plan, &shop, cost, &mut x, exchange)?;
++                publish(run, &plan, &shop, cost, &mut x, exchange)?;times[2]+=tick.elapsed().as_nanos();count[0]+=1;
+             } else {
+                 run.probes += 1;
+                 stale += 1;
+@@ -1114,7 +1114,7 @@ pub(super) fn search(
+             if stale > patience {
+                 break;
+             }
+-            let Some(mv) = local.choose(tasks, &plan, i, step, best, run) else {
++            let tick=Instant::now();let Some(mv) = local.choose(tasks, &plan, i, step, best, run) else {
+                 break;
+             };
+             let until = step
+@@ -1136,7 +1136,7 @@ pub(super) fn search(
+                     local.forbidden.push((j, k, until));
+                 }
+             }
+-            run.visits += plan.insert(tasks, mv);
++            times[3]+=tick.elapsed().as_nanos();let tick=Instant::now();run.visits += plan.insert(tasks, mv);times[4]+=tick.elapsed().as_nanos();count[1]+=1;
+         }
+         if exchange.lower.load(Relaxed) >= exchange.upper.load(Relaxed) || run.done() {
+             break;
+@@ -1161,7 +1161,7 @@ pub(super) fn search(
+         }
+     }
+     let bound = exchange.lower.load(Relaxed);
+-    run.bound = Some(bound);
++    times[5]=begin.elapsed().as_nanos();eprintln!("profile {worker} {:?} {count:?}",times.map(|v|v/1000000));run.bound = Some(bound);
+     Ok(Some(bound == best))
+ }
+ 

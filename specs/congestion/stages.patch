@@ -1,0 +1,59 @@
+diff --git a/src/search/shop/certify.rs b/src/search/shop/certify.rs
+index 438b1a1..26387eb 100644
+--- a/src/search/shop/certify.rs
++++ b/src/search/shop/certify.rs
+@@ -75,6 +75,7 @@ pub fn certify_job_shop(
+     if lb > cost {
+         return Err("inconsistent job-shop certificate".into());
+     }
++    proof::Tree::diagnose(&shop, lb);
+     let mut probes = 0;
+     if lb < cost {
+         lb = proof::Tree::root_bound(&shop, lb, || {
+diff --git a/src/search/shop/proof.rs b/src/search/shop/proof.rs
+index f30641c..803e3f1 100644
+--- a/src/search/shop/proof.rs
++++ b/src/search/shop/proof.rs
+@@ -371,6 +371,42 @@ impl<'a> Tree<'a> {
+         tree.congestion_bound(lower, lower + lower / 32, stop)
+     }
+ 
++    // Offline comparison using identical caps, independent fresh trees
++    // and no learning, clock or incumbent-dependent choices.
++    pub(super) fn diagnose(shop: &'a Shop, lower: u32) {
++        let m = shop.by_machine.len();
++        let mut values = vec![lower];
++        for stage in 0..4 {
++            let mut t = Self::allocate(shop);
++            let mut filter = congestion::Filter::default();
++            let mut lo = lower;
++            let mut hi = lower + lower / 4;
++            while lo < hi {
++                let h = lo + (hi - lo - 1) / 2;
++                let bad = !t.initialize(h)
++                    || if stage == 0 {
++                        t.propagate_limit(4 * m) == Some(false)
++                    } else {
++                        let main = t.sweep(24 * m, &mut filter);
++                        let cuts = if main == Some(true) && stage >= 2 {
++                            t.probe_cuts(if m > 90 { 8 } else { 32 }, &mut filter, &mut || false)
++                        } else {
++                            main
++                        };
++                        let total = if cuts == Some(true) && stage == 3 {
++                            t.shave(&mut filter, if m > 90 { 4 } else { 40 }, &mut || false)
++                        } else {
++                            cuts
++                        };
++                        total == Some(false)
++                    };
++                if bad { lo = h + 1 } else { hi = h }
++            }
++            values.push(lo);
++        }
++        eprintln!("{}", serde_json::json!(values));
++    }
++
+     fn congestion_bound(
+         &mut self,
+         mut lower: u32,

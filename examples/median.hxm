@@ -1,0 +1,12 @@
+// Five stops on a line. Locate two depots.
+function input() {
+    n = 5;
+    stops = {0, 1, 3, 9, 11};
+    d[i in 0...n][j in 0...n] = abs(stops[i] - stops[j]);
+}
+function model() {
+    open[j in 0...n] <- bool();
+    constraint sum[j in 0...n](open[j]) == 2;
+    cost[i in 0...n] <- min[j in 0...n](open[j] ? d[i][j] : 12);
+    minimize sum[i in 0...n](cost[i]);
+}

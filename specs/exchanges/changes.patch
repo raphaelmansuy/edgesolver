@@ -1,0 +1,963 @@
+diff --git a/src/hxm/dense/matrix.rs b/src/hxm/dense/matrix.rs
+new file mode 100644
+index 0000000..97c5d8a
+--- /dev/null
++++ b/src/hxm/dense/matrix.rs
+@@ -0,0 +1,293 @@
++//! Fuse rectangular input permutations and constraints only after proving
++//! their shape. Mismatches return to the scalar interpreter before any write.
++use super::*;
++
++pub(super) fn cell<'a>(e: &'a Expr, i: &str, j: &str) -> Option<&'a str> {
++    let Kind::Name(ix) = &e.1 else { return None };
++    indices(ix, i, j).then_some(&e.0.s)
++}
++fn indices(ix: &[Expr], i: &str, j: &str) -> bool {
++    matches!(ix,[a,b] if variable(a)==Some(i) && variable(b)==Some(j))
++}
++fn binary<'a>(e: &'a Expr, op: &str) -> Option<(&'a Expr, &'a Expr)> {
++    if let Kind::Call(f, args) = &e.1
++        && f == op
++        && let [x, y] = args.as_slice()
++    {
++        Some((x, y))
++    } else {
++        None
++    }
++}
++
++impl Compiler<'_> {
++    pub(super) fn invariant_integer(&self, e: &Expr, b: &[Bind]) -> Option<i64> {
++        match e.1 {
++            Kind::Number(n) => Val::Num(n).int().ok(),
++            _ => {
++                let k = variable(e)?;
++                if b.iter().any(|v| v.0 == k) {
++                    return None;
++                }
++                self.get(k)?.int().ok()
++            }
++        }
++    }
++
++    pub(super) fn fresh_matrix(&self, key: &str, b: &[Bind]) -> bool {
++        !b.iter().any(|v| v.0 == key)
++            && !self.dims.contains_key(key)
++            && !self.dense.contains_key(key)
++            && !self
++                .env
++                .keys()
++                .chain(self.locals.iter().flat_map(|s| s.keys()))
++                .any(|s| {
++                    s == key
++                        || s.strip_prefix(key)
++                            .is_some_and(|suffix| suffix.starts_with('['))
++                })
++    }
++
++    pub(super) fn rectangle(&self, b: &[Bind]) -> Option<(usize, usize)> {
++        let [i, j] = b else { return None };
++        if i.0 == j.0 {
++            return None;
++        }
++        Some((self.extent(i, None)?, self.extent(j, Some(&i.0))?))
++    }
++
++    pub(super) fn numeric_matrix(&self, key: &str, n: usize, w: usize) -> Option<Arc<Vec<f64>>> {
++        if let Some(Dense::Numbers {
++            width: Some(width),
++            cells,
++            ..
++        }) = self.dense.get(key)
++            && *width == w
++            && cells.len() / w == n
++            && self.get(key).is_none()
++        {
++            Some(cells.clone())
++        } else {
++            None
++        }
++    }
++
++    pub(super) fn charge_matrix(&mut self, n: usize, w: usize) -> Result<()> {
++        let count = n.saturating_mul(w).saturating_add(n);
++        if count > self.expansion_limit - self.expanded {
++            return Err("expansion limit exceeded".into());
++        }
++        self.expanded += count;
++        Ok(())
++    }
++
++    // local k = stream.readInt()-1; route[i][j]=k; dst[i][k]=src[i][j]
++    fn scatter(&mut self, b: &[Bind], body: &[Stmt]) -> Result<bool> {
++        let [
++            Stmt(k, Action::Assign(empty, eq, read, true)),
++            Stmt(route, Action::Assign(ij, set, key, false)),
++            Stmt(dst, Action::Assign(ik, put, from, false)),
++        ] = body
++        else {
++            return Ok(false);
++        };
++        let [i, j] = b else { return Ok(false) };
++        let Some((n, w)) = self.rectangle(b) else {
++            return Ok(false);
++        };
++        let Some((reader, one)) = binary(read, "-") else {
++            return Ok(false);
++        };
++        let Kind::Member(base, method, Some(args)) = &reader.1 else {
++            return Ok(false);
++        };
++        let Some(stream) = variable(base) else {
++            return Ok(false);
++        };
++        let Some(src) = cell(from, &i.0, &j.0) else {
++            return Ok(false);
++        };
++        let names = [&i.0, &j.0, &k.s, &route.s, &dst.s, &from.0.s, &base.0.s];
++        if names
++            .iter()
++            .enumerate()
++            .any(|(p, s)| names[..p].contains(s))
++            || !empty.is_empty()
++            || eq != "="
++            || set != "="
++            || put != "="
++            || !matches!(one.1, Kind::Number(1.))
++            || method != "readInt"
++            || !args.is_empty()
++            || self.get(stream) != Some(Val::Reader)
++            || variable(key) != Some(&k.s)
++            || !indices(ij, &i.0, &j.0)
++            || !indices(ik, &i.0, &k.s)
++            || !self.fresh_matrix(&route.s, b)
++            || !self.fresh_matrix(&dst.s, b)
++        {
++            return Ok(false);
++        }
++        let Some(source) = self.numeric_matrix(src, n, w) else {
++            return Ok(false);
++        };
++        self.charge_matrix(n, w)?;
++        let cursor = self.data;
++        let mut order = self.read_numbers(n * w, true)?;
++        let mut values = vec![f64::NAN; n * w];
++        for (index, slot) in order.iter_mut().enumerate() {
++            *slot -= 1.;
++            let col = *slot as usize;
++            if *slot < 0. || col >= w || !values[index / w * w + col].is_nan() {
++                // Sparse / repeated keys have scalar last-write semantics.
++                self.data = cursor;
++                self.expanded -= n * w + n;
++                return Ok(false);
++            }
++            values[index / w * w + col] = source[index];
++        }
++        for (name, v) in [(&route.s, order), (&dst.s, values)] {
++            self.dense.insert(
++                name.clone(),
++                Dense::Numbers {
++                    cells: Arc::new(v),
++                    width: Some(w),
++                    table: None,
++                    rows: HashMap::new(),
++                },
++            );
++        }
++        Ok(true)
++    }
++
++    pub(in crate::hxm) fn matrix_loop(&mut self, b: &[Bind], body: &[Stmt]) -> Result<bool> {
++        if b.len() != 2 {
++            return Ok(false);
++        }
++        if self.phase == "input" {
++            return self.scatter(b, body);
++        }
++        let [Stmt(label, Action::Root(expr))] = body else {
++            return Ok(false);
++        };
++        if self.phase != "model" || label.s != "constraint" || b[0].0 == b[1].0 {
++            return Ok(false);
++        }
++        let i = &b[0].0;
++        let j = &b[1].0;
++        let intervals = |key: &str| {
++            if key == i || key == j || self.get(key).is_some() {
++                return None;
++            }
++            let &Dense::Intervals {
++                first,
++                height,
++                width,
++            } = self.dense.get(key)?
++            else {
++                return None;
++            };
++            Some((first, height, width))
++        };
++        if let Some((lhs, rhs)) = binary(expr, "==")
++            && let Kind::Call(f, a) = &lhs.1
++            && f == "length"
++            && !self.program.contains_key(f)
++            && let [v] = a.as_slice()
++            && let Some(key) = cell(v, i, j)
++            && let Some((first, n, w)) = intervals(key)
++            && self.rectangle(b) == Some((n, w))
++            && let Some(name) = cell(rhs, i, j)
++            && name != i
++            && name != j
++            && name != "nil"
++            && let Some(values) = self.numeric_matrix(name, n, w)
++        {
++            self.charge_matrix(n, w)?;
++            self.m.nodes.reserve(values.len() * 3);
++            self.m.constraints.reserve(values.len());
++            for (offset, &d) in values.iter().enumerate() {
++                let (a, z) = self.m.intervals[first + offset];
++                let diff = self.m.push(Op::Call("-".into()), vec![z, a]);
++                let rhs = self.m.push(Op::Constant(d), vec![]);
++                let c = self.m.push(Op::Call("==".into()), vec![diff, rhs]);
++                self.m.constraints.push(c);
++            }
++            return Ok(true);
++        }
++        // A route can contain repetitions. Validate both sides of every
++        // lookup, then emit exactly the scalar chain, in row order.
++        let Some((x, y)) = binary(expr, "<") else {
++            return Ok(false);
++        };
++        let Some((first, n, w)) = intervals(&x.0.s) else {
++            return Ok(false);
++        };
++        let Bind(_, lo, inclusive, Some(hi), None) = &b[1] else {
++            return Ok(false);
++        };
++        let Some((width, one)) = binary(hi, "-") else {
++            return Ok(false);
++        };
++        if x.0.s != y.0.s
++            || w < 2
++            || self.extent(&b[0], None) != Some(n)
++            || !matches!(lo.1, Kind::Number(0.))
++            || *inclusive
++            || !matches!(one.1, Kind::Number(1.))
++            || self.invariant_integer(width, b) != Some(w as i64)
++        {
++            return Ok(false);
++        }
++        let (Kind::Name(left), Kind::Name(right)) = (&x.1, &y.1) else {
++            return Ok(false);
++        };
++        let ([u, a], [v, z]) = (left.as_slice(), right.as_slice()) else {
++            return Ok(false);
++        };
++        let Some(name) = cell(a, i, j) else {
++            return Ok(false);
++        };
++        let Kind::Name(ix) = &z.1 else {
++            return Ok(false);
++        };
++        let [r, inc] = ix.as_slice() else {
++            return Ok(false);
++        };
++        let Some((k, one)) = binary(inc, "+") else {
++            return Ok(false);
++        };
++        if name == i
++            || name == j
++            || name != z.0.s
++            || !matches!(one.1, Kind::Number(1.))
++            || variable(k) != Some(j)
++            || [u, v, r].iter().any(|e| variable(e) != Some(i))
++        {
++            return Ok(false);
++        }
++        let Some(route) = self.numeric_matrix(name, n, w) else {
++            return Ok(false);
++        };
++        if !route
++            .iter()
++            .all(|x| x.fract() == 0. && *x >= 0. && *x < w as f64)
++        {
++            return Ok(false);
++        }
++        self.charge_matrix(n, w - 1)?;
++        self.m.nodes.reserve(n * (w - 1));
++        self.m.constraints.reserve(n * (w - 1));
++        for (row, keys) in route.chunks_exact(w).enumerate() {
++            let start = first + row * w;
++            for pair in keys.windows(2) {
++                let z = self.m.intervals[start + pair[0] as usize].1;
++                let a = self.m.intervals[start + pair[1] as usize].0;
++                let id = self.m.push(Op::Call("<=".into()), vec![z, a]);
++                self.m.constraints.push(id);
++            }
++        }
++        Ok(true)
++    }
++}
+diff --git a/src/hxm/dense.rs b/src/hxm/dense.rs
+index 2b3a454..23fb238 100644
+--- a/src/hxm/dense.rs
++++ b/src/hxm/dense.rs
+@@ -3,8 +3,14 @@
+ //! Any later write can deoptimize to the normal indexed environment.
+ use super::*;
+ use std::sync::Arc;
++mod matrix;
+ 
+ pub(super) enum Dense {
++    Intervals {
++        first: usize,
++        height: usize,
++        width: usize,
++    },
+     Numbers {
+         cells: Arc<Vec<f64>>,
+         width: Option<usize>,
+@@ -107,6 +113,52 @@ impl Compiler<'_> {
+             && self.phase == "model"
+             && op == "<-"
+             && width.is_none();
++        if let Some(w) = width
++            && op == "<-"
++            && self.phase == "model"
++            && let Kind::Call(f, args) = &rhs.1
++            && f == "interval"
++            && let [lo, hi] = args.as_slice()
++            && self.fresh_matrix(key, b)
++            && let Some(lo) = self.invariant_integer(lo, b)
++            && let Some(hi) = self.invariant_integer(hi, b)
++            && lo <= hi
++        {
++            self.charge_matrix(n, w)?;
++            let first = self.m.intervals.len();
++            self.m.intervals.reserve(size);
++            self.m.constraints.reserve(size);
++            self.m.vars.reserve(2 * size);
++            self.m.nodes.reserve(3 * size);
++            for i in 0..n {
++                for j in 0..w {
++                    let a = self.m.named_decision(
++                        format_args!("start({key}[{i}][{j}])"),
++                        lo as f64,
++                        hi as f64,
++                        false,
++                    );
++                    let z = self.m.named_decision(
++                        format_args!("end({key}[{i}][{j}])"),
++                        lo as f64,
++                        hi as f64,
++                        false,
++                    );
++                    let order = self.m.push(Op::Call("<=".into()), vec![a, z]);
++                    self.m.constraints.push(order);
++                    self.m.intervals.push((a, z));
++                }
++            }
++            self.dense.insert(
++                key.clone(),
++                Dense::Intervals {
++                    first,
++                    height: n,
++                    width: w,
++                },
++            );
++            return Ok(true);
++        }
+         let reader = match &rhs.1 {
+             Kind::Member(base, method, Some(a))
+                 if self.phase == "input"
+@@ -167,6 +219,21 @@ impl Compiler<'_> {
+             return;
+         };
+         match array {
++            Dense::Intervals {
++                first,
++                height,
++                width,
++            } => {
++                self.dims.insert(key.into(), height);
++                for i in 0..height {
++                    self.dims.insert(format!("{key}[{i}]"), width);
++                    for j in 0..width {
++                        let (a, z) = self.m.intervals[first + i * width + j];
++                        self.env
++                            .insert(format!("{key}[{i}][{j}]"), Val::Interval(a, z));
++                    }
++                }
++            }
+             Dense::Bits { first, len } => {
+                 self.dims.insert(key.into(), len);
+                 for i in 0..len {
+@@ -201,6 +268,18 @@ impl Compiler<'_> {
+             Ok(j)
+         };
+         match (array, ix) {
++            (
++                Dense::Intervals {
++                    first,
++                    height,
++                    width,
++                },
++                [i @ Val::Num(_), j @ Val::Num(_)],
++            ) => {
++                let (a, z) =
++                    self.m.intervals[*first + offset(*i, *height)? * *width + offset(*j, *width)?];
++                return Ok(Val::Interval(a, z));
++            }
+             (Dense::Bits { first, len }, [i @ Val::Num(_)]) => {
+                 return Ok(Val::Ref(*first + offset(*i, *len)?));
+             }
+@@ -269,6 +348,20 @@ impl Compiler<'_> {
+     // Fuse a weighted sum without changing reduction order or hiding its
+     // decision dependencies from incremental propagation.
+     pub(super) fn dot(&mut self, b: &[Bind], e: &Expr) -> Result<Option<Val>> {
++        if let [i, j] = b
++            && let Some(name) = matrix::cell(e, &i.0, &j.0)
++            && name != i.0
++            && name != j.0
++            && let Some((n, w)) = self.rectangle(b)
++            && let Some(cells) = self.numeric_matrix(name, n, w)
++        {
++            self.charge_matrix(n, w)?;
++            let sum = cells.iter().sum::<f64>();
++            if !sum.is_finite() {
++                return Err("invalid constant arithmetic sum".into());
++            }
++            return Ok(Some(Val::Num(sum)));
++        }
+         let [bind] = b else { return Ok(None) };
+         let Kind::Call(op, a) = &e.1 else {
+             return Ok(None);
+diff --git a/src/hxm/machine.rs b/src/hxm/machine.rs
+index 21221f3..99348a3 100644
+--- a/src/hxm/machine.rs
++++ b/src/hxm/machine.rs
+@@ -70,6 +70,10 @@ impl Compiler<'_> {
+             if term.0.s == *key
+                 || self.get(&term.0.s).is_some()
+                 || self.dense.contains_key(&term.0.s)
++                    && !matches!(
++                        self.dense.get(&term.0.s),
++                        Some(dense::Dense::Intervals { .. })
++                    )
+             {
+                 return None;
+             }
+@@ -129,13 +133,32 @@ impl Compiler<'_> {
+         }
+         let (machine, base, suffix) = identity?;
+         let n = self.lists[machine].len();
+-        if n < 2 || end != n as i64 - 1 || self.dims.get(&base) != Some(&n) {
++        if n < 2 || end != n as i64 - 1 {
+             return None;
+         }
+         let mut args = Vec::with_capacity(3 * n);
+         for &v in &self.m.lists[machine] {
+             args.push(self.m.vars[v].node)
+         }
++        if let Some(&dense::Dense::Intervals {
++            first,
++            height,
++            width,
++        }) = self.dense.get(&base)
++        {
++            let col: usize = suffix.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?;
++            if height != n || col >= width {
++                return None;
++            }
++            for j in 0..n {
++                let (a, z) = self.m.intervals[first + j * width + col];
++                args.extend([a, z]);
++            }
++            return Some((machine, args));
++        }
++        if self.dims.get(&base) != Some(&n) {
++            return None;
++        }
+         for j in 0..n {
+             let row = format!("{base}[{j}]");
+             // Never bypass an intermediate array binding with a flat lookup.
+diff --git a/src/hxm/mod.rs b/src/hxm/mod.rs
+index f56c36c..81447e0 100644
+--- a/src/hxm/mod.rs
++++ b/src/hxm/mod.rs
+@@ -566,6 +566,9 @@ impl Compiler<'_> {
+                 }
+             }
+             Action::For(b, body) => {
++                if self.matrix_loop(b, body)? {
++                    return Ok(());
++                }
+                 if self.phase == "model"
+                     && let [Stmt(token, Action::Root(expr))] = body.as_slice()
+                     && token.s == "constraint"
+diff --git a/src/search/shop/dense/wave.rs b/src/search/shop/dense/wave.rs
+new file mode 100644
+index 0000000..79e361e
+--- /dev/null
++++ b/src/search/shop/dense/wave.rs
+@@ -0,0 +1,373 @@
++//! Rebuild the orientation in topological waves. Index zero is a null
++//! link with zero head and tail. Nearby vertices in the initial order
++//! have nearby indices, even for job routes scattered over many machines.
++use super::*;
++
++#[derive(Clone, Copy, Default)]
++struct Vertex {
++    job: [u32; 2],
++    machine: [u32; 2],
++    label: [u32; 2],
++    duration: u32,
++    ready: u32,
++}
++
++struct Wave {
++    nodes: Vec<Vertex>,
++    order: Vec<u32>,
++    original: Vec<usize>,
++}
++
++impl Wave {
++    fn new(t: &[Task], plan: &Schedule) -> Self {
++        let mut original = Vec::with_capacity(t.len() + 1);
++        original.push(NIL);
++        let mut index = vec![0; t.len()];
++        let mut degree = vec![0; t.len()];
++        for (i, task) in t.iter().enumerate() {
++            degree[i] = u8::from(task.prev != NIL) + u8::from(plan.before[i] != NIL);
++            if degree[i] == 0 {
++                original.push(i);
++            }
++        }
++        for k in 1..=t.len() {
++            let i = original[k];
++            index[i] = k as u32;
++            for j in [t[i].next, plan.after[i]] {
++                if j != NIL {
++                    degree[j] -= 1;
++                    if degree[j] == 0 {
++                        original.push(j);
++                    }
++                }
++            }
++        }
++        let id = |i: usize| if i == NIL { 0 } else { index[i] };
++        let mut nodes = Vec::with_capacity(original.len());
++        nodes.push(Vertex::default());
++        for &i in &original[1..] {
++            nodes.push(Vertex {
++                job: [id(t[i].prev), id(t[i].next)],
++                machine: [id(plan.before[i]), id(plan.after[i])],
++                label: [plan.finish[i], plan.tail[i]],
++                duration: t[i].duration,
++                ready: 0,
++            });
++        }
++        Self {
++            nodes,
++            order: Vec::with_capacity(t.len()),
++            original,
++        }
++    }
++
++    fn export(&self, next: &[u32], order: &mut Elite) {
++        order.before.fill(NIL);
++        for (k, &x) in next.iter().enumerate().skip(1) {
++            let i = self.original[k];
++            let j = self.original[x as usize];
++            order.after[i] = j;
++            if j != NIL {
++                order.before[j] = i;
++            }
++        }
++    }
++
++    fn sweep<const D: usize>(
++        &mut self,
++        cutoff: u32,
++        rate: usize,
++        rng: &mut Rng,
++        budget: u64,
++        rank: &[u32],
++    ) -> (u32, u64, usize) {
++        let f = 1 - D;
++        let a = &mut self.nodes;
++        let order = &mut self.order;
++        order.clear();
++        for (k, v) in a.iter_mut().enumerate().skip(1) {
++            v.ready = u32::from(v.job[D] != 0) + u32::from(v.machine[D] != 0);
++            if v.ready == 0 {
++                order.push(k as u32);
++            }
++        }
++        let mut cost = 0;
++        let mut probes = 0;
++        let mut edits = 0;
++        for pos in 0..a.len() - 1 {
++            let x = order[pos] as usize;
++            let vx = a[x];
++            let y = vx.machine[f] as usize;
++            let p = vx.machine[D] as usize;
++            let mut i = x;
++            let free = a[p].label[D];
++            let release = a[vx.job[D] as usize].label[D];
++            let mut end = release.max(free) + vx.duration;
++            // Both external dependencies must have completed. Moving y
++            // ahead of x thus cannot introduce a cycle, even indirectly.
++            if y != 0
++                && a[y].ready == 1
++                && probes < budget
++                && vx.label[D].saturating_add(a[y].label[f]) >= cutoff
++                && a[y].label[f] > a[vx.job[f] as usize].label[f]
++                && (rate == 1 || rng.index(rate) == 0)
++            {
++                probes += 1;
++                let vy = a[y];
++                let z = vy.machine[f] as usize;
++                let ry = a[vy.job[D] as usize].label[D];
++                let tx = a[vx.job[f] as usize].label[f];
++                let ty = a[vy.job[f] as usize].label[f];
++                let tz = a[z].label[f];
++                let new_end = free.max(ry) + vy.duration;
++                let old = end.saturating_add(tx).max(
++                    end.max(ry)
++                        .saturating_add(vy.duration)
++                        .saturating_add(ty.max(tz)),
++                );
++                let new = new_end.saturating_add(ty).max(
++                    new_end
++                        .max(release)
++                        .saturating_add(vx.duration)
++                        .saturating_add(tx.max(tz)),
++                );
++                if new < old
++                    || (new == old
++                        && !rank.is_empty()
++                        && if D == 0 {
++                            rank[y] < rank[x]
++                        } else {
++                            rank[y] > rank[x]
++                        })
++                {
++                    if p != 0 {
++                        a[p].machine[f] = y as u32;
++                    }
++                    a[y].machine[D] = p as u32;
++                    a[y].machine[f] = x as u32;
++                    a[x].machine[D] = y as u32;
++                    a[x].machine[f] = z as u32;
++                    if z != 0 {
++                        a[z].machine[D] = x as u32;
++                    }
++                    order[pos] = y as u32;
++                    a[x].ready = 1;
++                    a[y].ready = 0;
++                    i = y;
++                    end = new_end;
++                    edits += 1;
++                }
++            }
++            a[i].label[D] = end;
++            cost = cost.max(end);
++            for j in [a[i].job[f], a[i].machine[f]] {
++                if j != 0 {
++                    let v = &mut a[j as usize];
++                    v.ready -= 1;
++                    if v.ready == 0 {
++                        order.push(j);
++                    }
++                }
++            }
++        }
++        for &i in order.iter().rev() {
++            let v = a[i as usize];
++            a[i as usize].label[f] =
++                v.duration + a[v.job[f] as usize].label[f].max(a[v.machine[f] as usize].label[f]);
++        }
++        (cost, probes, edits)
++    }
++}
++
++// Publish rankings, never a cost or a bound used in a proof. A ranking
++// breaks ties between locally equal alternatives on a different worker.
++// A stale ranking is safe since the readiness test is always local.
++#[derive(Default)]
++pub(super) struct Guide(std::sync::Mutex<Option<(u32, Vec<u32>)>>);
++impl Guide {
++    fn exchange(&self, wave: &Wave, cost: u32, rank: &mut Vec<u32>) {
++        let Ok(mut handle) = self.0.try_lock() else {
++            return;
++        };
++        if let Some((best, other)) = &*handle
++            && *best <= cost
++        {
++            let stronger = *best < cost;
++
++            rank.clear();
++            if stronger {
++                rank.extend(
++                    wave.original
++                        .iter()
++                        .map(|&i| if i == NIL { 0 } else { other[i] }),
++                );
++            }
++        } else {
++            let mut scores = vec![0; wave.original.len() - 1];
++            for (k, &i) in wave.original.iter().enumerate().skip(1) {
++                scores[i] = wave.nodes[k].label[0];
++            }
++            *handle = Some((cost, scores));
++            rank.clear();
++        }
++    }
++}
++
++impl Progress {
++    pub(super) fn waves(
++        &mut self,
++        prepared: &Prepared,
++        plan: &mut Schedule,
++        mut cost: u32,
++        local: &mut Local,
++        run: &mut Run<'_>,
++    ) -> Result<()> {
++        let t = &prepared.shop.tasks;
++        let mut wave = Wave::new(t, plan);
++        let mut last = 0;
++        let mut saved = Vec::new();
++        let mut rank = Vec::new();
++        for round in 1..=2000 {
++            if self.done(run) || round > last + 80 {
++                break;
++            }
++            if round % 16 == 0 && run.opt.time_limit.is_some() {
++                prepared.guide.exchange(&wave, cost, &mut rank);
++            }
++            let scale = if round < 40 {
++                [40, 60, 100, 200]
++            } else {
++                [200, 400, 600, 1000]
++            };
++            let cutoff = cost - cost / scale[self.role];
++            let rate = if round < 24 {
++                [1, 1, 1, 2]
++            } else {
++                [1, 2, 3, 2]
++            };
++            let budget = run.opt.iterations - run.probes - 1;
++            let (v, probes, edits) = if round % 2 == 0 {
++                wave.sweep::<0>(cutoff, rate[self.role], &mut local.rng, budget, &rank)
++            } else {
++                wave.sweep::<1>(cutoff, rate[self.role], &mut local.rng, budget, &rank)
++            };
++            run.probes += probes + 1;
++            run.repairs += 1;
++            cost = v;
++            if edits == 0 && round > last + 8 {
++                break;
++            }
++            if cost < self.best {
++                saved.clear();
++                saved.extend(wave.nodes.iter().map(|v| v.machine[1]));
++                self.best = cost;
++                last = round;
++            }
++        }
++        if !saved.is_empty() {
++            wave.export(&saved, &mut self.order);
++        }
++        self.restore(plan, t)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::search::shop::tests::generate;
++
++    #[test]
++    fn alternating_sweeps_match_full_graph_after_every_pass() {
++        let mut rng = Rng(97041);
++        let mut total = 0;
++        for (j, m) in [(2, 3), (11, 13), (48, 4), (67, 61)] {
++            let shop = generate(&mut rng, j, m, true);
++            let t = &shop.tasks;
++            let mut plan = Schedule::new(t.len());
++            dispatch(&shop, &mut plan, &remaining_work(&shop), false, 0);
++            plan.evaluate(t).unwrap();
++            let mut wave = Wave::new(t, &plan);
++            let mut saved = Elite::default();
++            saved.save(&plan);
++            for pass in 0..80 {
++                let mut rank = (0..=t.len() as u32).collect::<Vec<_>>();
++                rng.shuffle(&mut rank);
++                if pass % 3 == 0 {
++                    rank.clear();
++                }
++                let budget = if pass % 5 == 0 {
++                    0
++                } else {
++                    rng.index(t.len() + 1) as u64
++                };
++                let (v, probes, edits) = if pass % 2 == 0 {
++                    wave.sweep::<0>(0, 1, &mut rng, budget, &rank)
++                } else {
++                    wave.sweep::<1>(0, 2, &mut rng, budget, &rank)
++                };
++                assert!(probes <= budget && edits as u64 <= probes);
++                total += edits;
++                let next = wave.nodes.iter().map(|v| v.machine[1]).collect::<Vec<_>>();
++                wave.export(&next, &mut saved);
++                saved.restore(&mut plan);
++                assert_eq!(plan.evaluate(t).unwrap().0, v);
++                for (k, &i) in wave.original.iter().enumerate().skip(1) {
++                    let vertex = wave.nodes[k];
++                    assert_eq!(vertex.label, [plan.finish[i], plan.tail[i]]);
++                    assert_eq!(wave.original[vertex.machine[0] as usize], plan.before[i]);
++                    if plan.after[i] != NIL {
++                        assert_eq!(t[i].machine, t[plan.after[i]].machine);
++                    }
++                }
++                for row in &shop.by_machine {
++                    assert_eq!(row.iter().filter(|&&i| plan.before[i] == NIL).count(), 1);
++                }
++            }
++        }
++        assert!(total > 100);
++    }
++
++    #[test]
++    fn an_alternate_precedence_path_blocks_the_exchange() {
++        // First and last operation revisit one machine. Reversing them
++        // without the readiness guard would close a directed cycle.
++        let mut shop = generate(&mut Rng(12), 1, 3, false);
++        shop.tasks[2].machine = shop.tasks[0].machine;
++        let mut plan = Schedule::new(3);
++        plan.link(0, 2);
++        let cost = plan.evaluate(&shop.tasks).unwrap().0;
++        let mut wave = Wave::new(&shop.tasks, &plan);
++        assert_eq!(
++            wave.sweep::<0>(0, 1, &mut Rng(5), 100, &[0, 3, 2, 1]),
++            (cost, 0, 0)
++        );
++        assert_eq!(
++            wave.sweep::<1>(0, 1, &mut Rng(5), 100, &[0, 3, 2, 1]),
++            (cost, 0, 0)
++        );
++    }
++
++    #[test]
++    fn peer_ranks_survive_distinct_local_numberings() {
++        let shop = generate(&mut Rng(41), 17, 15, false);
++        let t = &shop.tasks;
++        let guide = Guide::default();
++        let mut plan = Schedule::new(t.len());
++        let mut ranks = vec![];
++        dispatch(&shop, &mut plan, &remaining_work(&shop), false, 0);
++        let cost = plan.evaluate(t).unwrap().0;
++        let labels = plan.finish.clone();
++        guide.exchange(&Wave::new(t, &plan), cost, &mut ranks);
++        assert!(ranks.is_empty());
++        dispatch(&shop, &mut plan, &remaining_work(&shop), true, 2);
++        plan.evaluate(t).unwrap();
++        let peer = Wave::new(t, &plan);
++        guide.exchange(&peer, cost + 1, &mut ranks);
++        assert_eq!(ranks[0], 0);
++        for (k, &i) in peer.original.iter().enumerate().skip(1) {
++            assert_eq!(ranks[k], labels[i]);
++        }
++        guide.exchange(&peer, cost, &mut ranks);
++        assert!(ranks.is_empty());
++    }
++}
+diff --git a/src/search/shop/dense.rs b/src/search/shop/dense.rs
+index f743287..67ace89 100644
+--- a/src/search/shop/dense.rs
++++ b/src/search/shop/dense.rs
+@@ -2,6 +2,7 @@
+ //! and leave full verification to the common final result check.
+ use super::*;
+ mod delay;
++mod wave;
+ use std::{cmp::Reverse, collections::BinaryHeap};
+ 
+ fn dispatch(shop: &Shop, plan: &mut Schedule, rem: &[u32], backward: bool, style: usize) {
+@@ -141,10 +142,7 @@ impl Progress {
+     ) -> Result<()> {
+         let mut candidate = Schedule::new(t.len());
+         let mut last = 0;
+-        // At very high density simultaneous independent improvements can
+-        // make many new critical paths. Thin proposals before scoring.
+-        let huge = t.len() >= 250_000;
+-        let patience = if huge { 50 } else { 18 };
++        let patience = 18;
+         for round in 1..=500 {
+             if self.done(run) || round > last + patience {
+                 break;
+@@ -152,11 +150,7 @@ impl Progress {
+             candidate.after.copy_from_slice(&plan.after);
+             candidate.before.copy_from_slice(&plan.before);
+             let mut count = 0;
+-            let scale = if huge {
+-                [40, 80, 120, 180][self.role]
+-            } else {
+-                4 + round.min(100) as u32
+-            };
++            let scale = 4 + round.min(100) as u32;
+             let cutoff = cost - cost / scale;
+             for (x, a) in t.iter().enumerate() {
+                 let y = plan.after[x];
+@@ -168,16 +162,6 @@ impl Progress {
+                 if plan.tail[y] <= at(&plan.tail, a.next) {
+                     continue;
+                 }
+-                if huge {
+-                    let rate = if round <= 32 {
+-                        [3, 4, 5, 7][self.role]
+-                    } else {
+-                        [6, 8, 10, 12][self.role]
+-                    };
+-                    if local.rng.index(rate) != 0 {
+-                        continue;
+-                    }
+-                }
+                 if run.probes + 1 >= run.opt.iterations {
+                     break;
+                 }
+@@ -190,7 +174,7 @@ impl Progress {
+                 if score >= plan.finish[x] + plan.tail[y] {
+                     continue;
+                 }
+-                if !huge && local.extend && local.rng.index(4) == 0 {
++                if local.extend && local.rng.index(4) == 0 {
+                     continue;
+                 }
+                 let right = candidate.after[y];
+@@ -220,6 +204,7 @@ impl Progress {
+ }
+ 
+ pub(super) struct Prepared {
++    guide: wave::Guide,
+     shop: Shop,
+     remaining: Vec<u32>,
+     lower: u32,
+@@ -228,6 +213,7 @@ impl Prepared {
+     pub(super) fn new(shop: Shop) -> Self {
+         let (remaining, lower) = initial_bound(&shop);
+         Self {
++            guide: wave::Guide::default(),
+             shop,
+             remaining,
+             lower,
+@@ -294,6 +280,8 @@ pub(super) fn search(run: &mut Run<'_>, prepared: &Prepared, worker: usize) -> R
+                 &mut state,
+             );
+             state.restore(&mut plan, t)?;
++        } else if t.len() >= 250_000 && t.len() <= u32::MAX as usize {
++            state.waves(prepared, &mut plan, cost, &mut local, run)?;
+         } else {
+             state.batch(t, &mut plan, cost, &mut local, run)?;
+         }

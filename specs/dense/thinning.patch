@@ -1,0 +1,72 @@
+diff --git a/src/search/shop/dense.rs b/src/search/shop/dense.rs
+index 0fcdd6a..f743287 100644
+--- a/src/search/shop/dense.rs
++++ b/src/search/shop/dense.rs
+@@ -102,6 +102,7 @@ struct Progress {
+     best: u32,
+     lower: u32,
+     order: Elite,
++    role: usize,
+ }
+ 
+ impl Progress {
+@@ -140,14 +141,23 @@ impl Progress {
+     ) -> Result<()> {
+         let mut candidate = Schedule::new(t.len());
+         let mut last = 0;
++        // At very high density simultaneous independent improvements can
++        // make many new critical paths. Thin proposals before scoring.
++        let huge = t.len() >= 250_000;
++        let patience = if huge { 50 } else { 18 };
+         for round in 1..=500 {
+-            if self.done(run) || round > last + 18 {
++            if self.done(run) || round > last + patience {
+                 break;
+             }
+             candidate.after.copy_from_slice(&plan.after);
+             candidate.before.copy_from_slice(&plan.before);
+             let mut count = 0;
+-            let cutoff = cost - cost / (4 + round.min(100) as u32);
++            let scale = if huge {
++                [40, 80, 120, 180][self.role]
++            } else {
++                4 + round.min(100) as u32
++            };
++            let cutoff = cost - cost / scale;
+             for (x, a) in t.iter().enumerate() {
+                 let y = plan.after[x];
+                 // Once a pair has moved its arc is reversed. A proposal
+@@ -158,6 +168,16 @@ impl Progress {
+                 if plan.tail[y] <= at(&plan.tail, a.next) {
+                     continue;
+                 }
++                if huge {
++                    let rate = if round <= 32 {
++                        [3, 4, 5, 7][self.role]
++                    } else {
++                        [6, 8, 10, 12][self.role]
++                    };
++                    if local.rng.index(rate) != 0 {
++                        continue;
++                    }
++                }
+                 if run.probes + 1 >= run.opt.iterations {
+                     break;
+                 }
+@@ -170,7 +190,7 @@ impl Progress {
+                 if score >= plan.finish[x] + plan.tail[y] {
+                     continue;
+                 }
+-                if local.extend && local.rng.index(4) == 0 {
++                if !huge && local.extend && local.rng.index(4) == 0 {
+                     continue;
+                 }
+                 let right = candidate.after[y];
+@@ -225,6 +245,7 @@ pub(super) fn search(run: &mut Run<'_>, prepared: &Prepared, worker: usize) -> R
+         best: u32::MAX,
+         lower,
+         order: Elite::default(),
++        role: worker % 4,
+     };
+     let mut local = Local {
+         policy: None,

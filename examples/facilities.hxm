@@ -1,0 +1,14 @@
+// The file begins with n and p, followed by a dense n by n cost matrix.
+use io;
+function input() {
+    local stream = io.openRead(inFileName);
+    n = stream.readInt();
+    p = stream.readInt();
+    distance[i in 0...n][j in 0...n] = stream.readInt();
+}
+function model() {
+    active[j in 0...n] <- bool();
+    constraint sum[j in 0...n](active[j]) == p;
+    nearest[i in 0...n] <- min[j in 0...n](active[j] ? distance[i][j] : 1e15);
+    minimize sum[i in 0...n](nearest[i]);
+}

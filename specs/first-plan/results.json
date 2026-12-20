@@ -1,0 +1,552 @@
+{
+  "dag": [
+    {
+      "n": 200,
+      "probes": 802,
+      "base_ms": 5.44,
+      "new_ms": 5.91,
+      "speedup": 0.92,
+      "base_obj": 2683.0,
+      "new_obj": 2683.0
+    },
+    {
+      "n": 1000,
+      "probes": 4002,
+      "base_ms": 16.45,
+      "new_ms": 6.12,
+      "speedup": 2.69,
+      "base_obj": 12612.0,
+      "new_obj": 12612.0
+    },
+    {
+      "n": 3000,
+      "probes": 10000,
+      "base_ms": 94.25,
+      "new_ms": 11.89,
+      "speedup": 7.93,
+      "base_obj": 38516.0,
+      "new_obj": 38516.0
+    }
+  ],
+  "nlp": [
+    {
+      "case": "optimal_bucket (max vol)",
+      "base_method": "descent",
+      "new_method": "ad-nlp",
+      "base_obj": 0.6722192315321129,
+      "new_obj": 0.6870931783105848,
+      "base_ms": 5.83,
+      "new_ms": 6.35
+    },
+    {
+      "case": "smallest_circle (20points.txt)",
+      "base_method": "descent",
+      "new_method": "ad-nlp",
+      "base_obj": 5.825868094657171,
+      "new_obj": 5.825842704137961,
+      "base_ms": 9.74,
+      "new_ms": 6.58
+    },
+    {
+      "case": "smallest_circle (30points.txt)",
+      "base_method": "descent",
+      "new_method": "ad-nlp",
+      "base_obj": 6.602045713133767,
+      "new_obj": 6.602045713002758,
+      "base_ms": 11.95,
+      "new_ms": 8.29
+    },
+    {
+      "case": "rosenbrock_10d (min, opt=0)",
+      "base_method": "descent",
+      "new_method": "ad-nlp",
+      "base_obj": 0.0006145201598000694,
+      "new_obj": 1.67102426703856e-07,
+      "base_ms": 28.8,
+      "new_ms": 82.43
+    },
+    {
+      "case": "constrained_nlp_8d (min)",
+      "base_method": "descent",
+      "new_method": "ad-nlp",
+      "base_obj": 4.937666250544607,
+      "new_obj": 4.393137264813809,
+      "base_ms": 10.32,
+      "new_ms": 11.78
+    }
+  ],
+  "milp_lp": [
+    {
+      "case": "mkp_30x5",
+      "type": "MILP",
+      "highs_opt": 461.0,
+      "highs_ms": 67.61,
+      "base_obj": 413.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 461.0,
+      "zz_hxm_status": "Optimal",
+      "zz_hxm_ms": 30.89,
+      "zz_mps_obj": 461.0,
+      "zz_mps_dual": 461.0,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 30.4
+    },
+    {
+      "case": "mkp_60x8",
+      "type": "MILP",
+      "highs_opt": 989.0,
+      "highs_ms": 265.64,
+      "base_obj": 839.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 989.0,
+      "zz_hxm_status": "Optimal",
+      "zz_hxm_ms": 187.33,
+      "zz_mps_obj": 989.0,
+      "zz_mps_dual": 989.0,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 185.17
+    },
+    {
+      "case": "mkp_100x10",
+      "type": "MILP",
+      "highs_opt": 1584.0,
+      "highs_ms": 5007.41,
+      "base_obj": 1358.0,
+      "base_status": "Feasible",
+      "zz_hxm_obj": 1582.0,
+      "zz_hxm_status": "Feasible",
+      "zz_hxm_ms": 1004.62,
+      "zz_mps_obj": 1582.0,
+      "zz_mps_dual": 1592.0,
+      "zz_mps_status": "Feasible",
+      "zz_mps_ms": 1005.11
+    },
+    {
+      "case": "lp_500x200",
+      "type": "LP",
+      "highs_opt": 8131.4424,
+      "highs_ms": 11.9,
+      "base_obj": null,
+      "base_status": "unsupported(.mps)",
+      "zz_hxm_obj": null,
+      "zz_hxm_status": "-",
+      "zz_hxm_ms": null,
+      "zz_mps_obj": 8131.4424,
+      "zz_mps_dual": 8131.4424,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 93.94
+    },
+    {
+      "case": "lp_2000x500",
+      "type": "LP",
+      "highs_opt": 33518.9136,
+      "highs_ms": 225.22,
+      "base_obj": null,
+      "base_status": "unsupported(.mps)",
+      "zz_hxm_obj": null,
+      "zz_hxm_status": "-",
+      "zz_hxm_ms": null,
+      "zz_mps_obj": 33518.9141,
+      "zz_mps_dual": 33518.9139,
+      "zz_mps_status": "Optimal",
+      "zz_mps_ms": 494.58
+    }
+  ],
+  "cvrp": [
+    {
+      "instance": "A-n32-k5",
+      "bks": 784,
+      "base_1t": 784.0,
+      "new_1t": 784.0,
+      "new_4t": 784.0,
+      "pyvrp_1t": 784,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.0,
+      "new_4t_gap_pct": 0.0,
+      "pyvrp_gap_pct": 0.0
+    },
+    {
+      "instance": "A-n45-k6",
+      "bks": 944,
+      "base_1t": 944.0,
+      "new_1t": 944.0,
+      "new_4t": 944.0,
+      "pyvrp_1t": 944,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.0,
+      "new_4t_gap_pct": 0.0,
+      "pyvrp_gap_pct": 0.0
+    },
+    {
+      "instance": "A-n60-k9",
+      "bks": 1354,
+      "base_1t": 1354.0,
+      "new_1t": 1354.0,
+      "new_4t": 1354.0,
+      "pyvrp_1t": 1354,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.0,
+      "new_4t_gap_pct": 0.0,
+      "pyvrp_gap_pct": 0.0
+    },
+    {
+      "instance": "A-n80-k10",
+      "bks": 1763,
+      "base_1t": 1780.0,
+      "new_1t": 1765.0,
+      "new_4t": 1765.0,
+      "pyvrp_1t": 1766,
+      "base_gap_pct": 0.964,
+      "new_1t_gap_pct": 0.113,
+      "new_4t_gap_pct": 0.113,
+      "pyvrp_gap_pct": 0.17
+    },
+    {
+      "instance": "X-n101-k25",
+      "bks": 27591,
+      "base_1t": 27591.0,
+      "new_1t": 27595.0,
+      "new_4t": 27591.0,
+      "pyvrp_1t": 27720,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.014,
+      "new_4t_gap_pct": 0.0,
+      "pyvrp_gap_pct": 0.468
+    },
+    {
+      "instance": "X-n106-k14",
+      "bks": 26362,
+      "base_1t": 26392.0,
+      "new_1t": 26455.0,
+      "new_4t": 26394.0,
+      "pyvrp_1t": 26497,
+      "base_gap_pct": 0.114,
+      "new_1t_gap_pct": 0.353,
+      "new_4t_gap_pct": 0.121,
+      "pyvrp_gap_pct": 0.512
+    },
+    {
+      "instance": "X-n110-k13",
+      "bks": 14971,
+      "base_1t": 14971.0,
+      "new_1t": 15048.0,
+      "new_4t": 14971.0,
+      "pyvrp_1t": 14971,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.514,
+      "new_4t_gap_pct": 0.0,
+      "pyvrp_gap_pct": 0.0
+    },
+    {
+      "instance": "X-n115-k10",
+      "bks": 12747,
+      "base_1t": 12793.0,
+      "new_1t": 12785.0,
+      "new_4t": 12785.0,
+      "pyvrp_1t": 12758,
+      "base_gap_pct": 0.361,
+      "new_1t_gap_pct": 0.298,
+      "new_4t_gap_pct": 0.298,
+      "pyvrp_gap_pct": 0.086
+    },
+    {
+      "instance": "X-n120-k6",
+      "bks": 13332,
+      "base_1t": 13332.0,
+      "new_1t": 13333.0,
+      "new_4t": 13333.0,
+      "pyvrp_1t": 13450,
+      "base_gap_pct": 0.0,
+      "new_1t_gap_pct": 0.008,
+      "new_4t_gap_pct": 0.008,
+      "pyvrp_gap_pct": 0.885
+    },
+    {
+      "instance": "X-n125-k30",
+      "bks": 55539,
+      "base_1t": 55837.0,
+      "new_1t": 55938.0,
+      "new_4t": 55924.0,
+      "pyvrp_1t": 56339,
+      "base_gap_pct": 0.537,
+      "new_1t_gap_pct": 0.718,
+      "new_4t_gap_pct": 0.693,
+      "pyvrp_gap_pct": 1.44
+    },
+    {
+      "instance": "X-n129-k18",
+      "bks": 28940,
+      "base_1t": 29247.0,
+      "new_1t": 29200.0,
+      "new_4t": 28956.0,
+      "pyvrp_1t": 29208,
+      "base_gap_pct": 1.061,
+      "new_1t_gap_pct": 0.898,
+      "new_4t_gap_pct": 0.055,
+      "pyvrp_gap_pct": 0.926
+    }
+  ],
+  "cvrptw": [
+    {
+      "instance": "C101.25",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 3,
+      "zz_dist": 191.81,
+      "pyvrp_trucks": 3,
+      "pyvrp_dist": 191.83,
+      "zz_wall_s": 1.02
+    },
+    {
+      "instance": "R101.25",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 8,
+      "zz_dist": 618.33,
+      "pyvrp_trucks": 8,
+      "pyvrp_dist": 618.34,
+      "zz_wall_s": 1.02
+    },
+    {
+      "instance": "RC101.25",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 4,
+      "zz_dist": 462.16,
+      "pyvrp_trucks": 4,
+      "pyvrp_dist": 462.18,
+      "zz_wall_s": 1.01
+    },
+    {
+      "instance": "C101.50",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 5,
+      "zz_dist": 363.25,
+      "pyvrp_trucks": 5,
+      "pyvrp_dist": 363.28,
+      "zz_wall_s": 1.02
+    },
+    {
+      "instance": "R101.50",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 11,
+      "zz_dist": 1100.72,
+      "pyvrp_trucks": 12,
+      "pyvrp_dist": 1046.68,
+      "zz_wall_s": 1.02
+    },
+    {
+      "instance": "RC101.50",
+      "sec": 1,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 8,
+      "zz_dist": 945.58,
+      "pyvrp_trucks": 8,
+      "pyvrp_dist": 945.61,
+      "zz_wall_s": 1.02
+    },
+    {
+      "instance": "C101.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 10,
+      "zz_dist": 828.94,
+      "pyvrp_trucks": 10,
+      "pyvrp_dist": 829.01,
+      "zz_wall_s": 2.04
+    },
+    {
+      "instance": "C102.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 10,
+      "zz_dist": 828.94,
+      "pyvrp_trucks": 10,
+      "pyvrp_dist": 829.01,
+      "zz_wall_s": 2.03
+    },
+    {
+      "instance": "R101.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 19,
+      "zz_dist": 1650.8,
+      "pyvrp_trucks": 19,
+      "pyvrp_dist": 1654.47,
+      "zz_wall_s": 2.04
+    },
+    {
+      "instance": "R102.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 17,
+      "zz_dist": 1486.41,
+      "pyvrp_trucks": 18,
+      "pyvrp_dist": 1472.79,
+      "zz_wall_s": 2.03
+    },
+    {
+      "instance": "RC101.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 15,
+      "zz_dist": 1623.58,
+      "pyvrp_trucks": 15,
+      "pyvrp_dist": 1631.41,
+      "zz_wall_s": 2.04
+    },
+    {
+      "instance": "RC102.100",
+      "sec": 2,
+      "base": "CRASH",
+      "zz_late": 0.0,
+      "zz_trucks": 12,
+      "zz_dist": 1554.84,
+      "pyvrp_trucks": 13,
+      "pyvrp_dist": 1477.56,
+      "zz_wall_s": 2.04
+    }
+  ],
+  "fjsp": [
+    {
+      "instance": "Mk01",
+      "bks": 40,
+      "base": "CRASH",
+      "zz_ub": 40,
+      "zz_lb": 39,
+      "zz_status": "Feasible",
+      "zz_ms": 1012.8,
+      "cpsat_ub": 40,
+      "cpsat_lb": 40,
+      "cpsat_status": "OPTIMAL"
+    },
+    {
+      "instance": "Mk02",
+      "bks": 26,
+      "base": "CRASH",
+      "zz_ub": 26,
+      "zz_lb": 25,
+      "zz_status": "Feasible",
+      "zz_ms": 1013.9,
+      "cpsat_ub": 27,
+      "cpsat_lb": 26,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Mk03",
+      "bks": 204,
+      "base": "CRASH",
+      "zz_ub": 204,
+      "zz_lb": 204,
+      "zz_status": "Optimal",
+      "zz_ms": 18.3,
+      "cpsat_ub": 204,
+      "cpsat_lb": 204,
+      "cpsat_status": "OPTIMAL"
+    },
+    {
+      "instance": "Mk04",
+      "bks": 60,
+      "base": "CRASH",
+      "zz_ub": 60,
+      "zz_lb": 48,
+      "zz_status": "Feasible",
+      "zz_ms": 1017.5,
+      "cpsat_ub": 60,
+      "cpsat_lb": 60,
+      "cpsat_status": "OPTIMAL"
+    },
+    {
+      "instance": "Mk05",
+      "bks": 172,
+      "base": "CRASH",
+      "zz_ub": 173,
+      "zz_lb": 168,
+      "zz_status": "Feasible",
+      "zz_ms": 1015.8,
+      "cpsat_ub": 177,
+      "cpsat_lb": 172,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Mk06",
+      "bks": 57,
+      "base": "CRASH",
+      "zz_ub": 58,
+      "zz_lb": 33,
+      "zz_status": "Feasible",
+      "zz_ms": 1022.5,
+      "cpsat_ub": 67,
+      "cpsat_lb": 48,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Mk07",
+      "bks": 139,
+      "base": "CRASH",
+      "zz_ub": 140,
+      "zz_lb": 133,
+      "zz_status": "Feasible",
+      "zz_ms": 1016.3,
+      "cpsat_ub": 157,
+      "cpsat_lb": 138,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Mk08",
+      "bks": 523,
+      "base": "CRASH",
+      "zz_ub": 523,
+      "zz_lb": 523,
+      "zz_status": "Optimal",
+      "zz_ms": 23.2,
+      "cpsat_ub": 523,
+      "cpsat_lb": 523,
+      "cpsat_status": "OPTIMAL"
+    },
+    {
+      "instance": "Mk09",
+      "bks": 307,
+      "base": "CRASH",
+      "zz_ub": 307,
+      "zz_lb": 307,
+      "zz_status": "Optimal",
+      "zz_ms": 43.8,
+      "cpsat_ub": 311,
+      "cpsat_lb": 307,
+      "cpsat_status": "FEASIBLE"
+    },
+    {
+      "instance": "Mk10",
+      "bks": 197,
+      "base": "CRASH",
+      "zz_ub": 201,
+      "zz_lb": 170,
+      "zz_status": "Feasible",
+      "zz_ms": 1029.3,
+      "cpsat_ub": 251,
+      "cpsat_lb": 187,
+      "cpsat_status": "FEASIBLE"
+    }
+  ],
+  "composite": {
+    "base_error": "zz-solver: /var/folders/dn/l5m680yx7mj31wv2j2vvck6m0000gn/T/tmpf5bo_m6b/composite.hxm:route search currently requires one partition covering all decisions",
+    "new_status": "Feasible",
+    "new_method": "descent",
+    "new_obj": 58.0,
+    "new_ms": 13.31
+  }
+}

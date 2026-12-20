@@ -1,0 +1,13 @@
+instance,threads,method,status,objectives,probes
+la06.txt,1,critical-path,Optimal,926.0,1
+la06.txt,4,critical-path,Optimal,926.0,4
+la11.txt,1,critical-path,Optimal,1222.0,87
+la11.txt,4,critical-path,Optimal,1222.0,368
+la31.txt,1,critical-path,Optimal,1784.0,1002
+la31.txt,4,critical-path,Optimal,1784.0,4300
+A-n39-k5.vrp,1,route-partition,Feasible,5.0 822.0,100000
+A-n39-k5.vrp,4,route-partition,Feasible,5.0 822.0,100000
+A-n45-k6.vrp,1,route-partition,Feasible,6.0 944.0,100000
+A-n45-k6.vrp,4,route-partition,Feasible,6.0 944.0,100000
+A-n60-k9.vrp,1,route-partition,Feasible,9.0 1354.0,100000
+A-n60-k9.vrp,4,route-partition,Feasible,9.0 1354.0,100000

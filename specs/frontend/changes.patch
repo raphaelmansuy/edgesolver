@@ -1,0 +1,1928 @@
+diff --git a/src/hxm/dense.rs b/src/hxm/dense.rs
+new file mode 100644
+index 0000000..9f0cae4
+--- /dev/null
++++ b/src/hxm/dense.rs
+@@ -0,0 +1,377 @@
++//! Specialize rectangular declarations only when all bounds are invariant,
++//! all subscripts are the induction variables, and the RHS has known effects.
++//! Any later write can deoptimize to the normal indexed environment.
++use super::*;
++use std::sync::Arc;
++
++pub(super) enum Dense {
++    Numbers {
++        cells: Arc<Vec<f64>>,
++        width: Option<usize>,
++        table: Option<usize>,
++        rows: HashMap<usize, usize>,
++    },
++    Bits {
++        first: Id,
++        len: usize,
++    },
++}
++
++fn variable(e: &Expr) -> Option<&str> {
++    match &e.1 {
++        Kind::Name(ix)
++            if ix.is_empty()
++                && !matches!(e.0.s.as_str(), "true" | "false" | "inf" | "io" | "nil") =>
++        {
++            Some(&e.0.s)
++        }
++        _ => None,
++    }
++}
++
++fn indexed<'a>(expr: &'a Expr, index: &str) -> Option<&'a str> {
++    if let Kind::Name(ix) = &expr.1
++        && let [i] = ix.as_slice()
++        && variable(i) == Some(index)
++        && expr.0.s != index
++    {
++        Some(&expr.0.s)
++    } else {
++        None
++    }
++}
++
++impl Compiler<'_> {
++    fn extent(&self, b: &Bind, outer: Option<&str>) -> Option<usize> {
++        let Bind(_, lo, inclusive, Some(hi), None) = b else {
++            return None;
++        };
++        if !matches!(lo.1, Kind::Number(0.)) {
++            return None;
++        }
++        self.positive_end(hi, *inclusive, outer)
++    }
++
++    fn positive_end(&self, hi: &Expr, inclusive: bool, outer: Option<&str>) -> Option<usize> {
++        let value = match hi.1 {
++            Kind::Number(n) => Val::Num(n),
++            _ => {
++                let name = variable(hi)?;
++                if Some(name) == outer {
++                    return None;
++                }
++                self.get(name)?
++            }
++        };
++        usize::try_from(value.int().ok()? + i64::from(inclusive))
++            .ok()
++            .filter(|&n| n > 0)
++    }
++
++    pub(super) fn bulk(&mut self, b: &[Bind], body: &[Stmt]) -> Result<bool> {
++        let [Stmt(t, Action::Assign(ix, op, rhs, false))] = body else {
++            return Ok(false);
++        };
++        if !(1..=2).contains(&b.len())
++            || ix.len() != b.len()
++            || ix
++                .iter()
++                .zip(b)
++                .any(|(i, k)| variable(i) != Some(k.0.as_str()))
++            || (b.len() == 2 && b[0].0 == b[1].0)
++        {
++            return Ok(false);
++        }
++        let key = &t.s;
++        if self.dims.contains_key(key) || self.dense.contains_key(key) || self.get(key).is_some() {
++            return Ok(false);
++        }
++        let Some(n) = self.extent(&b[0], None) else {
++            return Ok(false);
++        };
++        let width = if b.len() == 2 {
++            let Some(w) = self.extent(&b[1], Some(&b[0].0)) else {
++                return Ok(false);
++            };
++            Some(w)
++        } else {
++            None
++        };
++        let size = n.saturating_mul(width.unwrap_or(1));
++        let ticks = if width.is_some() {
++            size.saturating_add(n)
++        } else {
++            n
++        };
++        let is_bool = matches!(&rhs.1,Kind::Call(f,a) if f=="bool" && a.is_empty())
++            && self.phase == "model"
++            && op == "<-"
++            && width.is_none();
++        let reader = match &rhs.1 {
++            Kind::Member(base, method, Some(a))
++                if self.phase == "input"
++                    && op == "="
++                    && a.is_empty()
++                    && matches!(method.as_str(), "readInt" | "readDouble")
++                    && let Some(stream) = variable(base)
++                    && !b.iter().any(|k| k.0 == stream)
++                    && self.get(stream) == Some(Val::Reader) =>
++            {
++                Some(method.as_str())
++            }
++            _ => None,
++        };
++        if !is_bool && reader.is_none() {
++            return Ok(false);
++        }
++        // CLI globals may define individual elements, even without dims.
++        if self
++            .env
++            .keys()
++            .any(|s| s.strip_prefix(key).is_some_and(|v| v.starts_with('[')))
++        {
++            return Ok(false);
++        }
++        if ticks > 2_000_000 - self.expanded {
++            return Err("expansion limit exceeded".into());
++        }
++        self.expanded += ticks;
++        let array = if let Some(method) = reader {
++            let cells = self.read_numbers(size, method == "readInt")?;
++            Dense::Numbers {
++                cells: Arc::new(cells),
++                width,
++                table: None,
++                rows: HashMap::new(),
++            }
++        } else {
++            let first = self.m.nodes.len();
++            self.m.vars.reserve(n);
++            self.m.nodes.reserve(n + 8);
++            self.m
++                .names
++                .try_reserve(n.saturating_mul(key.len() + 8))
++                .map_err(|_| "decision labels too large")?;
++            for i in 0..n {
++                self.m
++                    .named_decision(format_args!("{key}[{i}]"), 0., 1., false);
++            }
++            Dense::Bits { first, len: n }
++        };
++        self.dense.insert(key.clone(), array);
++        Ok(true)
++    }
++
++    pub(super) fn spill(&mut self, key: &str) {
++        let Some(array) = self.dense.remove(key) else {
++            return;
++        };
++        match array {
++            Dense::Bits { first, len } => {
++                self.dims.insert(key.into(), len);
++                for i in 0..len {
++                    self.env.insert(format!("{key}[{i}]"), Val::Ref(first + i));
++                }
++            }
++            Dense::Numbers { cells, width, .. } => {
++                self.dims
++                    .insert(key.into(), cells.len() / width.unwrap_or(1));
++                for (i, &v) in cells.iter().enumerate() {
++                    let label = if let Some(w) = width {
++                        if i % w == 0 {
++                            self.dims.insert(format!("{key}[{}]", i / w), w);
++                        }
++                        format!("{key}[{}][{}]", i / w, i % w)
++                    } else {
++                        format!("{key}[{i}]")
++                    };
++                    self.env.insert(label, Val::Num(v));
++                }
++            }
++        }
++    }
++
++    pub(super) fn dense_lookup(&mut self, key: &str, ix: &[Val]) -> Result<Val> {
++        let array = self.dense.get_mut(key).unwrap();
++        let offset = |i: Val, n: usize| -> Result<usize> {
++            let j = i.int()? as usize;
++            if j >= n {
++                return Err(format!("undefined name or index {key}[{j}]"));
++            }
++            Ok(j)
++        };
++        match (array, ix) {
++            (Dense::Bits { first, len }, [i @ Val::Num(_)]) => {
++                return Ok(Val::Ref(*first + offset(*i, *len)?));
++            }
++            (
++                Dense::Numbers {
++                    cells, width: None, ..
++                },
++                [i @ Val::Num(_)],
++            ) => return Ok(Val::Num(cells[offset(*i, cells.len())?])),
++            (
++                Dense::Numbers {
++                    cells,
++                    width: Some(w),
++                    ..
++                },
++                [i @ Val::Num(_), j @ Val::Num(_)],
++            ) => {
++                return Ok(Val::Num(
++                    cells[offset(*i, cells.len() / *w)? * *w + offset(*j, *w)?],
++                ));
++            }
++            (
++                Dense::Numbers {
++                    cells,
++                    width,
++                    table,
++                    rows,
++                },
++                indices,
++            ) if self.phase == "model" && indices.len() == 1 + usize::from(width.is_some()) => {
++                let w = width.unwrap_or(1);
++                let (id, indices) = if let [i @ Val::Num(_), _] = indices {
++                    let row = offset(*i, cells.len() / w)?;
++                    if w > 100_000 {
++                        return Err("invalid array size".into());
++                    }
++                    let id = *rows.entry(row).or_insert_with(|| {
++                        self.m
++                            .tables
++                            .push((1, cells[row * w..(row + 1) * w].to_vec().into()));
++                        self.m.tables.len() - 1
++                    });
++                    (id, &indices[1..])
++                } else {
++                    if cells.len() / w > 100_000 {
++                        return Err("invalid array size".into());
++                    }
++                    let id = *table.get_or_insert_with(|| {
++                        self.m.tables.push((w, cells.clone()));
++                        self.m.tables.len() - 1
++                    });
++                    (id, indices)
++                };
++                let args = indices
++                    .iter()
++                    .map(|v| v.node(&mut self.m))
++                    .collect::<Result<_>>()?;
++                return Ok(Val::Ref(self.m.push(Op::Table(id), args)));
++            }
++            _ => (),
++        }
++        self.spill(key);
++        self.lookup(key, ix)
++    }
++
++    // Fuse a weighted sum without changing reduction order or hiding its
++    // decision dependencies from incremental propagation.
++    pub(super) fn dot(&mut self, b: &[Bind], e: &Expr) -> Result<Option<Val>> {
++        let [bind] = b else { return Ok(None) };
++        let Kind::Call(op, a) = &e.1 else {
++            return Ok(None);
++        };
++        let [left, right] = a.as_slice() else {
++            return Ok(None);
++        };
++        if op != "*" {
++            return Ok(None);
++        }
++        let Some(n) = self.extent(bind, None) else {
++            return Ok(None);
++        };
++        for (a, b) in [(left, right), (right, left)] {
++            if let Some(x) = indexed(a, &bind.0)
++                && let Some(y) = indexed(b, &bind.0)
++                && self.get(x).is_none()
++                && self.get(y).is_none()
++                && let Some(Dense::Numbers {
++                    cells, width: None, ..
++                }) = self.dense.get(x)
++                && let Some(&Dense::Bits { first, len }) = self.dense.get(y)
++                && len == n
++                && cells.len() == n
++            {
++                if n > 2_000_000 - self.expanded {
++                    return Err("expansion limit exceeded".into());
++                }
++                self.expanded += n;
++                return Ok(Some(Val::Ref(
++                    self.m
++                        .push(Op::Dot(cells.clone()), (first..first + n).collect()),
++                )));
++            }
++        }
++        Ok(None)
++    }
++
++    // A frequent result format is a delimited list of the indices of
++    // selected items. Prove that neither the filter nor the body can call
++    // user code. Then scan the verified bits once and write directly.
++    pub(super) fn print_selected(&mut self, binds: &[Bind], body: &[Stmt]) -> Result<bool> {
++        use std::fmt::Write;
++        if self.phase != "output" || self.writer_closed {
++            return Ok(false);
++        }
++        let [Bind(i, lo, inclusive, Some(hi), Some(test))] = binds else {
++            return Ok(false);
++        };
++        let [Stmt(_, Action::Print(Some(writer), newline, inner, items))] = body else {
++            return Ok(false);
++        };
++        if !inner.is_empty() || writer == i || self.get(writer) != Some(Val::Writer) {
++            return Ok(false);
++        }
++        let Kind::Call(op, operands) = &test.1 else {
++            return Ok(false);
++        };
++        let [
++            Expr(_, Kind::Member(base, field, None)),
++            Expr(_, Kind::Number(target)),
++        ] = operands.as_slice()
++        else {
++            return Ok(false);
++        };
++        if op != "==" || field != "value" || !matches!(*target, 0.0 | 1.0) {
++            return Ok(false);
++        }
++        let Some(key) = indexed(base, i) else {
++            return Ok(false);
++        };
++        let Some(&Dense::Bits { first, len }) = self.dense.get(key) else {
++            return Ok(false);
++        };
++        if self.get(key).is_some() || !matches!(lo.1, Kind::Number(0.)) {
++            return Ok(false);
++        }
++        if self.positive_end(hi, *inclusive, None) != Some(len) {
++            return Ok(false);
++        }
++        let parts = match items.as_slice() {
++            [Expr(_, Kind::Call(op, parts))] if op == "+" => parts.as_slice(),
++            items => items,
++        };
++        let suffix = match parts {
++            [j] if variable(j) == Some(i) => "",
++            [j, Expr(_, Kind::Text(s))] if variable(j) == Some(i) => s.as_str(),
++            _ => return Ok(false),
++        };
++        if len > 2_000_000 - self.expanded {
++            return Err("expansion limit exceeded".into());
++        }
++        self.expanded += len;
++        self.m.extend_values(&mut self.values)?;
++        let file = self.file.as_mut().ok_or("closed output")?;
++        for (j, &bit) in self.values[first..first + len].iter().enumerate() {
++            if bit == *target {
++                write!(file, "{j}{suffix}").unwrap();
++                if *newline {
++                    file.push('\n')
++                }
++            }
++        }
++        Ok(true)
++    }
++}
+diff --git a/src/hxm/expressions.rs b/src/hxm/expressions.rs
+index 2b5c481..d416308 100644
+--- a/src/hxm/expressions.rs
++++ b/src/hxm/expressions.rs
+@@ -49,12 +49,31 @@ impl Compiler<'_> {
+         }
+         Ok(Val::Ref(self.m.push(Op::At(n), args)))
+     }
++    fn index(items: &[Val], index: Val) -> Result<Val> {
++        items
++            .get(index.int()? as usize)
++            .copied()
++            .ok_or_else(|| "index out of range".into())
++    }
+     fn subscript(&mut self, v: Val, i: Val) -> Result<Val> {
+         match v {
+-            Val::Seq(k) => self.select(i, self.sequences[k].clone()),
++            Val::Seq(k) if matches!(i, Val::Num(_)) => self.sequences[k]
++                .get(i.int()? as usize)
++                .ok_or_else(|| "index out of range".into()),
++            Val::Seq(k) => match &self.sequences[k] {
++                Sequence::Items(items) => self.select(i, items.clone()),
++                Sequence::Runs(runs) => {
++                    let id = i.node(&mut self.m)?;
++                    Ok(Val::Ref(self.m.push(Op::Step(runs.clone()), vec![id])))
++                }
++            },
+             Val::List(k) => {
+                 let len = self.list_length(k);
+-                let item = self.select(i, self.lists[k].clone())?;
++                let item = if matches!(i, Val::Num(_)) {
++                    Self::index(&self.lists[k], i)?
++                } else {
++                    self.select(i, self.lists[k].clone())?
++                };
+                 if matches!(len, Val::Num(_)) {
+                     return Ok(item);
+                 }
+@@ -68,6 +87,9 @@ impl Compiler<'_> {
+         if let Some(v) = self.get(key) {
+             return ix.iter().try_fold(v, |base, &i| self.subscript(base, i));
+         }
++        if self.dense.contains_key(key) {
++            return self.dense_lookup(key, ix);
++        }
+         match ix.split_first() {
+             None if self.dims.contains_key(key) => {
+                 let n = self.dims[key];
+@@ -121,7 +143,7 @@ impl Compiler<'_> {
+                             }
+                             if cells.len() == n * width {
+                                 self.tables.insert(cache_key.clone(), self.m.tables.len());
+-                                self.m.tables.push((width, cells))
++                                self.m.tables.push((width, cells.into()))
+                             }
+                         }
+                     }
+@@ -156,6 +178,19 @@ impl Compiler<'_> {
+                         _ => (),
+                     }
+                 }
++                match ix.as_slice() {
++                    [] => return self.lookup(&t.s, &[]),
++                    [a] => {
++                        let i = self.eval(a)?;
++                        return self.lookup(&t.s, &[i]);
++                    }
++                    [a, b] => {
++                        let i = self.eval(a)?;
++                        let j = self.eval(b)?;
++                        return self.lookup(&t.s, &[i, j]);
++                    }
++                    _ => (),
++                }
+                 let ids = ix
+                     .iter()
+                     .map(|e| self.eval(e))
+@@ -179,7 +214,7 @@ impl Compiler<'_> {
+                 let mut value = self.eval(seed)?;
+                 let mut items = Vec::new();
+                 self.expand(std::slice::from_ref(bind.as_ref()), &mut |c| {
+-                    c.put(prev.clone(), value, true);
++                    c.bind_local(prev, value);
+                     value = c.eval(body)?;
+                     items.push(value);
+                     Ok(())
+@@ -203,7 +238,7 @@ impl Compiler<'_> {
+                         (self.lists[i].clone(), masks)
+                     }
+                     Val::Seq(i) => (
+-                        self.sequences[i].clone(),
++                        self.sequences[i].iter().collect(),
+                         vec![Val::Num(1.); self.sequences[i].len()],
+                     ),
+                     _ => return Err("expected collection".into()),
+@@ -211,7 +246,7 @@ impl Compiler<'_> {
+                 let mut terms = vec![];
+                 self.locals.push(HashMap::new());
+                 for (item, mask) in items.into_iter().zip(masks) {
+-                    self.put(key.clone(), item, true);
++                    self.bind_local(key, item);
+                     let v = self.eval(body)?;
+                     terms.push(self.mask(&t.s, mask, v)?)
+                 }
+@@ -219,6 +254,11 @@ impl Compiler<'_> {
+                 self.call(&t.s, terms)
+             }
+             Kind::Reduce(b, e) => {
++                if t.s == "sum"
++                    && let Some(value) = self.dot(b, e)?
++                {
++                    return Ok(value);
++                }
+                 let mut args = vec![];
+                 if let [Bind(key, lo, incl, Some(hi), None)] = b.as_slice()
+                     && (Self::simple(hi)
+@@ -230,7 +270,7 @@ impl Compiler<'_> {
+                     self.locals.push(HashMap::new());
+                     for j in first..self.lists[i].len() as i64 + i64::from(*incl) {
+                         self.tick()?;
+-                        self.put(key.clone(), Val::Num(j as f64), true);
++                        self.bind_local(key, Val::Num(j as f64));
+                         let term = self.eval(e)?;
+                         let mask = self.call(
+                             if *incl { "<=" } else { "<" },
+@@ -284,6 +324,23 @@ impl Compiler<'_> {
+                         .collect::<Result<Vec<_>>>()?;
+                     return self.lookup(&a[0].0.s, &ix);
+                 }
++                if let [lhs, rhs] = a.as_slice()
++                    && matches!(
++                        op.as_str(),
++                        "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<=" | ">=" | "<" | ">"
++                    )
++                {
++                    let x = self.eval(lhs)?;
++                    let y = self.eval(rhs)?;
++                    if let (Val::Num(a), Val::Num(b)) = (x, y) {
++                        let result = calc(op, [a, b].into_iter());
++                        if !result.is_finite() {
++                            return Err(format!("invalid constant arithmetic {op}"));
++                        }
++                        return Ok(Val::Num(result));
++                    }
++                    return self.call(op, vec![x, y]);
++                }
+                 let args = a.iter().map(|e| self.eval(e)).collect::<Result<Vec<_>>>()?;
+                 if self.program.contains_key(op) {
+                     return self.invoke(op, args);
+@@ -326,26 +383,28 @@ impl Compiler<'_> {
+             }
+             ("map", _) => return Ok(self.seq(args)),
+             ("constArray", [v @ Seq(i)]) => {
+-                for a in &self.sequences[*i] {
++                for a in self.sequences[*i].iter() {
+                     a.number()?;
+                 }
+                 return Ok(*v);
+             }
+             ("stepArray", [Seq(i), Seq(j)]) => {
+                 let (indices, values) = (&self.sequences[*i], &self.sequences[*j]);
+-                if indices.len() != values.len() || indices.is_empty() {
++                if indices.len() != values.len() || indices.len() == 0 {
+                     return Err("stepArray length mismatch".into());
+                 }
+-                let mut a = vec![];
+-                for (bound, &v) in indices.iter().zip(values) {
+-                    let n = bound.int()? as usize;
+-                    if n <= a.len() || n > 2_000_000 {
++                let mut runs = Vec::with_capacity(indices.len());
++                let mut prev = 0;
++                for (bound, v) in indices.iter().zip(values.iter()) {
++                    let end = bound.int()? as usize;
++                    if end <= prev || end > 2_000_000 {
+                         return Err("invalid stepArray boundary".into());
+                     }
+-                    v.number()?;
+-                    a.resize(n, v)
++                    runs.push((end, v.number()?));
++                    prev = end;
+                 }
+-                return Ok(self.seq(a));
++                self.sequences.push(Sequence::Runs(runs.into()));
++                return Ok(Seq(self.sequences.len() - 1));
+             }
+             ("scalar", [Seq(i), Seq(j)]) => {
+                 if self.sequences[*i].len() != self.sequences[*j].len() {
+@@ -353,7 +412,13 @@ impl Compiler<'_> {
+                 }
+                 let mut terms = vec![];
+                 for k in 0..self.sequences[*i].len() {
+-                    terms.push(self.call("*", vec![self.sequences[*i][k], self.sequences[*j][k]])?)
++                    terms.push(self.call(
++                        "*",
++                        vec![
++                            self.sequences[*i].get(k).unwrap(),
++                            self.sequences[*j].get(k).unwrap(),
++                        ],
++                    )?)
+                 }
+                 return self.call("sum", terms);
+             }
+@@ -380,7 +445,8 @@ impl Compiler<'_> {
+             }
+             ("contains", [Seq(i), v]) => {
+                 let mut tests = vec![];
+-                for a in self.sequences[*i].clone() {
++                for k in 0..self.sequences[*i].len() {
++                    let a = self.sequences[*i].get(k).unwrap();
+                     tests.push(self.call(
+                         if matches!(a, Set(_) | List(_)) {
+                             "contains"
+@@ -416,7 +482,7 @@ impl Compiler<'_> {
+                 return self.call("and", vec![left, right]);
+             }
+             ("hull" | "intersection", [Seq(i)]) => {
+-                return self.call(op, self.sequences[*i].clone());
++                return self.call(op, self.sequences[*i].iter().collect());
+             }
+             ("hull" | "intersection", [Interval(..), ..]) => {
+                 let (mut starts, mut ends) = (vec![], vec![]);
+@@ -444,7 +510,8 @@ impl Compiler<'_> {
+             ("find", [Seq(id), needle]) => {
+                 let j = needle.int()? as usize;
+                 let mut result = Num(-1.);
+-                for (k, s) in self.sequences[*id].clone().into_iter().enumerate().rev() {
++                for k in (0..self.sequences[*id].len()).rev() {
++                    let s = self.sequences[*id].get(k).unwrap();
+                     let Set(i) = s else {
+                         return Err("find expects an array of sets".into());
+                     };
+@@ -462,7 +529,7 @@ impl Compiler<'_> {
+                     Set(b) if self.sets[*b].len() == n => self.sets[*b].clone(),
+                     Seq(b) => {
+                         let mut bits = vec![Num(0.); n];
+-                        for item in &self.sequences[*b] {
++                        for item in self.sequences[*b].iter() {
+                             let j = item.int()? as usize;
+                             *bits.get_mut(j).ok_or("invalid set member")? = Num(1.);
+                             if op == "intersection"
+@@ -494,6 +561,7 @@ impl Compiler<'_> {
+             ("count", [Set(i)]) => return self.call("sum", self.sets[*i].clone()),
+             ("count", [List(i)]) => return Ok(self.list_length(*i)),
+             ("count", [Seq(i)]) => return Ok(Num(self.sequences[*i].len() as f64)),
++            ("contains", [Set(i), j @ Num(_)]) => return Self::index(&self.sets[*i], *j),
+             ("contains", [Set(i), j]) => return self.select(*j, self.sets[*i].clone()),
+             ("indexOf" | "contains", [List(i), j]) => {
+                 let mut pos = Num(-1.);
+diff --git a/src/hxm/mod.rs b/src/hxm/mod.rs
+index fdf6816..36ae823 100644
+--- a/src/hxm/mod.rs
++++ b/src/hxm/mod.rs
+@@ -1,12 +1,15 @@
+ //! HXM source interpreter and lowering to a reusable numeric graph.
++mod dense;
+ mod expressions;
+ mod parser;
+ mod runtime;
++mod sequence;
+ use crate::{
+     Model, Options, Result, Solution,
+     model::{Id, Op, calc},
+ };
+ use parser::{Action, Bind, Expr, Kind, Program, Stmt};
++use sequence::Sequence;
+ use std::{
+     collections::{BTreeMap, HashMap},
+     time::Duration,
+@@ -71,6 +74,7 @@ enum Flow {
+ struct Compiler<'a> {
+     m: Model,
+     env: HashMap<String, Val>,
++    dense: HashMap<String, dense::Dense>,
+     dims: HashMap<String, usize>,
+     data: Option<&'a str>,
+     locals: Vec<HashMap<String, Val>>,
+@@ -80,28 +84,32 @@ struct Compiler<'a> {
+     list_read: Vec<bool>,
+     found: HashMap<Id, usize>,
+     texts: Vec<String>,
+-    sequences: Vec<Vec<Val>>,
++    sequences: Vec<Sequence>,
++    // Only immutable, solved collections are memoized.
++    solved_collections: HashMap<(bool, usize), Val>,
+     values: Vec<f64>,
+     phase: &'static str,
+     expanded: usize,
+-    program: Program,
++    program: std::rc::Rc<Program>,
+     flow: Flow,
+     depth: usize,
+     file: Option<String>,
+     writer_closed: bool,
+     console: String,
++    line: String,
+     tables: HashMap<String, usize>,
+ }
+ /// A compiled script including its output phase and in-memory streams.
+ pub struct Script<'a> {
+     c: Compiler<'a>,
+     pub options: Options,
++    single_vector: bool,
+ }
+ pub struct Output {
+     pub file: Option<String>,
+     pub console: String,
+ }
+-impl Script<'_> {
++impl<'a> Script<'a> {
+     pub fn model(&self) -> &Model {
+         &self.c.m
+     }
+@@ -114,15 +122,33 @@ impl Script<'_> {
+                 .map(|v| {
+                     solution
+                         .decisions
+-                        .get(&v.name)
++                        .get(&c.m.names[v.name.clone()])
+                         .copied()
+-                        .ok_or_else(|| format!("missing {}", v.name))
++                        .ok_or_else(|| format!("missing {}", &c.m.names[v.name.clone()]))
+                 })
+                 .collect::<Result<Vec<_>>>()?;
+         c.values = c.m.full(&x)?;
+         if c.m.score(&c.values)?[0] != 0. {
+             return Err("output requires feasible decisions".into());
+         }
++        self.render()
++    }
++    /// Solve, check and render in a single ownership chain. A caller-supplied
++    /// solution must instead pass the independent checks in output().
++    pub fn execute(self, options: &Options) -> Result<Execution> {
++        self.solve(options)?.finish()
++    }
++
++    /// Retain the verified assignment until output is needed.
++    pub fn solve(self, options: &Options) -> Result<Solved<'a>> {
++        let verified = crate::search::solve_verified(&self.c.m, options)?;
++        Ok(Solved {
++            script: self,
++            verified,
++        })
++    }
++    fn render(&mut self) -> Result<Output> {
++        let c = &mut self.c;
+         c.phase = "output";
+         if c.program.contains_key("output") {
+             c.invoke("output", vec![])?;
+@@ -134,6 +160,92 @@ impl Script<'_> {
+     }
+ }
+ 
++/// The assignment and the model it was checked against stay together.
++/// Inspection is read-only until the script consumes its output phase.
++pub struct Solved<'a> {
++    script: Script<'a>,
++    verified: crate::search::Verified,
++}
++impl Solved<'_> {
++    /// Decision values follow declaration order.
++    pub fn solution(&self) -> &Solution<Vec<f64>> {
++        &self.verified.solution
++    }
++
++    pub fn finish(self) -> Result<Execution> {
++        let Self {
++            mut script,
++            verified,
++        } = self;
++        script.c.values = verified.values;
++        let output = if verified.solution.violation == 0. {
++            Some(script.render()?)
++        } else {
++            None
++        };
++        let m = script.c.m;
++        let solution = verified.solution.map_decisions(|values| Decisions {
++            contiguous: script.single_vector,
++            labels: m.names,
++            vars: m.vars,
++            values,
++        });
++        Ok(Execution { solution, output })
++    }
++}
++
++/// Complete report plus optional script output. Infeasible runs skip output().
++pub struct Execution {
++    pub solution: Solution<Decisions>,
++    pub output: Option<Output>,
++}
++
++/// Dense assignment with names stored in one string. JSON retains the
++/// lexicographic key order of the map returned by solve().
++#[derive(Debug)]
++pub struct Decisions {
++    contiguous: bool,
++    labels: String,
++    vars: Vec<crate::model::Var>,
++    values: Vec<f64>,
++}
++impl Decisions {
++    /// Entries in model declaration order.
++    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, f64)> {
++        self.vars
++            .iter()
++            .zip(&self.values)
++            .map(|(v, &x)| (&self.labels[v.name.clone()], x))
++    }
++}
++impl serde::Serialize for Decisions {
++    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
++        // In "x[12]" the closing bracket sorts AFTER all decimal digits.
++        // A postorder traversal gives BTreeMap order without sorting or keys.
++        if self.contiguous {
++            use serde::ser::SerializeMap;
++            let n = self.vars.len();
++            let mut map = s.serialize_map(Some(n))?;
++            let mut k = 0;
++            for _ in 0..n {
++                map.serialize_entry(&self.labels[self.vars[k].name.clone()], &self.values[k])?;
++                if k % 10 == 9 || k + 1 >= n {
++                    k /= 10;
++                } else {
++                    k += 1;
++                    while k * 10 < n {
++                        k *= 10
++                    }
++                }
++            }
++            return map.end();
++        }
++        let mut entries: Vec<_> = self.iter().collect();
++        entries.sort_unstable_by_key(|&(key, _)| key);
++        s.collect_map(entries)
++    }
++}
++
+ /// The caller owns all paths. The interpreter reads only data supplied here
+ /// and writes to an in-memory buffer for the requested solution stream.
+ pub fn prepare<'a>(
+@@ -142,95 +254,119 @@ pub fn prepare<'a>(
+     strings: &BTreeMap<String, String>,
+     data: Option<&'a str>,
+ ) -> Result<Script<'a>> {
+-    let mut c = Compiler {
+-        program: parser::parse(src)?,
+-        data,
+-        ..Default::default()
+-    };
+-    for (key, &v) in globals {
+-        if key.starts_with("hx")
+-            && !matches!(
+-                key.as_str(),
+-                "hxNbThreads"
+-                    | "hxTimeLimit"
+-                    | "hxIterationLimit"
+-                    | "hxSeed"
+-                    | "hxObjectiveThreshold"
+-            )
+-        {
+-            return Err(format!("unsupported parameter {key}"));
++    Template::parse(src)?.bind(globals, strings, data)
++}
++
++/// Parsed HXM for repeated, independent data bindings on the current thread.
++/// Only syntax is shared. No inputs, solutions or mutable globals are retained.
++#[derive(Clone)]
++pub struct Template(std::rc::Rc<Program>);
++impl Template {
++    pub fn parse(src: &str) -> Result<Self> {
++        Ok(Self(std::rc::Rc::new(parser::parse(src)?)))
++    }
++    pub fn bind<'a>(
++        &self,
++        globals: &BTreeMap<String, f64>,
++        strings: &BTreeMap<String, String>,
++        data: Option<&'a str>,
++    ) -> Result<Script<'a>> {
++        let mut c = Compiler {
++            program: self.0.clone(),
++            data,
++            ..Default::default()
++        };
++        for (key, &v) in globals {
++            if key.starts_with("hx")
++                && !matches!(
++                    key.as_str(),
++                    "hxNbThreads"
++                        | "hxTimeLimit"
++                        | "hxIterationLimit"
++                        | "hxSeed"
++                        | "hxObjectiveThreshold"
++                )
++            {
++                return Err(format!("unsupported parameter {key}"));
++            }
++            if !v.is_finite() {
++                return Err(format!("invalid global {key}"));
++            }
++            c.env.insert(key.clone(), Val::Num(v));
+         }
+-        if !v.is_finite() {
+-            return Err(format!("invalid global {key}"));
++        for (key, s) in strings {
++            let v = c.text(s.clone());
++            c.env.insert(key.clone(), v);
+         }
+-        c.env.insert(key.clone(), Val::Num(v));
+-    }
+-    for (key, s) in strings {
+-        let v = c.text(s.clone());
+-        c.env.insert(key.clone(), v);
+-    }
+-    if c.data.is_some() && !c.env.contains_key("inFileName") {
+-        let v = c.text("<input>".into());
+-        c.env.insert("inFileName".into(), v);
+-    }
+-    for phase in ["input", "model", "param"] {
+-        c.phase = phase;
+-        if c.program.contains_key(phase) {
+-            c.invoke(phase, vec![])?;
++        if c.data.is_some() && !c.env.contains_key("inFileName") {
++            let v = c.text("<input>".into());
++            c.env.insert("inFileName".into(), v);
+         }
+-    }
+-    for i in 0..c.lists.len() {
+-        c.list_length(i);
+-    }
+-    if let Some(v) = c.get("hxObjectiveThreshold") {
+-        if c.m.objectives.len() != 1 {
+-            return Err("1:1: threshold needs one objective".into());
++        for phase in ["input", "model", "param"] {
++            c.phase = phase;
++            if c.program.contains_key(phase) {
++                c.invoke(phase, vec![])?;
++            }
+         }
+-        c.m.threshold = Some(v.number()?);
+-    }
+-    let mut names = std::collections::HashSet::new();
+-    for v in &c.m.vars {
+-        if !names.insert(&v.name) {
+-            return Err(format!("1:1: duplicate decision {}", v.name));
++        for i in 0..c.lists.len() {
++            c.list_length(i);
+         }
+-    }
+-    for (k, hint) in &c.m.hints {
+-        let i = c.m.lists.iter().position(|l| l[0] == *k).unwrap();
+-        let list = &c.m.lists[i];
+-        if let Some(v) = c.m.lengths[i] {
+-            if !c.m.routes.is_empty() {
+-                return Err("1:1: route warm starts unsupported".into());
++        if let Some(v) = c.get("hxObjectiveThreshold") {
++            if c.m.objectives.len() != 1 {
++                return Err("1:1: threshold needs one objective".into());
+             }
+-            c.m.initial.insert(v, list.len() as f64);
++            c.m.threshold = Some(v.number()?);
+         }
+-        if hint.len() != list.len() {
+-            return Err("1:1: provide a full permutation as a warm start".into());
++        // Consecutive elements of a single Boolean declaration are unique by construction.
++        let single_vector = c
++            .dense
++            .values()
++            .any(|array| matches!(array,dense::Dense::Bits{len,..} if *len==c.m.vars.len()));
++        if !single_vector {
++            let mut names = std::collections::HashSet::with_capacity(c.m.vars.len());
++            for v in &c.m.vars {
++                let label = &c.m.names[v.name.clone()];
++                if !names.insert(label) {
++                    return Err(format!("1:1: duplicate decision {label}"));
++                }
++            }
+         }
+-    }
+-    let mut opts = Options::default();
+-    for (key, &v) in &c.env {
+-        let name = key.as_str();
+-        if !matches!(
+-            name,
+-            "hxSeed" | "hxIterationLimit" | "hxNbThreads" | "hxTimeLimit"
+-        ) {
+-            continue;
++        for (k, hint) in &c.m.hints {
++            let i = c.m.lists.iter().position(|l| l[0] == *k).unwrap();
++            let list = &c.m.lists[i];
++            if let Some(v) = c.m.lengths[i] {
++                if !c.m.routes.is_empty() {
++                    return Err("1:1: route warm starts unsupported".into());
++                }
++                c.m.initial.insert(v, list.len() as f64);
++            }
++            if hint.len() != list.len() {
++                return Err("1:1: provide a full permutation as a warm start".into());
++            }
+         }
+-        let n = v
+-            .int()
+-            .ok()
+-            .and_then(|n| u64::try_from(n).ok())
+-            .ok_or_else(|| format!("1:1: invalid {name}"))?;
+-        match name {
+-            "hxSeed" => opts.seed = n,
+-            "hxNbThreads" => {
+-                opts.threads = usize::try_from(n).map_err(|_| "invalid thread count")?
++        let mut opts = Options::default();
++        for name in ["hxSeed", "hxIterationLimit", "hxNbThreads", "hxTimeLimit"] {
++            let Some(&v) = c.env.get(name) else { continue };
++            let n = v
++                .int()
++                .ok()
++                .and_then(|n| u64::try_from(n).ok())
++                .ok_or_else(|| format!("1:1: invalid {name}"))?;
++            match name {
++                "hxSeed" => opts.seed = n,
++                "hxNbThreads" => {
++                    opts.threads = usize::try_from(n).map_err(|_| "invalid thread count")?
++                }
++                "hxTimeLimit" => opts.time_limit = Some(Duration::from_secs(n)),
++                _ => opts.iterations = n,
+             }
+-            "hxTimeLimit" => opts.time_limit = Some(Duration::from_secs(n)),
+-            _ => opts.iterations = n,
+         }
++        Ok(Script {
++            c,
++            options: opts,
++            single_vector,
++        })
+     }
+-    Ok(Script { c, options: opts })
+ }
+ pub fn compile(
+     src: &str,
+@@ -260,8 +396,7 @@ impl Compiler<'_> {
+     fn list_length(&mut self, i: usize) -> Val {
+         if !self.list_read[i] {
+             self.list_read[i] = true;
+-            let key = self.m.vars[self.m.lists[i][0]]
+-                .name
++            let key = self.m.names[self.m.vars[self.m.lists[i][0]].name.clone()]
+                 .strip_suffix("[0]")
+                 .unwrap()
+                 .to_owned();
+@@ -289,6 +424,14 @@ impl Compiler<'_> {
+             .find_map(|scope| scope.get(k).copied())
+             .or_else(|| self.env.get(k).copied())
+     }
++    fn bind_local(&mut self, key: &str, v: Val) {
++        let scope = self.locals.last_mut().unwrap();
++        if let Some(slot) = scope.get_mut(key) {
++            *slot = v
++        } else {
++            scope.insert(key.into(), v);
++        }
++    }
+     fn put(&mut self, key: String, v: Val, local: bool) {
+         if local {
+             self.locals.last_mut().unwrap().insert(key, v);
+@@ -366,13 +509,14 @@ impl Compiler<'_> {
+                     (Val::Ref(node), Val::Num(x)) => self.initial(node, x)?,
+                     (Val::List(k), Val::Seq(i)) => {
+                         self.member(Val::Initial(k), "clear", Some(&[]))?;
+-                        for item in self.sequences[i].clone() {
++                        for j in 0..self.sequences[i].len() {
++                            let item = self.sequences[i].get(j).unwrap();
+                             self.member(Val::Initial(k), "add", Some(&[item]))?;
+                         }
+                     }
+                     (Val::Set(k), Val::Seq(i)) => {
+                         let mut bits = vec![0.; self.sets[k].len()];
+-                        for item in &self.sequences[i] {
++                        for item in self.sequences[i].iter() {
+                             *bits
+                                 .get_mut(item.int()? as usize)
+                                 .ok_or("invalid set hint")? = 1.;
+@@ -405,6 +549,9 @@ impl Compiler<'_> {
+                 }
+             }
+             Action::For(b, body) => {
++                if self.print_selected(b, body)? || self.bulk(b, body)? {
++                    return Ok(());
++                }
+                 self.expand(b, &mut |c| {
+                     c.run(body)?;
+                     if c.flow == Flow::Continue {
+@@ -433,11 +580,11 @@ impl Compiler<'_> {
+                 return Err(self.show(v)?);
+             }
+             Action::Print(dst, line, binds, items) => {
+-                let mut s = String::new();
++                let mut s = std::mem::take(&mut self.line);
++                s.clear();
+                 self.expand(binds, &mut |c| {
+                     for e in items {
+-                        let v = c.eval(e)?;
+-                        s.push_str(&c.show(v)?)
++                        c.print_item(e, &mut s)?
+                     }
+                     Ok(())
+                 })?;
+@@ -452,6 +599,7 @@ impl Compiler<'_> {
+                 } else {
+                     self.console.push_str(&s)
+                 }
++                self.line = s;
+             }
+             Action::Root(e) => {
+                 if self.phase != "model" {
+@@ -511,18 +659,25 @@ impl Compiler<'_> {
+                 if link && self.phase != "model" {
+                     return Err("link outside model()".into());
+                 }
++                self.spill(name);
+                 if (!ix.is_empty() || matches!(e.1, Kind::Array(_))) && !self.tables.is_empty() {
+                     self.tables
+                         .retain(|k, _| k.split(['[', '/']).next() != Some(name));
+                 }
+-                let mut key = name.clone();
++                use std::fmt::Write;
++                let mut key = String::with_capacity(name.len() + ix.len() * 8);
++                key.push_str(name);
+                 for x in ix {
+                     let i = self.eval(x)?.int()?;
+                     if i >= 0 {
+-                        let n = self.dims.entry(key.clone()).or_default();
++                        let n = if let Some(n) = self.dims.get_mut(&key) {
++                            n
++                        } else {
++                            self.dims.entry(key.clone()).or_default()
++                        };
+                         *n = (*n).max(i as usize + 1)
+                     }
+-                    key.push_str(&format!("[{i}]"))
++                    write!(&mut key, "[{i}]").unwrap()
+                 }
+                 if op.len() == 2 && !link {
+                     let v = self.get(&key).ok_or("undefined assignment target")?;
+@@ -573,19 +728,25 @@ impl Compiler<'_> {
+                         }
+                         let is_set = op == "set";
+                         let first = self.m.vars.len();
+-                        let mut values = vec![];
++                        let mut values = Vec::with_capacity(n as usize);
++                        self.m.nodes.reserve(n as usize);
++                        self.m.vars.reserve(n as usize);
+                         for i in 0..n {
+-                            let label = if is_set {
+-                                format!("contains({key},{i})")
++                            let id = if is_set {
++                                self.m.named_decision(
++                                    format_args!("contains({key},{i})"),
++                                    0.,
++                                    1.,
++                                    false,
++                                )
+                             } else {
+-                                format!("{key}[{i}]")
++                                self.m.named_decision(
++                                    format_args!("{key}[{i}]"),
++                                    0.,
++                                    (n - 1) as f64,
++                                    false,
++                                )
+                             };
+-                            let id = self.m.decision(
+-                                label,
+-                                0.,
+-                                if is_set { 1. } else { (n - 1) as f64 },
+-                                false,
+-                            );
+                             values.push(Val::Ref(id));
+                         }
+                         let v = if is_set {
+@@ -641,22 +802,23 @@ impl Compiler<'_> {
+             return f(self);
+         };
+         let first = self.eval(a)?;
+-        let iter: Box<dyn Iterator<Item = Val>> = if let Some(z) = z {
+-            let lo = first.int()?;
+-            let end = self.eval(z)?.int()? + i64::from(*incl);
+-            Box::new((lo..end).map(|i| Val::Num(i as f64)))
++        let (lo, end, sequence) = if let Some(z) = z {
++            (first.int()?, self.eval(z)?.int()? + i64::from(*incl), None)
+         } else if let Val::Seq(id) = first {
+-            Box::new(self.sequences[id].clone().into_iter())
++            (0, self.sequences[id].len() as i64, Some(id))
+         } else {
+             return Err("expected iterable".into());
+         };
+-        self.locals.push(HashMap::new());
+-        for v in iter {
++        self.locals.push(HashMap::from([(k.clone(), Val::Nil)]));
++        for i in lo..end {
++            let v = sequence.map_or(Val::Num(i as f64), |id| {
++                self.sequences[id].get(i as usize).unwrap()
++            });
+             if self.flow != Flow::Next {
+                 break;
+             }
+             self.tick()?;
+-            self.put(k.clone(), v, true);
++            *self.locals.last_mut().unwrap().get_mut(k).unwrap() = v;
+             if let Some(e) = filter
+                 && !self.eval(e)?.truth()?
+             {
+diff --git a/src/hxm/parser.rs b/src/hxm/parser.rs
+index a3a25ee..8223f4d 100644
+--- a/src/hxm/parser.rs
++++ b/src/hxm/parser.rs
+@@ -2,10 +2,18 @@
+ use crate::Result;
+ use std::{collections::BTreeMap, rc::Rc};
+ 
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Position(usize, usize);
++impl std::fmt::Display for Position {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "{}:{}", self.0, self.1)
++    }
++}
++
+ #[derive(Clone, Debug)]
+ pub(super) struct Token {
+     pub s: String,
+-    pub at: String,
++    pub at: Position,
+ }
+ #[derive(Debug)]
+ pub(super) struct Expr(pub Token, pub Kind);
+@@ -61,7 +69,7 @@ fn lex(src: &str) -> Result<Vec<Token>> {
+     let (mut line, mut col) = (1, 1);
+     let mut tokens = Vec::new();
+     while !s.is_empty() {
+-        let at = format!("{line}:{col}");
++        let at = Position(line, col);
+         let c = s.as_bytes()[0];
+         let mut skip = false;
+         let n = if c.is_ascii_whitespace() {
+@@ -146,7 +154,7 @@ fn lex(src: &str) -> Result<Vec<Token>> {
+     }
+     tokens.push(Token {
+         s: "<end>".into(),
+-        at: format!("{line}:{col}"),
++        at: Position(line, col),
+     });
+     Ok(tokens)
+ }
+@@ -220,7 +228,7 @@ impl Parser {
+     }
+     fn eat(&mut self, s: &str) -> bool {
+         if self.s() == s {
+-            self.take();
++            self.pos += 1;
+             true
+         } else {
+             false
+@@ -412,7 +420,7 @@ impl Parser {
+                             ix.push(Expr(
+                                 Token {
+                                     s: b.0.clone(),
+-                                    at: t.at.clone(),
++                                    at: t.at,
+                                 },
+                                 Kind::Name(vec![]),
+                             ));
+diff --git a/src/hxm/runtime.rs b/src/hxm/runtime.rs
+index b7c2698..532d6e7 100644
+--- a/src/hxm/runtime.rs
++++ b/src/hxm/runtime.rs
+@@ -7,20 +7,49 @@ impl Compiler<'_> {
+         Val::Text(self.texts.len() - 1)
+     }
+     pub(super) fn seq(&mut self, s: Vec<Val>) -> Val {
+-        self.sequences.push(s);
++        self.sequences.push(Sequence::Items(s));
+         Val::Seq(self.sequences.len() - 1)
+     }
+     pub(super) fn show(&self, v: Val) -> Result<String> {
++        let mut s = String::new();
++        self.append(v, &mut s)?;
++        Ok(s)
++    }
++    fn append(&self, v: Val, s: &mut String) -> Result<()> {
++        use std::fmt::Write;
+         match v {
+-            Val::Text(i) => Ok(self.texts[i].clone()),
+-            Val::Num(x) => Ok(x.to_string()),
+-            Val::Nil => Ok("nil".into()),
+-            Val::Seq(i) => Ok(self.sequences[i]
+-                .iter()
+-                .map(|&v| self.show(v))
+-                .collect::<Result<Vec<_>>>()?
+-                .join(" ")),
+-            _ => Err("expected printable data or .value".into()),
++            Val::Text(i) => s.push_str(&self.texts[i]),
++            Val::Num(x) => write!(s, "{x}").unwrap(),
++            Val::Nil => s.push_str("nil"),
++            Val::Seq(i) => {
++                for (j, item) in self.sequences[i].iter().enumerate() {
++                    if j > 0 {
++                        s.push(' ')
++                    }
++                    self.append(item, s)?;
++                }
++            }
++            _ => return Err("expected printable data or .value".into()),
++        }
++        Ok(())
++    }
++    // A literal forces text concatenation. Leave numeric subexpressions intact.
++    pub(super) fn print_item(&mut self, e: &Expr, s: &mut String) -> Result<()> {
++        match &e.1 {
++            Kind::Text(t) => {
++                s.push_str(t);
++                Ok(())
++            }
++            Kind::Call(op, a)
++                if op == "+" && a.len() == 2 && a.iter().any(|e| matches!(e.1, Kind::Text(_))) =>
++            {
++                self.print_item(&a[0], s)?;
++                self.print_item(&a[1], s)
++            }
++            _ => {
++                let v = self.eval(e)?;
++                self.append(v, s)
++            }
+         }
+     }
+     fn solved(&self, v: Val) -> Result<f64> {
+@@ -43,7 +72,17 @@ impl Compiler<'_> {
+         if self.phase != "output" {
+             return Err(".value requires output()".into());
+         }
+-        match v {
++        let key = match v {
++            Val::List(i) => Some((true, i)),
++            Val::Set(i) => Some((false, i)),
++            _ => None,
++        };
++        if let Some(k) = key
++            && let Some(&seq) = self.solved_collections.get(&k)
++        {
++            return Ok(seq);
++        }
++        let result: Result<Val> = match v {
+             Val::List(i) => {
+                 let n = self.solved(self.lengths[i])? as usize;
+                 let seq = self.lists[i][..n]
+@@ -65,8 +104,26 @@ impl Compiler<'_> {
+             Val::Optional(a, z, _) | Val::Interval(a, z) => {
+                 Ok(self.seq(vec![Val::Num(self.values[a]), Val::Num(self.values[z])]))
+             }
+-            _ => Ok(Val::Num(self.solved(v)?)),
++            _ => return Ok(Val::Num(self.solved(v)?)),
++        };
++        let result = result?;
++        if let Some(k) = key {
++            self.solved_collections.insert(k, result);
+         }
++        Ok(result)
++    }
++    // Consume whole tokens with the scalar reader's exact conversion and
++    // trailing whitespace semantics. Keep the remainder for readln/eof.
++    pub(super) fn read_numbers(&mut self, n: usize, integer: bool) -> Result<Vec<f64>> {
++        let mut data = self.data.ok_or("closed input stream")?.trim_start();
++        let mut cells = Vec::with_capacity(n);
++        for _ in 0..n {
++            let (token, tail) = next_token(data)?;
++            cells.push(number(token, integer)?);
++            data = tail;
++        }
++        self.data = Some(data);
++        Ok(cells)
+     }
+     pub(super) fn member(&mut self, base: Val, name: &str, args: Option<&[Val]>) -> Result<Val> {
+         if self.phase == "output" && matches!(name, "value" | "isUndefined") {
+@@ -139,25 +196,13 @@ impl Compiler<'_> {
+                     self.data = Some(rest);
+                     return Ok(self.text(line.trim_end_matches('\r').into()));
+                 }
+-                let data = data.trim_start();
+-                let (s, rest) = data.split_at(data.find(char::is_whitespace).unwrap_or(data.len()));
+-                if s.is_empty() {
+-                    return Err("unexpected end of input".into());
++                let (s, rest) = next_token(data.trim_start())?;
++                self.data = Some(rest);
++                match method {
++                    "readString" => Ok(self.text(s.into())),
++                    "readInt" | "readDouble" => Ok(Val::Num(number(s, method == "readInt")?)),
++                    _ => Err(format!("unsupported method {method}")),
+                 }
+-                self.data = Some(rest.trim_start());
+-                let n = match method {
+-                    "readString" => return Ok(self.text(s.into())),
+-                    "readDouble" => s.parse().ok().filter(|x: &f64| x.is_finite()),
+-                    "readInt" => s
+-                        .parse::<i64>()
+-                        .ok()
+-                        .filter(|i| i.unsigned_abs() <= 9_007_199_254_740_991)
+-                        .map(|i| i as f64),
+-                    _ => return Err(format!("unsupported method {method}")),
+-                };
+-                Ok(Val::Num(
+-                    n.ok_or_else(|| format!("invalid input token {s}"))?,
+-                ))
+             }
+             (Val::Text(i), "trim", []) => Ok(self.text(self.texts[i].trim().into())),
+             (Val::Text(i), "startsWith" | "endsWith" | "contains", [Val::Text(j)]) => {
+@@ -200,3 +245,22 @@ impl Compiler<'_> {
+         }
+     }
+ }
++
++fn next_token(data: &str) -> Result<(&str, &str)> {
++    if data.is_empty() {
++        return Err("unexpected end of input".into());
++    }
++    let (s, rest) = data.split_at(data.find(char::is_whitespace).unwrap_or(data.len()));
++    Ok((s, rest.trim_start()))
++}
++fn number(s: &str, integer: bool) -> Result<f64> {
++    let parsed = if integer {
++        s.parse::<i64>()
++            .ok()
++            .filter(|i| i.unsigned_abs() <= 9_007_199_254_740_991)
++            .map(|i| i as f64)
++    } else {
++        s.parse().ok().filter(|x: &f64| x.is_finite())
++    };
++    parsed.ok_or_else(|| format!("invalid input token {s}"))
++}
+diff --git a/src/hxm/sequence.rs b/src/hxm/sequence.rs
+new file mode 100644
+index 0000000..321ecd0
+--- /dev/null
++++ b/src/hxm/sequence.rs
+@@ -0,0 +1,28 @@
++//! Immutable sequences share the same indexing semantics for explicit
++//! arrays and piecewise constant runs with exclusive upper bounds.
++use super::*;
++use std::sync::Arc;
++
++pub(super) enum Sequence {
++    Items(Vec<Val>),
++    Runs(Arc<Vec<(usize, f64)>>),
++}
++impl Sequence {
++    pub(super) fn len(&self) -> usize {
++        match self {
++            Self::Items(items) => items.len(),
++            Self::Runs(runs) => runs.last().unwrap().0,
++        }
++    }
++    pub(super) fn get(&self, i: usize) -> Option<Val> {
++        match self {
++            Self::Items(items) => items.get(i).copied(),
++            Self::Runs(runs) => runs
++                .get(runs.partition_point(|&(end, _)| end <= i))
++                .map(|&(_, x)| Val::Num(x)),
++        }
++    }
++    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = Val> + ExactSizeIterator + '_ {
++        (0..self.len()).map(|i| self.get(i).unwrap())
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 27e5d29..c000a5c 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,6 +1,11 @@
+ #![forbid(unsafe_code)]
+-use std::{collections::BTreeMap, env, fs, process::ExitCode};
+-use zz_solver::{Result, cluster, hxm, median::Graph, solve};
++use std::{
++    collections::BTreeMap,
++    env, fs,
++    io::{self, Write},
++    process::ExitCode,
++};
++use zz_solver::{Result, cluster, hxm, median::Graph};
+ 
+ const HELP:&str="zz-solver MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N]
+ zz-solver pmedian GRAPH [--seed N] [--starts N]
+@@ -12,14 +17,19 @@ fn read(path: &str) -> Result<String> {
+ fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
+     s.parse().map_err(|_| format!("invalid number {s}"))
+ }
+-fn json(v: impl serde::Serialize) -> Result<String> {
+-    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
++fn json(v: impl serde::Serialize) -> Result<()> {
++    let mut out = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
++    serde_json::to_writer_pretty(&mut out, &v).map_err(|e| e.to_string())?;
++    out.write_all(b"\n")
++        .and_then(|_| out.flush())
++        .map_err(|e| e.to_string())
+ }
+-fn run() -> Result<String> {
++fn run() -> Result<()> {
+     let mut args = env::args().skip(1);
+     let cmd = args.next().ok_or(HELP)?;
+     if matches!(cmd.as_str(), "-h" | "--help") {
+-        return Ok(HELP.into());
++        println!("{HELP}");
++        return Ok(());
+     }
+     let special = matches!(cmd.as_str(), "kmeans" | "pmedian");
+     let path = if special {
+@@ -87,28 +97,21 @@ fn run() -> Result<String> {
+             if let Some(n) = exact {
+                 opt.exact_limit = n
+             }
+-            let solution = solve(script.model(), &opt)?;
+-            if solution.violation == 0. {
+-                let rendered = script
+-                    .output(&solution)
+-                    .map_err(|e| format!("{path}:{e}"))?;
++            let result = script.execute(&opt).map_err(|e| format!("{path}:{e}"))?;
++            if let Some(rendered) = result.output {
+                 eprint!("{}", rendered.console);
+                 if let (Some(dest), Some(text)) = (output, rendered.file) {
+-                    use std::io::Write;
+                     let mut f = fs::File::create_new(&dest).map_err(|e| format!("{dest}: {e}"))?;
+                     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+                 }
+             }
+-            json(solution)
++            json(result.solution)
+         }
+     }
+ }
+ fn main() -> ExitCode {
+     match run() {
+-        Ok(s) => {
+-            println!("{s}");
+-            ExitCode::SUCCESS
+-        }
++        Ok(()) => ExitCode::SUCCESS,
+         Err(e) => {
+             eprintln!("zz-solver: {e}");
+             ExitCode::FAILURE
+diff --git a/src/model.rs b/src/model.rs
+index b949f02..7464af1 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -4,7 +4,7 @@ pub(crate) type Id = usize;
+ 
+ #[derive(Clone, Debug)]
+ pub(crate) struct Var {
+-    pub name: String,
++    pub name: std::ops::Range<usize>,
+     pub node: Id,
+     pub lo: f64,
+     pub hi: f64,
+@@ -15,6 +15,8 @@ pub(crate) enum Op {
+     Constant(f64),
+     Decision,
+     Call(String),
++    Dot(std::sync::Arc<Vec<f64>>),
++    Step(std::sync::Arc<Vec<(usize, f64)>>),
+     At(usize),
+     Table(usize),
+     Piecewise(Vec<f64>, Vec<f64>),
+@@ -80,6 +82,15 @@ impl Node {
+         let x = match &self.op {
+             Op::Constant(x) => *x,
+             Op::Decision => unreachable!(),
++            Op::Dot(weights) => self
++                .args
++                .iter()
++                .zip(weights.iter())
++                .map(|(&i, &w)| {
++                    let p = v[i] * w;
++                    if p.is_infinite() { f64::NAN } else { p }
++                })
++                .sum(),
+             Op::Call(op) => {
+                 if op != "?" && self.args.iter().any(|&i| v[i].is_nan()) {
+                     return Ok(f64::NAN);
+@@ -102,6 +113,14 @@ impl Node {
+                     ys[k - 1] + t * (ys[k] - ys[k - 1])
+                 }
+             }
++            Op::Step(runs) => {
++                let i = v[self.args[0]];
++                if i < 0. || i.fract() != 0. {
++                    return Ok(f64::NAN);
++                }
++                runs.get(runs.partition_point(|&(end, _)| end <= i as usize))
++                    .map_or(f64::NAN, |&(_, x)| x)
++            }
+             Op::Table(id) => {
+                 let (width, cells) = &m.tables[*id];
+                 let r = v[self.args[0]];
+@@ -145,7 +164,7 @@ pub struct Model {
+     pub(crate) constraints: Vec<Id>,
+     pub(crate) objectives: Vec<(Id, bool)>,
+     pub(crate) lists: Vec<Vec<usize>>,
+-    pub(crate) tables: Vec<(usize, Vec<f64>)>,
++    pub(crate) tables: Vec<(usize, std::sync::Arc<Vec<f64>>)>,
+     pub(crate) threshold: Option<f64>,
+     pub(crate) initial: std::collections::BTreeMap<usize, f64>,
+     pub(crate) hints: std::collections::BTreeMap<usize, Vec<usize>>,
+@@ -153,7 +172,8 @@ pub struct Model {
+     pub(crate) intervals: Vec<(Id, Id)>,
+     pub(crate) lengths: Vec<Option<usize>>,
+     pub(crate) routes: Vec<Vec<(usize, usize)>>,
+-    users: Vec<Vec<Id>>,
++    pub(crate) names: String,
++    users: std::sync::OnceLock<Users>,
+ }
+ impl Model {
+     pub fn node_count(&self) -> usize {
+@@ -164,17 +184,26 @@ impl Model {
+     }
+     pub(crate) fn push(&mut self, op: Op, args: Vec<Id>) -> Id {
+         let i = self.nodes.len();
+-        for &a in &args {
+-            self.users[a].push(i)
+-        }
++        self.users.take();
+         self.nodes.push(Node { op, args });
+-        self.users.push(vec![]);
+         i
+     }
+     pub(crate) fn decision(&mut self, name: String, lo: f64, hi: f64, real: bool) -> Id {
++        self.named_decision(format_args!("{name}"), lo, hi, real)
++    }
++    pub(crate) fn named_decision(
++        &mut self,
++        label: std::fmt::Arguments<'_>,
++        lo: f64,
++        hi: f64,
++        real: bool,
++    ) -> Id {
++        use std::fmt::Write;
++        let start = self.names.len();
++        self.names.write_fmt(label).unwrap();
+         let node = self.push(Op::Decision, vec![]);
+         self.vars.push(Var {
+-            name,
++            name: start..self.names.len(),
+             node,
+             lo,
+             hi,
+@@ -280,7 +309,10 @@ impl Model {
+         let mut v = vec![0.; self.nodes.len()];
+         for (var, &a) in self.vars.iter().zip(x) {
+             if !a.is_finite() || a < var.lo || a > var.hi || (!var.real && a.fract() != 0.) {
+-                return Err(format!("invalid decision {}", var.name));
++                return Err(format!(
++                    "invalid decision {}",
++                    &self.names[var.name.clone()]
++                ));
+             }
+             v[var.node] = a
+         }
+@@ -293,9 +325,44 @@ impl Model {
+     }
+ }
+ 
++// Sparse transpose. Only incremental search needs reverse edges. Prefix
++// sums are the end offsets, then serve as cursors while filling backwards.
++#[derive(Debug)]
++struct Users {
++    offsets: Vec<usize>,
++    edges: Vec<Id>,
++}
++impl Users {
++    fn build(nodes: &[Node]) -> Self {
++        let mut offsets = vec![0; nodes.len() + 1];
++        for node in nodes {
++            for &i in &node.args {
++                offsets[i] += 1;
++            }
++        }
++        let mut size = 0;
++        for x in &mut offsets {
++            size += *x;
++            *x = size;
++        }
++        let mut edges = vec![0; size];
++        for (id, node) in nodes.iter().enumerate().rev() {
++            for &i in &node.args {
++                offsets[i] -= 1;
++                edges[offsets[i]] = id;
++            }
++        }
++        Self { offsets, edges }
++    }
++    fn successors(&self, i: Id) -> &[Id] {
++        &self.edges[self.offsets[i]..self.offsets[i + 1]]
++    }
++}
++
+ /// Transactional forward propagation. Edits are always in decision coordinates.
+ pub(crate) struct State<'a> {
+     model: &'a Model,
++    users: &'a Users,
+     pub values: Vec<f64>,
+     pending: BinaryHeap<Reverse<Id>>,
+     queued: Vec<bool>,
+@@ -306,6 +373,7 @@ impl<'a> State<'a> {
+     pub fn new(model: &'a Model, x: &[f64]) -> Result<Self> {
+         Ok(Self {
+             model,
++            users: model.users.get_or_init(|| Users::build(&model.nodes)),
+             values: model.full(x)?,
+             pending: BinaryHeap::new(),
+             queued: vec![false; model.nodes.len()],
+@@ -319,7 +387,7 @@ impl<'a> State<'a> {
+         }
+         self.journal.push((i, self.values[i]));
+         self.values[i] = x;
+-        for &u in &self.model.users[i] {
++        for &u in self.users.successors(i) {
+             if !self.queued[u] {
+                 self.pending.push(Reverse(u));
+                 self.queued[u] = true
+diff --git a/src/search/assignment.rs b/src/search/assignment.rs
+index 9630e97..722a366 100644
+--- a/src/search/assignment.rs
++++ b/src/search/assignment.rs
+@@ -46,7 +46,7 @@ impl<'a> Assignment<'a> {
+             }
+         }
+         let (width, b) = &m.tables[table?];
+-        if *width != n || b.len() != n * n || a.iter().chain(b).any(|x| !x.is_finite()) {
++        if *width != n || b.len() != n * n || a.iter().chain(b.iter()).any(|x| !x.is_finite()) {
+             return None;
+         }
+         Some(Self { a, b, n })
+diff --git a/src/search/kernels.rs b/src/search/kernels.rs
+index 4f4de0b..911ac6a 100644
+--- a/src/search/kernels.rs
++++ b/src/search/kernels.rs
+@@ -198,7 +198,22 @@ fn median(m: &Model, terms: &[Id]) -> Option<crate::median::Graph> {
+     }
+     Some(crate::median::Graph { d: costs, p })
+ }
+-fn weights(m: &Model, terms: &[Id]) -> Option<Vec<usize>> {
++fn weights(m: &Model, root: Id) -> Option<Vec<usize>> {
++    if let Op::Dot(coefficients) = &m.nodes[root].op {
++        if !m.nodes[root]
++            .args
++            .iter()
++            .copied()
++            .eq(m.vars.iter().map(|v| v.node))
++        {
++            return None;
++        }
++        return coefficients
++            .iter()
++            .map(|&x| (x.fract() == 0. && (0.0..=1e9).contains(&x)).then_some(x as usize))
++            .collect();
++    }
++    let terms = call(m, root, "sum")?;
+     if terms.len() != m.vars.len() {
+         return None;
+     }
+@@ -219,7 +234,7 @@ fn weights(m: &Model, terms: &[Id]) -> Option<Vec<usize>> {
+         })
+         .collect()
+ }
+-fn knapsack(run: &mut Run<'_>, terms: &[Id]) -> Option<(Vec<f64>, bool)> {
++fn knapsack(run: &mut Run<'_>, root: Id) -> Option<(Vec<f64>, bool)> {
+     let m = run.m;
+     let &[constraint] = m.constraints.as_slice() else {
+         return None;
+@@ -228,8 +243,8 @@ fn knapsack(run: &mut Run<'_>, terms: &[Id]) -> Option<(Vec<f64>, bool)> {
+         return None;
+     };
+     let cap = integer(m, rhs)?;
+-    let mass = weights(m, call(m, sum, "sum")?)?;
+-    let price = weights(m, terms)?;
++    let mass = weights(m, sum)?;
++    let price = weights(m, root)?;
+     let n = mass.len();
+     if [&price, &mass]
+         .iter()
+@@ -376,13 +391,14 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>>
+     let &[(id, max)] = m.objectives.as_slice() else {
+         return Ok(None);
+     };
+-    let Some(terms) = call(m, id, "sum") else {
+-        return Ok(None);
+-    };
++    let terms = call(m, id, "sum");
+     let binary = m.vars.iter().all(|v| !v.real && v.lo == 0. && v.hi == 1.);
+     let expired = || run.opt.time_limit.is_some_and(|d| run.clock.elapsed() >= d);
+     let mut starts = run.opt.starts.min(run.opt.iterations as usize);
+-    let (name, x, proven) = if !max && let Some((data, k)) = centers(m, terms) {
++    let (name, x, proven) = if !max
++        && let Some(terms) = terms
++        && let Some((data, k)) = centers(m, terms)
++    {
+         let fit = crate::cluster::solve_until(&data, k, run.opt.seed, starts, expired)?;
+         starts = fit.starts;
+         let x = fit
+@@ -395,6 +411,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>>
+         ("centroid-relocation", x, false)
+     } else if binary
+         && !max
++        && let Some(terms) = terms
+         && let Some(data) = labels(m, terms)
+     {
+         let fit = crate::cluster::solve_until(&data, terms.len(), run.opt.seed, starts, expired)?;
+@@ -407,6 +424,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>>
+     } else if binary
+         && !max
+         && m.vars.len() > 16
++        && let Some(terms) = terms
+         && let Some(g) = median(m, terms)
+     {
+         let mut x = vec![0.; m.vars.len()];
+@@ -418,7 +436,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>>
+         ("median-exchange", x, false)
+     } else if binary
+         && max
+-        && let Some((x, exact)) = knapsack(run, terms)
++        && let Some((x, exact)) = knapsack(run, id)
+     {
+         (
+             if exact {
+diff --git a/src/search.rs b/src/search.rs
+index b20d953..29892f3 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -50,11 +50,11 @@ pub enum Status {
+     Unknown,
+ }
+ #[derive(Debug, Serialize, PartialEq)]
+-pub struct Solution {
++pub struct Solution<D = BTreeMap<String, f64>> {
+     pub status: Status,
+     pub objectives: Vec<f64>,
+     pub violation: f64,
+-    pub decisions: BTreeMap<String, f64>,
++    pub decisions: D,
+     pub method: &'static str,
+     pub probes: u64,
+     pub incremental_nodes: u64,
+@@ -62,6 +62,27 @@ pub struct Solution {
+     pub seed: u64,
+ }
+ 
++impl<D> Solution<D> {
++    pub(crate) fn map_decisions<T>(self, f: impl FnOnce(D) -> T) -> Solution<T> {
++        Solution {
++            status: self.status,
++            objectives: self.objectives,
++            violation: self.violation,
++            decisions: f(self.decisions),
++            method: self.method,
++            probes: self.probes,
++            incremental_nodes: self.incremental_nodes,
++            starts: self.starts,
++            seed: self.seed,
++        }
++    }
++}
++
++pub(crate) struct Verified {
++    pub solution: Solution<Vec<f64>>,
++    pub values: Vec<f64>,
++}
++
+ struct Run<'a> {
+     m: &'a Model,
+     opt: &'a Options,
+@@ -185,6 +206,16 @@ impl Run<'_> {
+ 
+ /// Solve a compiled model. Limit checks are cooperative between evaluations.
+ pub fn solve(m: &Model, opt: &Options) -> Result<Solution> {
++    Ok(solve_verified(m, opt)?.solution.map_decisions(|x| {
++        m.vars
++            .iter()
++            .zip(x)
++            .map(|(v, x)| (m.names[v.name.clone()].to_owned(), x))
++            .collect()
++    }))
++}
++
++pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
+     if opt.starts == 0 || opt.iterations == 0 {
+         return Err("starts and iterations must be positive".into());
+     }
+@@ -262,11 +293,11 @@ pub fn solve(m: &Model, opt: &Options) -> Result<Solution> {
+         run.visits = visits;
+         finish(run, method, exact)
+     })?;
+-    result.seed = opt.seed;
++    result.solution.seed = opt.seed;
+     Ok(result)
+ }
+ 
+-fn worker(m: &Model, opt: &Options, clock: Instant, size: Option<u64>) -> Result<Solution> {
++fn worker(m: &Model, opt: &Options, clock: Instant, size: Option<u64>) -> Result<Verified> {
+     let (run, method, exact) = search_one(m, opt, clock, size)?;
+     finish(run, method, exact)
+ }
+@@ -330,7 +361,7 @@ fn search_one<'a>(
+     Ok((run, method, complete))
+ }
+ 
+-fn finish(run: Run<'_>, method: &'static str, complete: bool) -> Result<Solution> {
++fn finish(run: Run<'_>, method: &'static str, complete: bool) -> Result<Verified> {
+     let m = run.m;
+     let opt = run.opt;
+     let values = m.full(&run.x)?;
+@@ -344,7 +375,7 @@ fn finish(run: Run<'_>, method: &'static str, complete: bool) -> Result<Solution
+         (false, true) => Status::Feasible,
+         (false, false) => Status::Unknown,
+     };
+-    Ok(Solution {
++    let solution = Solution {
+         status,
+         violation,
+         objectives: if violation == 0. {
+@@ -352,18 +383,14 @@ fn finish(run: Run<'_>, method: &'static str, complete: bool) -> Result<Solution
+         } else {
+             vec![]
+         },
+-        decisions: m
+-            .vars
+-            .iter()
+-            .zip(run.x)
+-            .map(|(v, x)| (v.name.clone(), x))
+-            .collect(),
++        decisions: run.x,
+         method,
+         probes: run.probes,
+         incremental_nodes: run.visits,
+         starts: run.starts,
+         seed: opt.seed,
+-    })
++    };
++    Ok(Verified { solution, values })
+ }
+ 
+ type Moves<'a> = Box<dyn Iterator<Item = Vec<(usize, f64)>> + 'a>;

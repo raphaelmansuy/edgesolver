@@ -1,0 +1,44 @@
+{
+  "name": "edgesolver-hxm",
+  "displayName": "EdgeSolver — Hexaly Modeler (.hxm)",
+  "description": "Syntax highlighting, live compile diagnostics, hover docs, completion, and symbols for .hxm models powered by edgesolver --lsp.",
+  "version": "0.2.0",
+  "license": "AGPL-3.0-or-later",
+  "publisher": "edgesolver",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/raphaelmansuy/edgesolver.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Programming Languages", "Linters"],
+  "activationEvents": ["onLanguage:hxm"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "hxm",
+        "aliases": ["Hexaly Modeler", "HXM"],
+        "extensions": [".hxm"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "hxm",
+        "scopeName": "source.hxm",
+        "path": "./syntaxes/hxm.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "EdgeSolver HXM",
+      "properties": {
+        "edgesolverHxm.serverPath": {
+          "type": "string",
+          "default": "edgesolver",
+          "description": "Path to the edgesolver executable (invoked with --lsp)."
+        }
+      }
+    }
+  }
+}

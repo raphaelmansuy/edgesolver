@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edgesolver"
+version = "0.2.0"
+description = "Zero-copy native Python bindings & modeling SDK for EdgeSolver (LP, MILP, IIS, CP, VRP, NLP, MINLP)"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/raphaelmansuy/edgesolver"
+Repository = "https://github.com/raphaelmansuy/edgesolver"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["edgesolver*"]
