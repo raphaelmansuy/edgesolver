@@ -6,9 +6,13 @@ See the [December 2026 assessment](specs/53-first-principles-assessment.md) and 
 
 [![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
+[![License: AGPL v3 / Commercial](https://img.shields.io/badge/License-AGPL%20v3%20%7C%20Commercial-blue.svg)](LICENSING.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
 [![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
+
+![EdgeSolver: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
+
+> **Featured Article:** [**Neuro-Symbolic AI Agents: Combining LLMs with EdgeSolver for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-edgesolver.md) — architectural patterns (MCP servers, self-healing `--iis` loops, shadow-price co-pilots) and 10 high-leverage business verticals.
 
 EdgeSolver brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
 
@@ -542,6 +546,9 @@ python3 scripts/vendor.py --check-quality
 
 ## License
 
-EdgeSolver is licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See [`LICENSE`](LICENSE) for the full text.
+EdgeSolver is **dual-licensed** under:
 
-Under AGPL-3.0, you are free to use, study, modify, and redistribute EdgeSolver, provided that any redistributed versions or network-hosted services using modified versions also make their complete corresponding source code available under AGPL-3.0.
+1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) for the complete verbatim text. You are free to use, study, modify, and redistribute EdgeSolver for open-source projects, academic research, evaluation, and AGPL-compatible network services.
+2. **Commercial License** — available for organizations embedding or hosting EdgeSolver inside proprietary, closed-source products or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
+
+See [`LICENSING.md`](LICENSING.md) for full open-source vs. commercial licensing details and contact information.
