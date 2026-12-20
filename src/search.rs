@@ -16,6 +16,7 @@ pub mod iis;
 pub mod ipm;
 pub mod ipopt_nlp;
 mod kernels;
+mod lattice;
 pub mod lp;
 pub mod minlp;
 pub mod mip;

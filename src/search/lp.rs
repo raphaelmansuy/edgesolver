@@ -317,7 +317,7 @@ impl LinearProgram {
 
     // Enclose c - A^T y by rounding each fused multiply-add outwards.
     // This avoids a length-dependent error model and intermediate products.
-    fn reduced_interval(&self, j: usize, y: &[f64]) -> (f64, f64) {
+    pub(super) fn reduced_interval(&self, j: usize, y: &[f64]) -> (f64, f64) {
         let mut lo = self.c[j];
         let mut hi = lo;
         for k in self.col_ptr[j]..self.col_ptr[j + 1] {
@@ -332,7 +332,9 @@ impl LinearProgram {
         (lo, hi)
     }
 
-    fn safe_dual_bound_raw(&self, y: &[f64], lx: &[f64], ux: &[f64]) -> f64 {
+    /// Price exactly this multiplier. Box and rescaled alternatives would
+    /// invalidate reduced-cost fixing if paired with the original residuals.
+    pub(super) fn safe_dual_bound_raw(&self, y: &[f64], lx: &[f64], ux: &[f64]) -> f64 {
         let mut sum = LowerSum::new(self.c0);
         for (i, &v) in y.iter().enumerate() {
             if v == 0. {

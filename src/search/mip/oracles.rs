@@ -181,3 +181,145 @@ fn lot_duals_never_exclude_a_feasible_optimum() {
         }
     }
 }
+
+#[test]
+fn fixing_requires_the_bound_and_costs_of_the_same_multiplier() {
+    // The raw multiplier -100 gives LB=-200, r=101. Pairing r with
+    // the stronger zero-multiplier bound would eliminate x=1.
+    let lp = LinearProgram::from_triplets(
+        1,
+        1,
+        0.,
+        vec![1.],
+        vec![0.],
+        vec![2.],
+        vec![1.],
+        vec![2.],
+        vec![true],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let mut lo = lp.lx.clone();
+    let mut hi = lp.ux.clone();
+    assert!(reduced_cost_fix(&lp, &[-100.], 2., &mut lo, &mut hi));
+    assert!(lo[0] <= 1. && hi[0] >= 1.);
+    assert!(reduced_cost_fix(&lp, &[], 2., &mut lo, &mut hi));
+}
+
+#[test]
+fn four_variable_exchange_preserves_matching_equalities() {
+    let lp = LinearProgram::from_triplets(
+        4,
+        4,
+        0.,
+        vec![5., 1., 2., 3.],
+        vec![0.; 4],
+        vec![1.; 4],
+        vec![1.; 4],
+        vec![1.; 4],
+        vec![true; 4],
+        vec![],
+        vec![
+            (0, 0, 1.),
+            (0, 1, 1.),
+            (1, 2, 1.),
+            (1, 3, 1.),
+            (2, 0, 1.),
+            (2, 2, 1.),
+            (3, 1, 1.),
+            (3, 3, 1.),
+        ],
+    );
+    let (x, z) = exchange::polish(&lp, &[1., 0., 0., 1.], 8., None).unwrap();
+    assert_eq!(x, [0., 1., 1., 0.]);
+    assert_eq!(z, 3.);
+}
+
+#[test]
+fn interrupted_integral_iterate_cannot_close_unresolved_search() {
+    let lp = LinearProgram::from_triplets(
+        3,
+        1,
+        0.,
+        vec![1.; 3],
+        vec![0.; 3],
+        vec![1.; 3],
+        vec![1.5],
+        vec![INF],
+        vec![true; 3],
+        vec![],
+        vec![(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)],
+    );
+    let r = solve_mip_core(&lp, &[], true, 1, Some(Instant::now()), 100, true, INF, 0);
+    assert!(r.dual_bound <= 2.);
+    assert_ne!(r.status, Status::Infeasible);
+    if r.status == Status::Optimal {
+        assert_eq!(r.primal_obj, 2.);
+    }
+}
+
+#[test]
+fn original_box_recovers_a_continuous_endpoint() {
+    let lp = LinearProgram::from_triplets(
+        2,
+        1,
+        0.,
+        vec![-2., 3.],
+        vec![0.; 2],
+        vec![1., 4.],
+        vec![3.],
+        vec![INF],
+        vec![true, false],
+        vec![],
+        vec![(0, 0, 1.), (0, 1, 3.)],
+    );
+    let mut r = MipResult {
+        status: Status::Feasible,
+        x: vec![1., 0.666668],
+        primal_obj: 0.000004,
+        dual_bound: -2e-6,
+        violation: 0.,
+        nodes: 1,
+        lp_iters: 0,
+        fj_moves: 0,
+    };
+    exchange::sweep(&lp, &mut r);
+    assert!(r.primal_obj.abs() < 1e-12);
+    super::super::lattice::tighten_optimum(&lp, &mut r);
+    assert_eq!(r.status, Status::Optimal);
+}
+
+#[test]
+fn swap_reprices_the_continuous_variable_and_respects_deadline() {
+    // Exactly one binary is active. For b=0 the minimum y is 4, for b=1 it is 0.
+    let lp = LinearProgram::from_triplets(
+        3,
+        2,
+        0.,
+        vec![0., 0., 1.],
+        vec![0.; 3],
+        vec![1., 1., 5.],
+        vec![1., 4.],
+        vec![1., INF],
+        vec![true, true, false],
+        vec![],
+        vec![(0, 0, 1.), (0, 1, 1.), (1, 1, 4.), (1, 2, 1.)],
+    );
+    let mut r = MipResult {
+        status: Status::Feasible,
+        x: vec![1., 0., 4.],
+        primal_obj: 4.,
+        dual_bound: -1.,
+        violation: 0.,
+        nodes: 1,
+        lp_iters: 0,
+        fj_moves: 0,
+    };
+    let y = recourse::column(&lp).unwrap();
+    recourse::polish(&lp, y, &mut r, Some(Instant::now()));
+    assert_eq!(r.primal_obj, 4.);
+    recourse::polish(&lp, y, &mut r, None);
+    assert_eq!(r.x, [0., 1., 0.]);
+    assert_eq!(r.primal_obj, 0.);
+    assert_eq!(r.dual_bound, -1.);
+}
