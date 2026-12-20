@@ -7,6 +7,8 @@ use super::{
 };
 use std::{cmp::Ordering, collections::BinaryHeap, time::Instant};
 
+pub(super) const MAX_NODES: u64 = 12000;
+
 pub(super) fn eligible(lp: &LinearProgram) -> bool {
     (2..=64).contains(&lp.num_vars)
         && (1..=64).contains(&lp.num_cons)
@@ -72,7 +74,7 @@ pub(super) fn improve(
     let mean = lp.c.iter().map(|c| c.abs()).sum::<f64>() / lp.num_vars as f64;
     let skewed = max > 2. * mean;
     let weight = if skewed { mean / 4. } else { max / 16. };
-    let budget = if skewed { 12000 } else { 6000 };
+    let budget = if skewed { MAX_NODES } else { MAX_NODES / 2 };
     let mut heap = BinaryHeap::from([Node {
         lo,
         hi,
