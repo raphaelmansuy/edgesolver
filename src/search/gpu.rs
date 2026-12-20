@@ -331,8 +331,7 @@ pub(super) fn try_solve_lp_gpu(
             }
             if ax > lp.uc[i] {
                 let ratio = (lp.uc[i] / ax) * (1.0 - 1e-12);
-                for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
-                    let j = lp.col_idx[k];
+                for &j in &lp.col_idx[lp.row_ptr[i]..lp.row_ptr[i + 1]] {
                     if ratio < scale[j] {
                         scale[j] = ratio;
                     }

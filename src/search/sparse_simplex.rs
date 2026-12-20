@@ -1184,8 +1184,8 @@ pub fn solve_sparse_dual_simplex_cached(
                 let s = lp.col_ptr[j];
                 let e = lp.col_ptr[j + 1];
                 let mut col_max = 0.0f64;
-                for k in s..e {
-                    col_max = col_max.max(lp.col_val[k].abs());
+                for &val in &lp.col_val[s..e] {
+                    col_max = col_max.max(val.abs());
                 }
                 if col_max < 1e-8 {
                     continue;

@@ -2422,8 +2422,8 @@ pub(super) fn try_binary_set_partition_cdcl(
         if (lp.lc[i] - 1.0).abs() > 1e-9 || (lp.uc[i] - 1.0).abs() > 1e-9 {
             return None;
         }
-        for k in s..e {
-            if (lp.row_val[k] - 1.0).abs() > 1e-9 {
+        for &val in &lp.row_val[s..e] {
+            if (val - 1.0).abs() > 1e-9 {
                 return None;
             }
         }
@@ -2437,10 +2437,9 @@ pub(super) fn try_binary_set_partition_cdcl(
     let mut row_col_bits = vec![[0u64; 32]; m];
     let mut col_row_bits = vec![[0u64; 4]; n];
     let mut col_deg = vec![0usize; n];
-    for i in 0..m {
-        for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
-            let j = lp.col_idx[k];
-            row_col_bits[i][j >> 6] |= 1u64 << (j & 63);
+    for (i, rbits) in row_col_bits.iter_mut().enumerate().take(m) {
+        for &j in &lp.col_idx[lp.row_ptr[i]..lp.row_ptr[i + 1]] {
+            rbits[j >> 6] |= 1u64 << (j & 63);
             col_row_bits[j][i >> 6] |= 1u64 << (i & 63);
             col_deg[j] += 1;
         }

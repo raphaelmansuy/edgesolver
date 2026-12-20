@@ -168,7 +168,7 @@ impl Shop {
                 for &v in &list[..list.len() - 1] {
                     arcs[v] = true
                 }
-                for (j, pair) in pairs.chunks_exact(2).enumerate() {
+                for (j, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
                     let i = endpoint[pair[0]];
                     if m.intervals.get(i) != Some(&(pair[0], pair[1])) || tasks[i].machine != NIL {
                         return None;

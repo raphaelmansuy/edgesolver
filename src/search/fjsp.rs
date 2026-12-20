@@ -1510,8 +1510,8 @@ pub fn solve_mega_fjsp_wave(
     let mut total_min_work = 0u64;
     for (i, slot) in min_dur.iter_mut().enumerate().take(n) {
         let mut md = u32::MAX;
-        for k in inst.alt_ptr[i]..inst.alt_ptr[i + 1] {
-            md = md.min(inst.alt_dur[k]);
+        for &dur in &inst.alt_dur[inst.alt_ptr[i]..inst.alt_ptr[i + 1]] {
+            md = md.min(dur);
         }
         *slot = md;
         total_min_work += md as u64;

@@ -2256,8 +2256,7 @@ fn lagrangian_block_dual_bound(
         }
         for k1 in s..e {
             let u = rel_milp.col_idx[k1];
-            for k2 in (k1 + 1)..e {
-                let v = rel_milp.col_idx[k2];
+            for &v in &rel_milp.col_idx[(k1 + 1)..e] {
                 var_nbrs[u].push(v);
                 var_nbrs[v].push(u);
             }
@@ -2343,8 +2342,8 @@ fn lagrangian_block_dual_bound(
         let e = rel_milp.row_ptr[r + 1];
         if e > s + 1 {
             let root0 = find(&mut parent, rel_milp.col_idx[s]);
-            for k in (s + 1)..e {
-                let rk = find(&mut parent, rel_milp.col_idx[k]);
+            for &col in &rel_milp.col_idx[(s + 1)..e] {
+                let rk = find(&mut parent, col);
                 if rk != root0 {
                     parent[rk] = root0;
                 }

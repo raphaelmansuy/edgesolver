@@ -1563,9 +1563,8 @@ impl SymmetryGroup {
                     if ok {
                         let mut verify_rows: Vec<usize> = touched_r.clone();
                         for &u in &touched_v {
-                            for k in lp.col_ptr[u]..lp.col_ptr[u + 1] {
-                                verify_rows.push(lp.row_idx[k]);
-                            }
+                            verify_rows
+                                .extend_from_slice(&lp.row_idx[lp.col_ptr[u]..lp.col_ptr[u + 1]]);
                         }
                         verify_rows.sort_unstable();
                         verify_rows.dedup();

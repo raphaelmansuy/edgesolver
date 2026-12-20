@@ -36,8 +36,10 @@ fn read_f64_vec(r: &mut impl Read, len: usize) -> io::Result<Vec<f64>> {
     let mut raw = vec![0u8; len * 8];
     r.read_exact(&mut raw)?;
     Ok(raw
-        .chunks_exact(8)
-        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| f64::from_le_bytes(c))
         .collect())
 }
 
@@ -45,8 +47,10 @@ fn read_u32_vec(r: &mut impl Read, len: usize) -> io::Result<Vec<u32>> {
     let mut raw = vec![0u8; len * 4];
     r.read_exact(&mut raw)?;
     Ok(raw
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&c| u32::from_le_bytes(c))
         .collect())
 }
 

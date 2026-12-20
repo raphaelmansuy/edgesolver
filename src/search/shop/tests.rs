@@ -357,8 +357,8 @@ fn wide_order_decisions_across_word_boundaries() {
     for jobs in [33, 64, 65, 100, 129] {
         let mut shop = generate(&mut Rng(51), jobs, 1, false);
         let mut guide = Schedule::new(jobs);
-        for i in 0..jobs {
-            shop.tasks[i].duration = 1;
+        for (i, task) in shop.tasks.iter_mut().enumerate().take(jobs) {
+            task.duration = 1;
             if i > 0 {
                 guide.link(i - 1, i)
             }

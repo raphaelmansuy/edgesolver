@@ -718,22 +718,22 @@ fn rich_local_search(d: &RichVrpData, sol: &mut RichSol, pen_cap: f64, pen_tw: f
             );
 
             let mut best_mv: Option<(usize, usize, f64)> = None; // (k2, p2, delta)
-            for k2 in 0..k_cnt {
+            for (k2, r2) in sol.routes.iter().enumerate().take(k_cnt) {
                 if k2 == k1 {
                     continue;
                 }
                 let r2_old = veh_pen_cost(
                     k2,
-                    sol.routes[k2].dist,
-                    sol.routes[k2].load,
-                    sol.routes[k2].late,
-                    !sol.routes[k2].seq.is_empty(),
+                    r2.dist,
+                    r2.load,
+                    r2.late,
+                    !r2.seq.is_empty(),
                     d,
                     pen_cap,
                     pen_tw,
                 );
-                for p2 in 0..=sol.routes[k2].seq.len() {
-                    let (d2_ins, l2_ins, t2_ins) = sol.routes[k2].eval_insert(k2, p2, u, d);
+                for p2 in 0..=r2.seq.len() {
+                    let (d2_ins, l2_ins, t2_ins) = r2.eval_insert(k2, p2, u, d);
                     let r2_new = veh_pen_cost(k2, d2_ins, l2_ins, t2_ins, true, d, pen_cap, pen_tw);
                     let delta = (r1_rem_cost + r2_new) - (r1_old + r2_old);
                     if delta < -1e-6 && best_mv.is_none_or(|b| delta < b.2) {
@@ -797,33 +797,24 @@ fn rich_local_search(d: &RichVrpData, sol: &mut RichSol, pen_cap: f64, pen_tw: f
 
         // 3. Intra-Vehicle 2-opt!
         let mut did_2opt = false;
-        for k in 0..k_cnt {
-            let len = sol.routes[k].seq.len();
+        for (k, rk) in sol.routes.iter_mut().enumerate().take(k_cnt) {
+            let len = rk.seq.len();
             if len < 3 {
                 continue;
             }
-            let mut old_c = veh_pen_cost(
-                k,
-                sol.routes[k].dist,
-                sol.routes[k].load,
-                sol.routes[k].late,
-                true,
-                d,
-                pen_cap,
-                pen_tw,
-            );
+            let mut old_c = veh_pen_cost(k, rk.dist, rk.load, rk.late, true, d, pen_cap, pen_tw);
             for i in 0..len - 1 {
                 for j in i + 1..len {
-                    sol.routes[k].seq[i..=j].reverse();
-                    let (nd, nl, nt) = d.eval_vehicle_route(k, &sol.routes[k].seq);
+                    rk.seq[i..=j].reverse();
+                    let (nd, nl, nt) = d.eval_vehicle_route(k, &rk.seq);
                     let nc = veh_pen_cost(k, nd, nl, nt, true, d, pen_cap, pen_tw);
                     if nc < old_c - 1e-6 {
-                        sol.routes[k].refresh(k, d);
+                        rk.refresh(k, d);
                         old_c = nc;
                         improved = true;
                         did_2opt = true;
                     } else {
-                        sol.routes[k].seq[i..=j].reverse();
+                        rk.seq[i..=j].reverse();
                     }
                 }
             }
@@ -843,22 +834,22 @@ fn rich_local_search(d: &RichVrpData, sol: &mut RichSol, pen_cap: f64, pen_tw: f
             trial.routes[k1].refresh(k1, d);
             for c in displaced {
                 let mut best_ins: Option<(usize, usize, f64)> = None;
-                for k2 in 0..k_cnt {
+                for (k2, r2) in trial.routes.iter().enumerate().take(k_cnt) {
                     if k2 == k1 {
                         continue;
                     }
                     let old2 = veh_pen_cost(
                         k2,
-                        trial.routes[k2].dist,
-                        trial.routes[k2].load,
-                        trial.routes[k2].late,
-                        !trial.routes[k2].seq.is_empty(),
+                        r2.dist,
+                        r2.load,
+                        r2.late,
+                        !r2.seq.is_empty(),
                         d,
                         pen_cap,
                         pen_tw,
                     );
-                    for p2 in 0..=trial.routes[k2].seq.len() {
-                        let (nd, nl, nt) = trial.routes[k2].eval_insert(k2, p2, c, d);
+                    for p2 in 0..=r2.seq.len() {
+                        let (nd, nl, nt) = r2.eval_insert(k2, p2, c, d);
                         let delta = veh_pen_cost(k2, nd, nl, nt, true, d, pen_cap, pen_tw) - old2;
                         if best_ins.is_none_or(|b| delta < b.2) {
                             best_ins = Some((k2, p2, delta));
@@ -934,19 +925,19 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
     let mut sol = RichSol::from_seqs(seqs.clone(), &d);
     for c in order {
         let mut best_ins: Option<(usize, usize, f64)> = None;
-        for k in 0..k_cnt {
+        for (k, rk) in sol.routes.iter().enumerate().take(k_cnt) {
             let old_k = veh_pen_cost(
                 k,
-                sol.routes[k].dist,
-                sol.routes[k].load,
-                sol.routes[k].late,
-                !sol.routes[k].seq.is_empty(),
+                rk.dist,
+                rk.load,
+                rk.late,
+                !rk.seq.is_empty(),
                 &d,
                 pen_cap,
                 pen_tw,
             );
-            for pos in 0..=sol.routes[k].seq.len() {
-                let (nd, nl, nt) = sol.routes[k].eval_insert(k, pos, c, &d);
+            for pos in 0..=rk.seq.len() {
+                let (nd, nl, nt) = rk.eval_insert(k, pos, c, &d);
                 let delta = veh_pen_cost(k, nd, nl, nt, true, &d, pen_cap, pen_tw) - old_k;
                 if best_ins.is_none_or(|b| delta < b.2) {
                     best_ins = Some((k, pos, delta));
@@ -990,29 +981,29 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
             let (k, _) = trial.loc[c];
             trial.routes[k].seq.retain(|&v| v != c);
         }
-        for k in 0..k_cnt {
-            trial.routes[k].refresh(k, &d);
+        for (k, rk) in trial.routes.iter_mut().enumerate().take(k_cnt) {
+            rk.refresh(k, &d);
         }
         rng.shuffle(&mut removed);
         // Recreate with blink noise!
         for c in removed {
             let mut best_ins: Option<(usize, usize, f64)> = None;
-            for k in 0..k_cnt {
+            for (k, rk) in trial.routes.iter().enumerate().take(k_cnt) {
                 let old_k = veh_pen_cost(
                     k,
-                    trial.routes[k].dist,
-                    trial.routes[k].load,
-                    trial.routes[k].late,
-                    !trial.routes[k].seq.is_empty(),
+                    rk.dist,
+                    rk.load,
+                    rk.late,
+                    !rk.seq.is_empty(),
                     &d,
                     pen_cap,
                     pen_tw,
                 );
-                for pos in 0..=trial.routes[k].seq.len() {
+                for pos in 0..=rk.seq.len() {
                     if rng.unit() < 0.05 && best_ins.is_some() {
                         continue; // SISR blink!
                     }
-                    let (nd, nl, nt) = trial.routes[k].eval_insert(k, pos, c, &d);
+                    let (nd, nl, nt) = rk.eval_insert(k, pos, c, &d);
                     let delta = veh_pen_cost(k, nd, nl, nt, true, &d, pen_cap, pen_tw) - old_k;
                     if best_ins.is_none_or(|b| delta < b.2) {
                         best_ins = Some((k, pos, delta));

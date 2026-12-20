@@ -798,7 +798,7 @@ impl<'a> Engine<'a> {
             2 => 1.025,
             _ => 1.006,
         };
-        for (v, pair) in self.edges.chunks_exact(2).enumerate() {
+        for (v, pair) in self.edges.as_chunks::<2>().0.iter().enumerate() {
             let (i, j) = pair[0];
             self.phase[v] = 2 * v + usize::from(plan.finish[i] > plan.finish[j]);
         }

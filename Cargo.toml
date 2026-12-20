@@ -5,7 +5,6 @@ edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/raphaelmansuy/edgesolver"
-homepage = "https://github.com/raphaelmansuy/edgesolver"
 description = "Multi-paradigm CPU+GPU mathematical optimization engine in pure safe Rust (LP, MILP, VRP, CP/Scheduling, NLP, Global MINLP)"
 exclude = ["tmp/", ".vscode/", ".github/", "**/__pycache__/"]
 

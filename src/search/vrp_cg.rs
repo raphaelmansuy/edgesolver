@@ -1090,12 +1090,9 @@ fn price_bucket_graph_ng(
         let k_len = ng.nbrs[i].len();
         for m in 0..NG_MASKS {
             let mut bits = [0u64; 4];
-            for bit in 0..k_len {
-                if (m & (1 << bit)) != 0 {
-                    let nb = ng.nbrs[i][bit];
-                    if nb < n.min(256) {
-                        bits[nb >> 6] |= 1u64 << (nb & 63);
-                    }
+            for (bit, &nb) in ng.nbrs[i].iter().enumerate().take(k_len) {
+                if (m & (1 << bit)) != 0 && nb < n.min(256) {
+                    bits[nb >> 6] |= 1u64 << (nb & 63);
                 }
             }
             mask_bits[i * NG_MASKS + m] = bits;

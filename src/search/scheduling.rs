@@ -32,7 +32,12 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
                 return Ok(false);
             }
             used[l] = true;
-            for (j, pair) in n.args[m.lists[l].len()..].chunks_exact(2).enumerate() {
+            for (j, pair) in n.args[m.lists[l].len()..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 let Some(&i) = begin.get(&pair[0]) else {
                     return Ok(false);
                 };

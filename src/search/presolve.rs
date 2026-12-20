@@ -2214,8 +2214,7 @@ fn detect_symmetry_cuts(lp: &LinearProgram) -> Vec<LinearRow> {
         let mut ok_blocks = true;
         for &ld in leaders {
             let mut prs = Vec::new();
-            for p in lp.col_ptr[ld]..lp.col_ptr[ld + 1] {
-                let r = lp.row_idx[p];
+            for &r in &lp.row_idx[lp.col_ptr[ld]..lp.col_ptr[ld + 1]] {
                 if !shared_rows_of_0.contains(&r) {
                     prs.push(r);
                 }
