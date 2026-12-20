@@ -54,7 +54,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Verify zero-copy NumPy CSR & IIS bindings
+      - name: Verify NumPy CSR & IIS bindings
         run: |
           python3 -m pip install --upgrade pip numpy
           PYTHONPATH=python python3 - << 'EOF'
@@ -85,7 +85,15 @@ jobs:
               lc=np.array([2.5, -np.inf]),
               uc=np.array([np.inf, 1.5]),
           )
-          assert iis is not None
+          assert iis["verified_infeasible"], iis
+          ray = edgesolver.solve_csr([-1.], [0.], [np.inf], [0, 1], [0], [1.], [1.], [np.inf])
+          assert ray["status"] == "Unbounded" and ray["x"][0] >= 1, ray
+          for ptr, idx in [([0], [0]), ([0, 2], [0]), ([0, 1], [1]), ([0, 1], [2**32])]:
+              try:
+                  edgesolver.solve_csr([1.], [0.], [1.], ptr, idx, [1.], [0.], [1.])
+              except ValueError:
+                  continue
+              raise AssertionError("invalid CSR accepted")
           print("C-ABI + Python CSR & IIS verified:", res, iis)
           EOF
 

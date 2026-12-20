@@ -521,7 +521,12 @@ fn gap8_bound_bus_vipr_drat_lp_nl_ecosystem() {
     let cert = ViprCertificate::from_root_dual(&parsed_lp.lp, Some(sr.sol.x.clone()), sr.sol.y);
     cert.verify(&parsed_lp.lp, 1e-6)
         .expect("VIPR 1.0 independent verification MUST pass!");
-    assert!(cert.to_vipr_string().starts_with("VER 1.0"));
+    #[cfg(feature = "vipr")]
+    assert!(
+        cert.to_vipr_string(&parsed_lp.lp)
+            .unwrap()
+            .starts_with("VER 1.0")
+    );
 
     // 3. DRAT SAT/CDCL Independent RUP Verifier on UNSAT PHP(3->2) pigeonhole CNF!
     let drat = DratCertificate {

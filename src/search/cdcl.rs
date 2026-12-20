@@ -2183,18 +2183,21 @@ impl CdclSolver {
 
     /// Decode current satisfying assignment back to original integer vector `x[0..n_orig]`.
     fn decode_ints(&self) -> Vec<f64> {
+        self.decode_i64().into_iter().map(|v| v as f64).collect()
+    }
+    fn decode_i64(&self) -> Vec<i64> {
         self.int_encs
             .iter()
             .map(|enc| {
                 if enc.eq_var.is_empty() {
-                    return enc.cur_lo(&self.assigns) as f64;
+                    return enc.cur_lo(&self.assigns);
                 }
                 for (k, &v) in enc.eq_var.iter().enumerate() {
                     if self.assigns[v] == TRUE {
-                        return (enc.lo + k as i64) as f64;
+                        return enc.lo + k as i64;
                     }
                 }
-                enc.lo as f64
+                enc.lo
             })
             .collect()
     }
@@ -3533,6 +3536,124 @@ pub struct CpSolution {
     pub drat_clauses: Vec<Vec<i32>>,
 }
 
+impl CpModel {
+    /// Replay a candidate independently of the SAT encoding before it can
+    /// tighten a shared cutoff. Assumes well-formed variable indices.
+    pub fn accepts(&self, x: &[i64]) -> bool {
+        use CpConstraint::*;
+        if x.len() != self.lo.len()
+            || x.iter()
+                .enumerate()
+                .any(|(j, v)| *v < self.lo[j] || *v > self.hi[j])
+        {
+            return false;
+        }
+        let val = |j: usize| i128::from(x[j]);
+        let linear = |terms: &[(usize, i64)], rhs: i64| {
+            terms
+                .iter()
+                .try_fold(0i128, |sum, &(j, a)| {
+                    sum.checked_add(val(j) * i128::from(a))
+                })
+                .is_some_and(|s| s <= i128::from(rhs))
+        };
+        let index = |j: usize| usize::try_from(x[j]).ok()?.checked_sub(1);
+        self.constraints.iter().all(|con| match con {
+            LinearLe(t, r) => linear(t, *r),
+            DiffLe(u, v, c) => val(*u) - val(*v) <= i128::from(*c),
+            Ne(u, v) => x[*u] != x[*v],
+            AllDifferent(vs) => {
+                let mut seen = std::collections::HashSet::with_capacity(vs.len());
+                vs.iter().all(|&j| seen.insert(x[j]))
+            }
+            Cumulative {
+                starts,
+                durs,
+                dems,
+                cap,
+            } => {
+                // Half-open intervals. Aggregate coincident events first.
+                let mut events = std::collections::BTreeMap::<i128, i128>::new();
+                for ((&j, &d), &load) in starts.iter().zip(durs).zip(dems) {
+                    *events.entry(val(j)).or_default() += i128::from(load);
+                    *events.entry(val(j) + i128::from(d)).or_default() -= i128::from(load);
+                }
+                let mut load = 0;
+                events.values().all(|delta| {
+                    load += delta;
+                    load <= i128::from(*cap)
+                })
+            }
+            Disjunctive { starts, durs } => {
+                let mut tasks: Vec<_> = starts
+                    .iter()
+                    .zip(durs)
+                    .filter(|(_, d)| **d > 0)
+                    .map(|(&v, &d)| (val(v), val(v) + i128::from(d)))
+                    .collect();
+                tasks.sort_unstable();
+                tasks.windows(2).all(|p| p[0].1 <= p[1].0)
+            }
+            BoolClause(pos, neg) => {
+                pos.iter().any(|&j| x[j] == 1) || neg.iter().any(|&j| x[j] == 0)
+            }
+            ReifLinearLe(b, t, r) => x[*b] == 0 || (x[*b] == 1 && linear(t, *r)),
+            Circuit(vs) => {
+                let base = vs.iter().map(|&j| self.lo[j]).min().unwrap_or(1);
+                let mut seen = vec![false; vs.len()];
+                let mut at = 0;
+                for _ in vs {
+                    if at >= vs.len() || seen[at] {
+                        return false;
+                    }
+                    seen[at] = true;
+                    let Ok(next) = usize::try_from(val(vs[at]) - i128::from(base)) else {
+                        return false;
+                    };
+                    at = next;
+                }
+                at == 0
+            }
+            Element(i, t, r) => index(*i).and_then(|k| t.get(k)) == Some(&x[*r]),
+            VarElement(i, t, r) => index(*i)
+                .and_then(|k| t.get(k))
+                .is_some_and(|&j| x[j] == x[*r]),
+            Table(vs, rows) => rows
+                .iter()
+                .any(|row| vs.iter().map(|&j| x[j]).eq(row.iter().copied())),
+            IntTimes(a, b, r) => val(*a) * val(*b) == val(*r),
+            SetIn(v, allowed) => allowed.contains(&x[*v]),
+            Diffn { x: xs, y, dx, dy } => {
+                let before = |i: usize, j: usize| {
+                    val(xs[i]) + i128::from(dx[i]) <= val(xs[j])
+                        || val(y[i]) + i128::from(dy[i]) <= val(y[j])
+                };
+                (0..xs.len()).all(|i| (0..i).all(|j| before(i, j) || before(j, i)))
+            }
+            LexLessEq(a, b) => a.iter().map(|&j| x[j]).le(b.iter().map(|&j| x[j])),
+            CountEq(vs, t, r) => vs.iter().filter(|&&j| x[j] == *t).count() as i64 == x[*r],
+            Regular {
+                vars,
+                states,
+                symbols,
+                transitions,
+                init,
+                accept,
+            } => {
+                let mut state = *init;
+                for &j in vars {
+                    let Some(s) = index(j) else { return false };
+                    if s >= *symbols || state == 0 || state > *states {
+                        return false;
+                    }
+                    state = transitions[(state - 1) * symbols + s];
+                }
+                state != 0 && accept.contains(&state)
+            }
+        })
+    }
+}
+
 /// Solve a standalone Constraint Programming model (`CpModel`) with:
 /// - **Lazy On-Demand Order Literals** for huge domains (`span > 256`, including `[0, 10^9]`!)
 /// - **Hall-Interval `AllDifferent`**, **Time-Table + Energetic `Cumulative`**, **Difference Logic**,
@@ -4237,12 +4358,13 @@ fn solve_cp_model_with_bus(
     loop {
         match solver.solve_with_bus(deadline, shared_bus) {
             Some(true) => {
-                let mut vals: Vec<i64> = solver
-                    .decode_ints()
-                    .into_iter()
-                    .map(|v| v.round() as i64)
-                    .collect();
+                let mut vals = solver.decode_i64();
                 vals.truncate(n);
+                if !model.accepts(&vals) {
+                    // A faulty decoding or an incomplete propagation cannot
+                    // justify a cutoff or an infeasibility claim.
+                    break;
+                }
                 let obj = eval_obj(&vals);
                 // Happens-Before Invariant for Concurrent Clause Sharing:
                 // Publish EVERY improving incumbent to `shared_bus` BEFORE tightening the internal
@@ -4344,6 +4466,76 @@ fn solve_cp_model_with_bus(
     }
 }
 
+/// Difference inequalities are closed under componentwise min and max.
+/// Starting at the box endpoints, each projection preserves all solutions.
+/// A feasible endpoint therefore optimizes any single coordinate. Leave
+/// mixed constraints, proof logging and large unfinished closures to LCG.
+fn solve_differences(model: &CpModel, limit: Option<std::time::Duration>) -> Option<CpSolution> {
+    let start = Instant::now();
+    let (j, maximize) = match model.objective {
+        CpObjective::MinimizeVar(j) => (j, false),
+        CpObjective::MaximizeVar(j) => (j, true),
+        _ => return None,
+    };
+    let (mut lo, mut hi) = (model.lo.clone(), model.hi.clone());
+    let mut edges = Vec::new();
+    for row in &model.constraints {
+        match row {
+            CpConstraint::DiffLe(u, v, c) => edges.push((*u, *v, i128::from(*c))),
+            CpConstraint::LinearLe(t, b) if t.len() == 1 => {
+                let (k, a) = t[0];
+                match a {
+                    1 => hi[k] = hi[k].min(*b),
+                    -1 => lo[k] = lo[k].max(b.checked_neg()?),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut sol = CpSolution {
+        status: Status::Infeasible,
+        values: vec![],
+        objective: None,
+        conflicts: 0,
+        sat_vars_allocated: 0,
+        drat_clauses: vec![],
+    };
+    if lo.iter().zip(&hi).any(|(l, h)| l > h) {
+        return Some(sol);
+    }
+    for _ in 0..=lo.len().min(64) {
+        if limit.is_some_and(|d| start.elapsed() >= d) {
+            return None;
+        }
+        let mut changed = false;
+        for &(u, v, c) in &edges {
+            if i128::from(lo[u]) > i128::from(hi[v]) + c {
+                return Some(sol);
+            }
+            let upper = i128::from(hi[u]).min(i128::from(hi[v]) + c) as i64;
+            let lower = i128::from(lo[v]).max(i128::from(lo[u]) - c) as i64;
+            changed |= upper != hi[u] || lower != lo[v];
+            hi[u] = upper;
+            lo[v] = lower;
+        }
+        if !changed {
+            break;
+        }
+        // A reverse-ordered chain otherwise advances only one edge per
+        // sweep. Alternate direction without building adjacency lists.
+        edges.reverse();
+    }
+    let values = if maximize { hi } else { lo };
+    if !model.accepts(&values) {
+        return None;
+    }
+    sol.status = Status::Optimal;
+    sol.objective = Some(values[j]);
+    sol.values = values;
+    Some(sol)
+}
+
 /// 8-Thread Heterogeneous CP-SAT + Parallel CP-LNS Portfolio (`solve_cp_portfolio`, OR-Tools CP-SAT architecture)
 /// coordinated over lock-free `BoundBus`:
 ///   - Worker 0: Exact Core CDCL + LCG (certifies global `Status::Optimal` / `Status::Infeasible`!)
@@ -4355,6 +4547,11 @@ pub fn solve_cp_portfolio(
     time_limit: Option<std::time::Duration>,
     threads: usize,
 ) -> CpSolution {
+    let start = Instant::now();
+    if let Some(sol) = solve_differences(model, time_limit) {
+        return sol;
+    }
+    let time_limit = time_limit.map(|d| d.saturating_sub(start.elapsed()));
     let n = model.lo.len();
     let max_w = std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -4371,8 +4568,28 @@ pub fn solve_cp_portfolio(
     let deadline = time_limit.map(|d| Instant::now() + d);
     let is_max = matches!(model.objective, CpObjective::MaximizeVar(_));
     let sign = if is_max { -1.0 } else { 1.0 };
-    // Relative gap tolerance `1e-6` guarantees exact integer optimality (`lb == ub`, NEVER a 50% gap)!
-    let bus = super::bound_bus::BoundBus::new(1e-6);
+    // Relative gaps can hide many integer objective values on large domains.
+    // The shared bus transports integers as f64. Fall back to i64 when this
+    // representation cannot distinguish adjacent values.
+    const LIMIT: i64 = (1_i64 << 53) - 1;
+    let too_wide = model
+        .lo
+        .iter()
+        .chain(&model.hi)
+        .any(|v| v.unsigned_abs() > LIMIT as u64);
+    let wide_obj = match &model.objective {
+        CpObjective::MinimizeLinear(terms, c0) => {
+            terms.iter().fold(i128::from(*c0).abs(), |acc, &(j, a)| {
+                let magnitude = model.lo[j].unsigned_abs().max(model.hi[j].unsigned_abs());
+                acc.saturating_add(i128::from(magnitude) * i128::from(a).abs())
+            }) > i128::from(LIMIT)
+        }
+        _ => false,
+    };
+    if too_wide || wide_obj {
+        return solve_cp_model(model, time_limit, false);
+    }
+    let bus = super::bound_bus::BoundBus::new(0.0);
     let exact_proven = std::sync::atomic::AtomicBool::new(false);
     let exact_infeas = std::sync::atomic::AtomicBool::new(false);
     let total_conflicts = std::sync::atomic::AtomicU64::new(0);
@@ -4525,7 +4742,7 @@ pub fn solve_cp_portfolio(
                             }
                             step = 1;
                         }
-                        Status::Unknown => {
+                        Status::Unknown | Status::Unbounded => {
                             if step > 1 {
                                 step = (step / 2).max(1);
                             } else {

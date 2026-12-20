@@ -7,7 +7,7 @@ repository = "https://github.com/raphaelmansuy/edgesolver"
 description = "Cross-Platform Vulkan/Metal/DX12 WebGPU HPR-LP 2.0 + Batched SpMM Accelerator for EdgeSolver"
 
 [dependencies]
-edgesolver = { path = "../.." }
+edgesolver = { path = "../..", default-features = false }
 wgpu = "24"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }

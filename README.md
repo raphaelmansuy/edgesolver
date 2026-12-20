@@ -447,6 +447,8 @@ EdgeSolver includes a built-in JSON-RPC 2.0 Language Server (`edgesolver --lsp`)
 
 ## Benchmark evidence · December 2026
 
+The [roadmap measurements](specs/55-measured-roadmap.md) compare native MILP, routing, scheduling and numerical changes with HiGHS, SCIP, CP-SAT, PyVRP and SLSQP. The [paired data and replay guide](specs/roadmap/) include regressions and verification limits.
+
 The [baseline report](specs/53-first-principles-assessment.md) records the revision, CPU, time budgets, external references and six failures found during replay. The [follow-up](specs/54-result-integrity-and-frontier.md) separates corrected results from the original measurements. [Raw data and commands](specs/assessment/) support recalculation.
 
 | Workload | Evidence and limits |

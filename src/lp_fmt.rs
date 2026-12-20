@@ -391,10 +391,22 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
     for (vid, v) in obj_terms {
         c[vid] += sign * v;
     }
-    let integer_obj = c
-        .iter()
-        .enumerate()
-        .all(|(j, &cj)| cj == 0.0 || (is_int[j] && (cj - cj.round()).abs() <= 1e-9));
+    if !obj_c0.is_finite()
+        || c.iter().any(|v| !v.is_finite())
+        || triplets.iter().any(|&(_, _, v)| !v.is_finite())
+        || lx
+            .iter()
+            .chain(&ux)
+            .chain(&lc)
+            .chain(&uc)
+            .any(|v| v.is_nan())
+    {
+        return Err("nonfinite LP coefficient or invalid bound".into());
+    }
+    let integer_obj = obj_c0.fract() == 0.
+        && c.iter()
+            .enumerate()
+            .all(|(j, &cj)| cj == 0.0 || (is_int[j] && cj.fract() == 0.));
     let lp = LinearProgram::from_triplets(
         n,
         m,

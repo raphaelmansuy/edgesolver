@@ -438,6 +438,7 @@ mod tests {
             );
             plan.evaluate(t).unwrap();
             let mut local = Local {
+                paths: None,
                 policy: Some(policy),
                 forbidden: vec![],
                 narrow: false,

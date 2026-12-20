@@ -367,7 +367,7 @@ pub(crate) fn cvrp_column_gen_bound(
     if !(3..=140).contains(&n) || cap_in <= 0 {
         return None;
     }
-    let deadline = Instant::now() + time_budget;
+    let deadline = Instant::now().checked_add(time_budget)?;
     let stride = n + 1;
     let edge = |i: usize, j: usize| -> f64 { cost_mat[i * stride + j] as f64 };
 
@@ -1664,13 +1664,66 @@ fn try_rcaf_and_route_enumeration(
     (new_lb, new_primal, dead_arcs)
 }
 
-/// Exact Branch-Price-and-Cut (BPC) CVRP Certified Bound & Optimality Prover:
-/// Combines Baldacci–Mingozzi–Roberti (2011) exact ng-route pricing + Lysgaard–Letchford–Eglese
-/// Rounded Capacity Cuts (RCCs) + Best-First Undirected Edge Branching (`forbid {u,v}` vs `force {u,v}`)
-/// with 100%-sound Dinkelbach–Farley dual certification at every BPC tree node!
-///
-/// Returns `(certified_global_lb, best_ub, bpc_nodes_explored)`. When `certified_global_lb == best_ub`,
-/// exact `0.00%` global optimality is mathematically proven!
+/// Small CVRP oracle. First solve the shortest depot path through each
+/// feasible set, then partition by the route containing the first customer.
+/// This also handles directed costs and needs no incumbent or seed routes.
+fn exact_partition(
+    cost: &[i32],
+    dem: &[i32],
+    cap: i32,
+    deadline: Instant,
+) -> Option<(u32, u32, u64)> {
+    let n = dem.len();
+    let edge = |i: usize, j: usize| i64::from(cost[i * (n + 1) + j]);
+    const INF: i64 = i64::MAX / 4;
+    let count = 1usize << n;
+    let mut path = vec![INF; n * count];
+    let mut tour = vec![INF; count];
+    let mut load = vec![0i64; count];
+    let mut best = vec![INF; count];
+    best[0] = 0;
+    for s in 1..count {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let first = s.trailing_zeros() as usize;
+        load[s] = load[s & (s - 1)] + i64::from(dem[first]);
+        if load[s] <= i64::from(cap) {
+            let mut ends = s;
+            while ends != 0 {
+                let j = ends.trailing_zeros() as usize;
+                ends &= ends - 1;
+                let prev = s ^ (1 << j);
+                let mut v = if prev == 0 { edge(n, j) } else { INF };
+                let mut rest = prev;
+                while rest != 0 {
+                    let i = rest.trailing_zeros() as usize;
+                    rest &= rest - 1;
+                    v = v.min(path[prev * n + i] + edge(i, j));
+                }
+                path[s * n + j] = v;
+                tour[s] = tour[s].min(v + edge(j, n));
+            }
+        }
+        let free = s & (s - 1);
+        let mut other = free;
+        loop {
+            best[s] = best[s].min(tour[s ^ other] + best[other]);
+            if other == 0 {
+                break;
+            }
+            other = (other - 1) & free;
+        }
+    }
+    let opt = u32::try_from(best[count - 1]).ok()?;
+    Some((opt, opt, 1))
+}
+
+/// Returns (lower bound, upper bound, explored nodes) for distance-only CVRP.
+/// At most 13 customers use exact subset partitioning and ignore the cutoff.
+/// For larger symmetric instances the caller must supply a feasible upper
+/// bound. Branch-and-price uses that value to prune nodes. Its bounds are
+/// conditional on this precondition and numerical pricing tolerances.
 #[allow(clippy::too_many_arguments)]
 pub fn cvrp_bpc_exact_bound(
     n: usize,
@@ -1688,7 +1741,7 @@ pub fn cvrp_bpc_exact_bound(
         return None;
     }
     let mut ub = ub_in;
-    let deadline = Instant::now() + time_budget;
+    let deadline = Instant::now().checked_add(time_budget)?;
     let stride = n + 1;
 
     let mut raw_dem = Vec::with_capacity(n);
@@ -1697,6 +1750,22 @@ pub fn cvrp_bpc_exact_bound(
             return None;
         }
         raw_dem.push(d as usize);
+    }
+    if demand_in.len() != n || cost_mat.len() != stride * stride || cost_mat.iter().any(|&v| v < 0)
+    {
+        return None;
+    }
+    if n <= 13 {
+        return exact_partition(cost_mat, demand_in, cap_in, deadline);
+    }
+    // Undirected branching and i32 edge sums require symmetric, bounded costs.
+    if cost_mat
+        .iter()
+        .enumerate()
+        .any(|(k, &v)| v > i32::MAX / 2 || v != cost_mat[(k % stride) * stride + k / stride])
+        || seed_routes.iter().flatten().any(|&i| i >= n)
+    {
+        return None;
     }
     let (dem, cap) = bucket_scale_demands(&raw_dem, cap_in as usize);
     let use_bucket_graph = cap > 260;
@@ -1750,6 +1819,11 @@ pub fn cvrp_bpc_exact_bound(
         }
         let mut sorted = rt.clone();
         sorted.sort_unstable();
+        if sorted.windows(2).any(|w| w[0] == w[1])
+            || sorted.iter().map(|&j| i64::from(demand_in[j])).sum::<i64>() > i64::from(cap_in)
+        {
+            return None;
+        }
         let visits: Vec<(usize, f64)> = sorted.into_iter().map(|v| (v, 1.0)).collect();
         push_global(
             Column {
@@ -2834,7 +2908,7 @@ pub fn cvrp_bpc_with_hgs_triad(
     }
 
     // Phase 2: Concurrent Triad (`BoundBus` 3.0 coordinating HGS-SISR primal & Exact BPC dual)!
-    let bus = super::bound_bus::BoundBus::new(0.5);
+    let bus = super::bound_bus::BoundBus::new(0.0);
     bus.publish_primal(ub0 as f64, Vec::new());
     let mut best_routes = hgs0.routes;
     let (bpc_res, hgs_res) = std::thread::scope(|scope| {
@@ -2869,7 +2943,10 @@ pub fn cvrp_bpc_with_hgs_triad(
         (h_bpc.join().unwrap(), h_hgs.join().unwrap())
     });
 
-    let (lb, mut final_ub, nodes) = bpc_res?;
+    // The BPC API only returns a scalar upper bound. Keep the cost and
+    // its route witness together until BPC can also return its routes.
+    let (lb, _, nodes) = bpc_res?;
+    let mut final_ub = ub0;
     if let Some(h_rts) = hgs_res {
         let (h_cost, _) = route_int_cost(&h_rts);
         if h_cost < final_ub {
@@ -2877,7 +2954,7 @@ pub fn cvrp_bpc_with_hgs_triad(
             best_routes = h_rts;
         }
     }
-    Some((lb.min(final_ub), final_ub, nodes, best_routes))
+    (lb <= final_ub).then_some((lb, final_ub, nodes, best_routes))
 }
 
 /// Exact Baldacci-Mingozzi-Roberti (2011) ng-route DP pricing with exact subset-mask dominance!

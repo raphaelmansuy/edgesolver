@@ -1385,7 +1385,7 @@ pub(super) fn dispatch_routing(run: &mut Run<'_>) -> Result<Option<&'static str>
 /// Extract integer symmetric CVRP `(n, cost_mat, demands, cap)` for concurrent `BoundBus` Exact BPC!
 pub(super) fn extract_bpc_cvrp(m: &Model) -> Option<(usize, Vec<i32>, Vec<i32>, i32)> {
     let d = VrpData::recognize(m)?;
-    if d.has_tw || d.n < 3 || d.n > 65 || d.cap <= 0.0 || d.cap.fract() != 0.0 {
+    if d.fleet_first || d.has_tw || d.n < 3 || d.n > 65 || d.cap <= 0.0 || d.cap.fract() != 0.0 {
         return None;
     }
     let stride = d.n + 1;

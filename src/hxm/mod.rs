@@ -408,6 +408,21 @@ impl Template {
                 _ => opts.iterations = n,
             }
         }
+        // A timed job shop can exhaust the generic probe default in a few
+        // milliseconds, before the first repair or proof phase. Preserve
+        // explicit work caps and fixed-work reproducibility.
+        if globals.contains_key("hxTimeLimit")
+            && !c.env.contains_key("hxIterationLimit")
+            && !c.m.intervals.is_empty()
+            && !c.m.lists.is_empty()
+            && c.m.routes.is_empty()
+        {
+            opts.iterations = opts
+                .time_limit
+                .map_or(0, |t| t.as_secs())
+                .saturating_mul(5_000_000)
+                .max(opts.iterations);
+        }
         Ok(Script {
             c,
             options: opts,

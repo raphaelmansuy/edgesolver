@@ -6,7 +6,7 @@ use crate::{
     search::{
         Status,
         lp::{LinearProgram, make_deadline},
-        mip::solve_mip,
+        mip::{default_method, solve_profiled},
     },
 };
 use serde::Serialize;
@@ -37,6 +37,9 @@ pub struct MpsSolution {
     pub nodes: u64,
     pub lp_iters: u64,
     pub fj_moves: u64,
+    /// Sparse recession direction, paired with a feasible point in decisions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unbounded_ray: Option<BTreeMap<String, f64>>,
     pub decisions: BTreeMap<String, f64>,
 }
 
@@ -64,6 +67,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
     let mut maximize = false;
     let mut sec = Sec::None;
 
+    let mut obj_rhs = 0.0;
     let mut obj_row: Option<String> = None;
     let mut row_map: HashMap<String, usize> = HashMap::new();
     let mut row_kind: Vec<RowKind> = Vec::new();
@@ -208,6 +212,9 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     let val: f64 = tokens[k + 1].parse().map_err(|_| {
                         format!("MPS line {}: invalid float {}", line_no + 1, tokens[k + 1])
                     })?;
+                    if !val.is_finite() {
+                        return Err(format!("MPS line {}: nonfinite coefficient", line_no + 1));
+                    }
                     if obj_row.as_deref() == Some(rname) {
                         col_obj[j] += val;
                     } else if let Some(&r) = row_map.get(rname) {
@@ -240,7 +247,12 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     let val: f64 = tokens[k + 1].parse().map_err(|_| {
                         format!("MPS line {}: invalid RHS {}", line_no + 1, tokens[k + 1])
                     })?;
-                    if let Some(&r) = row_map.get(rname) {
+                    if !val.is_finite() {
+                        return Err(format!("MPS line {}: nonfinite coefficient", line_no + 1));
+                    }
+                    if obj_row.as_deref() == Some(rname) {
+                        obj_rhs = val;
+                    } else if let Some(&r) = row_map.get(rname) {
                         rhs[r] = val;
                     }
                     k += 2;
@@ -269,6 +281,9 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     let val: f64 = tokens[k + 1].parse().map_err(|_| {
                         format!("MPS line {}: invalid RANGE {}", line_no + 1, tokens[k + 1])
                     })?;
+                    if !val.is_finite() {
+                        return Err(format!("MPS line {}: nonfinite coefficient", line_no + 1));
+                    }
                     if let Some(&r) = row_map.get(rname) {
                         ranges[r] = Some(val);
                     }
@@ -417,9 +432,26 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
 
     let sign = if maximize { -1.0 } else { 1.0 };
     let c: Vec<f64> = col_obj.iter().map(|&v| sign * v).collect();
-    let integer_obj = (0..n).all(|j| c[j] == 0.0 || (col_int[j] && c[j].fract() == 0.0));
-    let lp =
-        LinearProgram::from_triplets(n, m, 0.0, c, lx, ux, lc, uc, col_int, col_names, triplets);
+    let integer_obj =
+        obj_rhs.fract() == 0. && (0..n).all(|j| c[j] == 0.0 || (col_int[j] && c[j].fract() == 0.0));
+    let lp = LinearProgram::from_triplets(
+        n,
+        m,
+        -sign * obj_rhs,
+        c,
+        lx,
+        ux,
+        lc,
+        uc,
+        col_int,
+        col_names,
+        triplets,
+    );
+    if lp.c.iter().chain(&lp.row_val).any(|v| !v.is_finite())
+        || lp.lx.iter().chain(&lp.ux).any(|v| v.is_nan())
+    {
+        return Err("nonfinite MPS coefficient or invalid bound".into());
+    }
     Ok(ParsedMps {
         name,
         maximize,
@@ -431,7 +463,13 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
 /// Solve a parsed MPS LP/MILP and return structured JSON-ready output.
 pub fn solve(parsed: &ParsedMps, seed: u64, time_limit: Option<Duration>) -> MpsSolution {
     let deadline = make_deadline(time_limit);
-    let res = solve_mip(&parsed.lp, parsed.integer_obj, seed, deadline, 2_000_000);
+    let (res, method) = solve_profiled(&parsed.lp, parsed.integer_obj, seed, deadline, 2_000_000);
+    let mut result = format_result(parsed, res);
+    result.method = method;
+    result
+}
+
+pub fn format_result(parsed: &ParsedMps, res: crate::mip::MipResult) -> MpsSolution {
     let sign = if parsed.maximize { -1.0 } else { 1.0 };
     let has_incumbent = matches!(res.status, Status::Optimal | Status::Feasible);
     let objective = has_incumbent.then_some(sign * res.primal_obj);
@@ -454,16 +492,18 @@ pub fn solve(parsed: &ParsedMps, seed: u64, time_limit: Option<Duration>) -> Mps
         dual_bound,
         gap,
         violation: res.violation,
-        method: if parsed.lp.is_int.iter().any(|&b| b) {
-            "rpdhg-mip"
-        } else {
-            "rpdhg-lp"
-        },
+        method: default_method(&parsed.lp),
         vars: parsed.lp.num_vars,
         constraints: parsed.lp.num_cons,
         nodes: res.nodes,
         lp_iters: res.lp_iters,
         fj_moves: res.fj_moves,
+        unbounded_ray: if res.status == Status::Unbounded {
+            crate::mip::improving_axis(&parsed.lp)
+                .map(|(j, d)| BTreeMap::from([(parsed.lp.var_names[j].clone(), d)]))
+        } else {
+            None
+        },
         decisions,
     }
 }

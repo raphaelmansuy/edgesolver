@@ -1,0 +1,19 @@
+[GAP 2 FJSP-SDST] ops= 100000 | init=57242 -> best=52094 (-8.99%) | lb=44481 | passes=233 reroutes=11883 swaps=109059 | verified=true | 1.85s
+[GAP 2 FJSP-SDST] ops=1000000 | init=117278 -> best=109988 (-6.22%) | lb=88971 | passes=100 reroutes=312989 swaps=2954239 | verified=true | 10.04s
+[GAP 6 MEGA-CVRP] stops=10000 | init=771997.1 -> best=620329.6 (-19.65%) | routes=670 | moves=45170 | verified=true | 2.00s
+[GAP 6 MEGA-CVRP] stops=30000 | init=2308478.1 -> best=1755202.7 (-23.97%) | routes=2002 | moves=250832 | verified=true | 5.00s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n32-k5.vrp  | n=31 | LB= 784 / BKS= 784 | gap= 0.00% | nodes=  1 | 0.10s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n33-k5.vrp  | n=32 | LB= 661 / BKS= 661 | gap= 0.00% | nodes=  1 | 0.07s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n34-k5.vrp  | n=33 | LB= 778 / BKS= 778 | gap= 0.00% | nodes=  3 | 0.64s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n36-k5.vrp  | n=35 | LB= 798 / BKS= 799 | gap= 0.13% | nodes= 70 | 6.00s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n37-k5.vrp  | n=36 | LB= 669 / BKS= 669 | gap= 0.00% | nodes=  7 | 0.81s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n38-k5.vrp  | n=37 | LB= 723 / BKS= 730 | gap= 0.96% | nodes= 35 | 6.00s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n39-k5.vrp  | n=38 | LB= 812 / BKS= 822 | gap= 1.22% | nodes= 61 | 6.01s
+[GAP 6 CVRPLIB-BPC] tmp/vendor/A-n45-k6.vrp  | n=44 | LB= 940 / BKS= 944 | gap= 0.42% | nodes= 41 | 4.50s
+[GAP 4 2D-PDE LDL^T]  30x30  (n=  900) | L_nnz=   9454 (10.5x n) | sym=0.001s fac=0.000s | err=6.22e-15
+[GAP 4 2D-PDE LDL^T]  60x60  (n= 3600) | L_nnz=  55077 (15.3x n) | sym=0.004s fac=0.001s | err=1.33e-14
+[GAP 4 2D-PDE LDL^T] 100x100 (n=10000) | L_nnz= 191856 (19.2x n) | sym=0.013s fac=0.003s | err=1.33e-14
+[TEMPLATE-BLOCK 100k AC-OPF] forward=1.76 ms | forward+exact_reverse_AD=4.64 ms (56.9M trig-lanes/s)
+[4-COL SUPERNODE 3D-PDE 16^3] n=4096 L_nnz=315565 | sym=12.3 ms | fac=11.3 ms | err=1.24e-14
+[BANDIT-SISR MEGA-CVRP] stops=10000 | init=771997.1 -> best=620236.6 (-19.66%) | routes=670 | moves=45186 | verified=true | 2.00s
+[BANDIT-SISR MEGA-CVRP] stops=30000 | init=2308478.1 -> best=1758557.7 (-23.82%) | routes=2003 | moves=249232 | verified=true | 4.00s

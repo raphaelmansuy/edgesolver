@@ -145,6 +145,9 @@ pub(crate) fn try_batch_spmm_gpu(
         for (i, slot) in y_b.iter_mut().enumerate() {
             let off = (b * m + i) * 8;
             let raw = f64::from_le_bytes(out_bytes[off..off + 8].try_into().ok()?);
+            if !raw.is_finite() {
+                return None;
+            }
             *slot = if lp.lc[i].is_finite() && lp.uc[i].is_finite() {
                 raw
             } else if lp.lc[i].is_finite() {
@@ -252,6 +255,10 @@ pub(super) fn try_solve_lp_gpu(
         off += 8;
     }
 
+    if x.iter().chain(&y).any(|v| !v.is_finite()) {
+        return None;
+    }
+
     // Mixed-Precision GPU (f32) -> CPU (f64) Polishing:
     // Accept GPU solution once relative primal & duality residuals are small (`<= 2e-3`),
     // then run a tiny CPU f64 warm-started rPDHG polish (<= 60 iters) to snap f32 noise to f64!
@@ -282,21 +289,13 @@ pub(super) fn try_solve_lp_gpu(
         }
     }
     let safe_dual = lp.safe_dual_bound(&y, lx, ux);
-    let mut rel_viol = max_viol / (1.0 + max_rhs);
+    let rel_viol = max_viol / (1.0 + max_rhs);
     let rel_gap = (primal_obj - safe_dual).abs() / (1.0 + primal_obj.abs() + safe_dual.abs());
 
     if status_code == 2 {
-        return Some(LpSolution {
-            status: LpStatus::Infeasible,
-            x,
-            y,
-            primal_obj: f64::INFINITY,
-            dual_obj: f64::INFINITY,
-            safe_dual_bound: f64::INFINITY,
-            primal_res: f64::INFINITY,
-            dual_res: 0.0,
-            iterations: iters,
-        });
+        // The IPC response carries no independently checked Farkas ray.
+        // A device status alone cannot justify pruning a node.
+        return None;
     }
     if !(safe_dual.is_finite() && rel_viol <= 5e-3 && rel_gap <= 5e-3) {
         return None;
@@ -309,7 +308,6 @@ pub(super) fn try_solve_lp_gpu(
             x = polished.x;
             y = polished.y;
             max_viol = polished.primal_res;
-            rel_viol = max_viol / (1.0 + max_rhs);
         }
     }
 
@@ -351,7 +349,6 @@ pub(super) fn try_solve_lp_gpu(
                 max_viol = max_viol.max(ax - lp.uc[i]);
             }
         }
-        rel_viol = max_viol / (1.0 + max_rhs);
     }
 
     let primal_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
@@ -359,7 +356,7 @@ pub(super) fn try_solve_lp_gpu(
     let rel_gap = (primal_obj - safe_dual).abs() / (1.0 + primal_obj.abs() + safe_dual.abs());
 
     let gpu_sol = LpSolution {
-        status: if rel_viol <= tol * 10.0 && rel_gap <= 1e-3 {
+        status: if max_viol <= tol && rel_gap <= tol {
             LpStatus::Optimal
         } else {
             LpStatus::IterationLimit

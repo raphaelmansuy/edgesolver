@@ -604,6 +604,12 @@ impl SymbolicLdl {
         let (p_cm, ip_cm) = rcm_ordering(n, &sym_adj, dual_start);
         let mut best = symbolic_with_perm(n, &sym_adj, p_cm, ip_cm, max_l_nnz, true);
 
+        // Each undirected edge already needs one slot in the strict lower
+        // triangle. No other ordering can improve on a fill-free factor.
+        let edges = sym_adj.iter().map(Vec::len).sum::<usize>() / 2;
+        if best.as_ref().is_some_and(|s| s.l_nnz == edges) {
+            return best;
+        }
         let amd_cap = best.as_ref().map_or(max_l_nnz, |s| s.l_nnz);
         let (p_amd, ip_amd) = quotient_amd_ordering(n, &sym_adj, dual_start);
         if let Some(cand) = symbolic_with_perm(n, &sym_adj, p_amd, ip_amd, amd_cap, true)
@@ -612,7 +618,7 @@ impl SymbolicLdl {
             best = Some(cand);
         }
 
-        if n >= 256 {
+        if n >= 256 && best.as_ref().is_none_or(|s| s.l_nnz > edges) {
             let nd_cap = best.as_ref().map_or(max_l_nnz, |s| s.l_nnz);
             let (p_nd, ip_nd) = nested_dissection_ordering(n, &sym_adj, dual_start);
             if let Some(cand) = symbolic_with_perm(n, &sym_adj, p_nd, ip_nd, nd_cap, true)
@@ -1765,5 +1771,89 @@ mod tests {
         );
         let num_g = sym_g.factorize(&gent, None, 1e-13).unwrap();
         assert_eq!(num_g.n_pos, n);
+    }
+}
+
+/// Shared workspace for the regularized normal equations and indefinite KKT
+/// systems. Reuse the factors for at most one correction per right-hand side.
+#[derive(Default)]
+pub(crate) struct Refinement {
+    residual: Vec<f64>,
+    trial: Vec<f64>,
+}
+
+impl Refinement {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn solve(
+        &mut self,
+        sym: &SymbolicLdl,
+        num: &NumericLdl,
+        entries: &[(usize, usize, f64)],
+        diag: &[f64],
+        rhs: &[f64],
+        out: &mut [f64],
+        work: &mut [f64],
+    ) {
+        sym.solve(num, rhs, out, work);
+        let norm = |v: &[f64]| {
+            v.iter().fold(0f64, |a, &b| {
+                if b.is_finite() {
+                    a.max(b.abs())
+                } else {
+                    f64::INFINITY
+                }
+            })
+        };
+        let residual = |x: &[f64], r: &mut [f64]| {
+            for i in 0..rhs.len() {
+                r[i] = (-diag[i]).mul_add(x[i], rhs[i]);
+            }
+            for &(i, j, v) in entries {
+                r[i] = (-v).mul_add(x[j], r[i]);
+                if i != j {
+                    r[j] = (-v).mul_add(x[i], r[j]);
+                }
+            }
+            norm(r)
+        };
+        self.residual.resize(rhs.len(), 0.);
+        let err = residual(out, &mut self.residual);
+        if !err.is_finite() || err <= 1e-10 * (1. + norm(rhs)) {
+            return;
+        }
+        self.trial.resize(rhs.len(), 0.);
+        sym.solve(num, &self.residual, &mut self.trial, work);
+        for (x, &y) in self.trial.iter_mut().zip(out.iter()) {
+            *x += y;
+        }
+        if self.trial.iter().all(|x| x.is_finite())
+            && residual(&self.trial, &mut self.residual) < err
+        {
+            out.copy_from_slice(&self.trial);
+        }
+    }
+}
+
+#[test]
+fn refinement_accepts_only_smaller_residuals() {
+    let sym = SymbolicLdl::analyze(1, &[(0, 0)], 10, true, None).unwrap();
+    let mut refinement = Refinement::default();
+    for d in [1.01, 0.25] {
+        let num = sym.factorize(&[(0, 0, d)], None, 1e-14).unwrap();
+        let mut x = [0.];
+        refinement.solve(
+            &sym,
+            &num,
+            &[(0, 0, 0.75)],
+            &[0.25],
+            &[1.],
+            &mut x,
+            &mut [0.],
+        );
+        if d > 1. {
+            assert!((x[0] - 1.).abs() < 1e-4);
+        } else {
+            assert_eq!(x, [4.]);
+        }
     }
 }

@@ -290,6 +290,59 @@ struct FactorableModel {
     nl_ops: Vec<NlOp>,
 }
 
+/// Spend the limited OBBT probes on variables with the most potential
+/// envelope error. These scores only order probes, never tighten bounds.
+fn obbt_candidates(n: usize, ops: &[NlOp], lx: &[f64], ux: &[f64]) -> Vec<usize> {
+    let width = |j: usize| (ux[j] - lx[j]).clamp(0., 1e100);
+    let mut scores = vec![0.; n];
+    for op in ops {
+        use NlOp::*;
+        let (u, v, err) = match *op {
+            Bilinear { u, v, .. } | Ratio { w: u, v, .. } => (u, v, width(u) * width(v) * 0.25),
+            Square { u, .. } => (u, u, width(u).powi(2) * 0.25),
+            Pow { w, u, .. }
+            | Cube { w, u }
+            | EvenPow { w, u, .. }
+            | Sqrt { w, u }
+            | Exp { w, u }
+            | Log { w, u }
+            | Sin { w, u }
+            | Cos { w, u } => (u, u, width(w)),
+        };
+        if u < n {
+            scores[u] += err;
+        }
+        if v < n && u != v {
+            scores[v] += err;
+        }
+    }
+    let mut ids: Vec<_> = (0..n).filter(|&i| width(i) > 1e-5).collect();
+    if ids.len() > 48 {
+        ids.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        ids.truncate(48);
+    }
+    ids
+}
+
+#[test]
+fn obbt_prioritizes_wide_products_over_input_order() {
+    let mut hi = [1.; 53];
+    hi[50] = 80.;
+    hi[51] = 40.;
+    let ids = obbt_candidates(
+        52,
+        &[NlOp::Bilinear {
+            w: 52,
+            u: 50,
+            v: 51,
+        }],
+        &[0.; 53],
+        &hi,
+    );
+    assert_eq!(ids.len(), 48);
+    assert_eq!(&ids[..2], &[50, 51]);
+}
+
 impl FactorableModel {
     fn extract(m: &Model) -> Option<Self> {
         if m.vars.is_empty()
@@ -3259,10 +3312,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
             );
             let obbt_base = rel_lp.with_extra_rows(&[cutoff_row]);
             let obbt_ref = &obbt_base;
-            let cand_vars: Vec<usize> = (0..fm.n_orig)
-                .filter(|&j| node.ux[j] - node.lx[j] > 1e-5)
-                .take(48)
-                .collect();
+            let cand_vars = obbt_candidates(fm.n_orig, &fm.nl_ops, &node.lx, &node.ux);
             // Live Batched GPU `SpMM` OBBT Accelerator (`EDGESOLVER_GPU=1`):
             // Solves all `2 * cand_vars.len()` min/max OBBT probes in ONE GPU `SpMM` pass with
             // exact CPU Neumaier–Shcherbina `f64` safe dual certification before CPU refinement!

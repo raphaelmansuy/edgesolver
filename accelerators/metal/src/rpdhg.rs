@@ -304,6 +304,9 @@ impl GpuLpBackend {
                 }
                 let steps = batch.min(max_iters - total_iters);
                 let cmd = self.queue.new_command_buffer();
+                // The default Metal compute encoder dispatches serially. Keep the
+                // primal/dual dependencies in order without 3 encoders per step.
+                let encoder = cmd.new_compute_command_encoder();
                 for _ in 0..steps {
                     inner_k += 1;
                     let inv_kp1 = 1.0f32 / (inner_k as f32 + 1.0);
@@ -319,53 +322,48 @@ impl GpuLpBackend {
                     };
 
                     // Dispatch 1: primal_step
-                    let e1 = cmd.new_compute_command_encoder();
-                    e1.set_compute_pipeline_state(&self.primal_step);
-                    e1.set_buffer(0, Some(&b_c), 0);
-                    e1.set_buffer(1, Some(&b_lx), 0);
-                    e1.set_buffer(2, Some(&b_ux), 0);
-                    e1.set_buffer(3, Some(&b_x), 0);
-                    e1.set_buffer(4, Some(&b_aty), 0);
-                    e1.set_buffer(5, Some(&b_xhat), 0);
-                    e1.set_buffer(6, Some(&b_xbar), 0);
-                    e1.set_bytes(7, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
-                    e1.dispatch_threads(grid_n, tg_n);
-                    e1.end_encoding();
+                    encoder.set_compute_pipeline_state(&self.primal_step);
+                    encoder.set_buffer(0, Some(&b_c), 0);
+                    encoder.set_buffer(1, Some(&b_lx), 0);
+                    encoder.set_buffer(2, Some(&b_ux), 0);
+                    encoder.set_buffer(3, Some(&b_x), 0);
+                    encoder.set_buffer(4, Some(&b_aty), 0);
+                    encoder.set_buffer(5, Some(&b_xhat), 0);
+                    encoder.set_buffer(6, Some(&b_xbar), 0);
+                    encoder.set_bytes(7, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    encoder.dispatch_threads(grid_n, tg_n);
 
                     // Dispatch 2: dual_spmv_step
-                    let e2 = cmd.new_compute_command_encoder();
-                    e2.set_compute_pipeline_state(&self.dual_spmv_step);
-                    e2.set_buffer(0, Some(&b_rptr), 0);
-                    e2.set_buffer(1, Some(&b_cidx), 0);
-                    e2.set_buffer(2, Some(&b_rval), 0);
-                    e2.set_buffer(3, Some(&b_lc), 0);
-                    e2.set_buffer(4, Some(&b_uc), 0);
-                    e2.set_buffer(5, Some(&b_xbar), 0);
-                    e2.set_buffer(6, Some(&b_y0), 0);
-                    e2.set_buffer(7, Some(&b_y), 0);
-                    e2.set_buffer(8, Some(&b_yavg), 0);
-                    e2.set_bytes(9, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
-                    e2.dispatch_threads(grid_m, tg_n);
-                    e2.end_encoding();
+                    encoder.set_compute_pipeline_state(&self.dual_spmv_step);
+                    encoder.set_buffer(0, Some(&b_rptr), 0);
+                    encoder.set_buffer(1, Some(&b_cidx), 0);
+                    encoder.set_buffer(2, Some(&b_rval), 0);
+                    encoder.set_buffer(3, Some(&b_lc), 0);
+                    encoder.set_buffer(4, Some(&b_uc), 0);
+                    encoder.set_buffer(5, Some(&b_xbar), 0);
+                    encoder.set_buffer(6, Some(&b_y0), 0);
+                    encoder.set_buffer(7, Some(&b_y), 0);
+                    encoder.set_buffer(8, Some(&b_yavg), 0);
+                    encoder.set_bytes(9, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    encoder.dispatch_threads(grid_m, tg_n);
 
                     // Dispatch 3: primal_spmv_update
-                    let e3 = cmd.new_compute_command_encoder();
-                    e3.set_compute_pipeline_state(&self.primal_spmv_update);
-                    e3.set_buffer(0, Some(&b_cptr), 0);
-                    e3.set_buffer(1, Some(&b_ridx), 0);
-                    e3.set_buffer(2, Some(&b_cval), 0);
-                    e3.set_buffer(3, Some(&b_lx), 0);
-                    e3.set_buffer(4, Some(&b_ux), 0);
-                    e3.set_buffer(5, Some(&b_x0), 0);
-                    e3.set_buffer(6, Some(&b_xhat), 0);
-                    e3.set_buffer(7, Some(&b_y), 0);
-                    e3.set_buffer(8, Some(&b_x), 0);
-                    e3.set_buffer(9, Some(&b_xavg), 0);
-                    e3.set_buffer(10, Some(&b_aty), 0);
-                    e3.set_bytes(11, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
-                    e3.dispatch_threads(grid_n, tg_n);
-                    e3.end_encoding();
+                    encoder.set_compute_pipeline_state(&self.primal_spmv_update);
+                    encoder.set_buffer(0, Some(&b_cptr), 0);
+                    encoder.set_buffer(1, Some(&b_ridx), 0);
+                    encoder.set_buffer(2, Some(&b_cval), 0);
+                    encoder.set_buffer(3, Some(&b_lx), 0);
+                    encoder.set_buffer(4, Some(&b_ux), 0);
+                    encoder.set_buffer(5, Some(&b_x0), 0);
+                    encoder.set_buffer(6, Some(&b_xhat), 0);
+                    encoder.set_buffer(7, Some(&b_y), 0);
+                    encoder.set_buffer(8, Some(&b_x), 0);
+                    encoder.set_buffer(9, Some(&b_xavg), 0);
+                    encoder.set_buffer(10, Some(&b_aty), 0);
+                    encoder.set_bytes(11, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    encoder.dispatch_threads(grid_n, tg_n);
                 }
+                encoder.end_encoding();
                 cmd.commit();
                 cmd.wait_until_completed();
                 total_iters += steps;

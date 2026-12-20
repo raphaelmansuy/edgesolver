@@ -1,6 +1,6 @@
 """
-Zero-Copy Native Python Binding for EdgeSolver (`edgesolver`):
-Passes NumPy CSR buffers directly to `libedgesolver_capi` via C pointers with ZERO text/MPS serialization!
+Native Python Binding for EdgeSolver (`edgesolver`):
+Passes NumPy CSR pointers to Rust, which constructs an owned sparse model.
 Supports LP/MILP solving (`solve_csr`), Minimal IIS Conflict Refinement (`compute_iis_csr`),
 and HXM/MPS solving.
 """
@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
-_STATUS_MAP = {0: "Optimal", 1: "Feasible", 2: "Infeasible", 3: "Unknown"}
+_STATUS_MAP = {0: "Optimal", 1: "Feasible", 2: "Infeasible", 3: "Unknown", 4: "Unbounded"}
 
 
 def _find_library() -> Path:
@@ -71,6 +71,24 @@ class _Lib:
         return lib
 
 
+def _validate_csr(lx, ux, lc, uc, flags, ptr, idx, values, cost=None):
+    # Check lengths before handing raw pointers to Rust. Check indices
+    # before narrowing them to uint32 so negative/oversize values cannot wrap.
+    n, m, nnz = len(lx), len(lc), len(values)
+    for array, length in ((lx,n), (ux,n), (lc,m), (uc,m), (flags,n),
+                          (ptr,m+1), (idx,nnz), (values,nnz), (cost,n)):
+        if array is not None and np.shape(array) != (length,):
+            raise ValueError("inconsistent CSR dimensions")
+    if n == 0 or nnz > np.iinfo(np.uint32).max:
+        raise ValueError("invalid CSR size")
+    for array, upper in ((ptr, nnz), (idx, n-1), (flags, 1)):
+        if array is not None and len(array):
+            a = np.asarray(array)
+            if not (np.isfinite(a).all() and (a >= 0).all() and
+                    (a <= upper).all() and (a == np.floor(a)).all()):
+                raise ValueError("invalid CSR index or integrality flag")
+
+
 def solve_csr(
     c: np.ndarray,
     lx: np.ndarray,
@@ -86,6 +104,7 @@ def solve_csr(
     seed: int = 0,
 ) -> Dict[str, Any]:
     """Solve an LP or MILP directly from contiguous NumPy CSR arrays (ZERO serialization!)."""
+    _validate_csr(lx, ux, lc, uc, is_int, row_ptr, col_idx, row_val, c)
     lib = _Lib.get()
     c_a = np.ascontiguousarray(c, dtype=np.float64)
     lx_a = np.ascontiguousarray(lx, dtype=np.float64)
@@ -150,6 +169,7 @@ def compute_iis_csr(
     time_limit_s: Optional[float] = 5.0,
 ) -> Dict[str, Any]:
     """Compute a verified Minimal Irreducible Inconsistent Subsystem (IIS) from NumPy CSR arrays."""
+    _validate_csr(lx, ux, lc, uc, is_int, row_ptr, col_idx, row_val)
     lib = _Lib.get()
     lx_a = np.ascontiguousarray(lx, dtype=np.float64)
     ux_a = np.ascontiguousarray(ux, dtype=np.float64)
