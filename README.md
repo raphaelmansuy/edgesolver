@@ -2,7 +2,7 @@
 
 **EdgeSolver is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
 
-See the [December 2026 assessment](specs/53-first-principles-assessment.md) and the [repairs, new measurements and research priorities](specs/54-result-integrity-and-frontier.md). The strongest measured use case is fixed-route job-shop scheduling.
+See the [December 2026 assessment](specs/67-edgesolver-assessment.md) and [measured implementation plan](specs/68-measured-plan.md) for current limitations, reproducible comparisons and research priorities. The strongest measured use case is fixed-route job-shop scheduling.
 
 [![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)

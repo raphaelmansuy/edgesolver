@@ -1808,7 +1808,47 @@ pub fn cvrp_bpc_exact_bound(
             &mut global_cols,
         );
     }
-    for rt in seed_routes {
+    // Singletons price a depot round trip for every customer. Give each
+    // customer a chance to start a shared tour before the first LP. These
+    // columns guide pricing only and never supply a claimed incumbent.
+    let mut initial = Vec::new();
+    let dense_arcs = cap.saturating_mul(n * (n - 1));
+    // Dense bidirectional pricing also builds backward prefix tables and
+    // joins half routes. Leave single-direction and bucket seeding alone.
+    let seed_dense = !use_bucket_graph
+        && n > 60
+        && dense_arcs >= 1_000_000
+        && half_route_limit(cap, &dem).is_some()
+        && seed_routes.is_empty();
+    if seed_dense {
+        let mut used = vec![false; n];
+        for first in 0..n {
+            if Instant::now() >= deadline {
+                break;
+            }
+            used.fill(false);
+            used[first] = true;
+            let mut route = vec![first];
+            let mut room = cap_in - demand_in[first];
+            let mut tail = first;
+            while let Some(j) = (0..n)
+                .filter(|&j| demand_in[j] <= room && !used[j])
+                .min_by_key(|&j| {
+                    cost_mat[tail * stride + j] + cost_mat[j * stride + n]
+                        - cost_mat[tail * stride + n]
+                })
+            {
+                used[j] = true;
+                route.push(j);
+                tail = j;
+                room -= demand_in[j];
+            }
+            if route.len() > 1 {
+                initial.push(route);
+            }
+        }
+    }
+    for rt in seed_routes.iter().chain(&initial) {
         if rt.is_empty() {
             continue;
         }
@@ -2743,7 +2783,10 @@ pub fn cvrp_bpc_exact_bound(
         } // min-heap by `lb`!
     }
 
-    let root_cap = if use_bucket_graph {
+    // All children inherit the root bound. Dense pricing can be just as
+    // expensive as bucket pricing: each load layer considers n(n-1) arcs
+    // before expanding memory states. Avoid branching on a half-priced root.
+    let root_cap = if use_bucket_graph || seed_dense {
         time_budget.mul_f64(0.60).min(Duration::from_millis(2_500))
     } else {
         time_budget.mul_f64(0.35).min(Duration::from_millis(600))
@@ -2957,6 +3000,11 @@ pub fn cvrp_bpc_with_hgs_triad(
     (lb <= final_ub).then_some((lb, final_ub, nodes, best_routes))
 }
 
+fn half_route_limit(cap: usize, demand: &[usize]) -> Option<usize> {
+    let limit = cap.div_ceil(2) + demand.iter().copied().max()?;
+    (cap >= 110 && limit + 6 < cap).then_some(limit)
+}
+
 /// Exact Baldacci-Mingozzi-Roberti (2011) ng-route DP pricing with exact subset-mask dominance!
 #[allow(clippy::too_many_arguments)]
 fn price_ng_routes(
@@ -3006,13 +3054,11 @@ fn price_ng_routes(
     // Exact Bidirectional Meet-in-the-Middle ng-Route Labeling (Righini & Salani 2006 / VRPSolver)!
     // For large-capacity symmetric CVRPs (`cap >= 110`), run forward DP ONLY up to `q_limit = cap/2 + max_dem`
     // and join compatible half-routes `(q1, i, m1) --(i,j)--> (q2, j, m2)` in O(1) via prefix-min lookup!
-    let max_dem = dem.iter().copied().max().unwrap_or(1);
     let q_half = cap.div_ceil(2);
-    let q_limit = (q_half + max_dem).min(cap);
-    let use_bidir = cap >= 110
-        && q_limit + 6 < cap
-        && (0..n).all(|i| (eff_cost[n * stride + i] - eff_cost[i * stride + n]).abs() <= 1e-9);
-    let dp_cap = if use_bidir { q_limit } else { cap };
+    let q_limit = half_route_limit(cap, dem).filter(|_| {
+        (0..n).all(|i| (eff_cost[n * stride + i] - eff_cost[i * stride + n]).abs() <= 1e-9)
+    });
+    let dp_cap = q_limit.unwrap_or(cap);
 
     // Forward DP sweep over ascending load `q = 1..dp_cap`.
     for q in 1..dp_cap {
@@ -3110,7 +3156,7 @@ fn price_ng_routes(
         }
     }
 
-    if use_bidir {
+    if let Some(q_limit) = q_limit {
         // Precompute O(1) prefix-min over `q2` PER `(q_hi, j, m2)` so the midpoint join needs
         // ZERO `q2` inner loop and ZERO 10M-element `best_joins` allocation (~0.08 ms per call!)!
         let max_q2 = cap - q_half;

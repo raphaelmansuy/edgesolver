@@ -50,6 +50,14 @@ pub struct ParsedMps {
     pub lp: LinearProgram,
 }
 
+fn objective_sense(value: &str, line: usize) -> Result<bool> {
+    match value.to_ascii_uppercase().as_str() {
+        "MAX" | "MAXIMIZE" => Ok(true),
+        "MIN" | "MINIMIZE" => Ok(false),
+        _ => Err(format!("MPS line {line}: invalid objective sense {value}")),
+    }
+}
+
 /// Parse an MPS file into a `LinearProgram` (internal minimization sense).
 pub fn parse(src: &str) -> Result<ParsedMps> {
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,7 +72,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
     }
 
     let mut name = String::from("unnamed");
-    let mut maximize = false;
+    let mut sense = None;
     let mut sec = Sec::None;
 
     let mut obj_rhs = 0.0;
@@ -93,7 +101,12 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
 
     for (line_no, raw) in src.lines().enumerate() {
         let line = raw.trim_end_matches('\r');
-        if line.is_empty() || line.starts_with('*') {
+        if line.trim().is_empty() || line.starts_with('*') {
+            continue;
+        }
+        if sec == Sec::ObjSense {
+            sense = Some(objective_sense(line.trim(), line_no + 1)?);
+            sec = Sec::None;
             continue;
         }
         // Section header starts in column 0 without leading whitespace.
@@ -107,7 +120,20 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     }
                     sec = Sec::None;
                 }
-                "OBJSENSE" => sec = Sec::ObjSense,
+                "OBJSENSE" => {
+                    if sense.is_some() || !matches!(sec, Sec::None) {
+                        return Err(format!(
+                            "MPS line {}: duplicate or misplaced OBJSENSE",
+                            line_no + 1
+                        ));
+                    }
+                    let value = line[head.len()..].trim();
+                    if value.is_empty() {
+                        sec = Sec::ObjSense;
+                    } else {
+                        sense = Some(objective_sense(value, line_no + 1)?);
+                    }
+                }
                 "ROWS" => sec = Sec::Rows,
                 "COLUMNS" => {
                     sec = Sec::Columns;
@@ -123,17 +149,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     bound_set.resize(col_names.len(), false);
                 }
                 "ENDATA" => break,
-                _ => {
-                    if head.eq_ignore_ascii_case("MAX") || head.eq_ignore_ascii_case("MAXIMIZE") {
-                        maximize = true;
-                    } else if head.eq_ignore_ascii_case("MIN")
-                        || head.eq_ignore_ascii_case("MINIMIZE")
-                    {
-                        maximize = false;
-                    } else {
-                        return Err(format!("MPS line {}: unknown section {head}", line_no + 1));
-                    }
-                }
+                _ => return Err(format!("MPS line {}: unknown section {head}", line_no + 1)),
             }
             continue;
         }
@@ -143,17 +159,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
             continue;
         }
         match sec {
-            Sec::ObjSense => {
-                if tokens[0].eq_ignore_ascii_case("MAX")
-                    || tokens[0].eq_ignore_ascii_case("MAXIMIZE")
-                {
-                    maximize = true;
-                } else if tokens[0].eq_ignore_ascii_case("MIN")
-                    || tokens[0].eq_ignore_ascii_case("MINIMIZE")
-                {
-                    maximize = false;
-                }
-            }
+            Sec::ObjSense => unreachable!("handled before section headers"),
             Sec::Rows => {
                 if tokens.len() < 2 {
                     return Err(format!("MPS line {}: invalid ROW", line_no + 1));
@@ -291,96 +297,72 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                 }
             }
             Sec::Bounds => {
-                if tokens.len() < 3 {
-                    return Err(format!("MPS line {}: invalid BOUNDS entry", line_no + 1));
-                }
+                // The optional set and a variable may have the same name.
+                // Distinguish them by record arity, never by symbol lookup.
                 let btype = tokens[0];
-                // Tokens: BTYPE BNAME COL [VAL] or BTYPE COL [VAL]
-                let (col_tok, val_tok) = if col_map.contains_key(tokens[1]) {
-                    (tokens[1], tokens.get(2).copied())
-                } else {
-                    if let Some(ref first) = bound_name {
-                        if first != tokens[1] {
-                            continue;
-                        }
-                    } else {
-                        bound_name = Some(tokens[1].to_string());
+                let valued = match btype {
+                    "LO" | "UP" | "FX" | "LI" | "UI" => true,
+                    "FR" | "MI" | "PL" | "BV" => false,
+                    _ => {
+                        return Err(format!(
+                            "MPS line {}: unknown bound type {btype}",
+                            line_no + 1
+                        ));
                     }
-                    (
-                        *tokens.get(2).ok_or_else(|| {
-                            format!("MPS line {}: missing bound col", line_no + 1)
-                        })?,
-                        tokens.get(3).copied(),
-                    )
                 };
-                let Some(&j) = col_map.get(col_tok) else {
+                let (set, col) = match (valued, &tokens[1..]) {
+                    (true, [col, _]) | (false, [col]) => ("", *col),
+                    (true, [set, col, _]) | (false, [set, col]) => (*set, *col),
+                    _ => return Err(format!("MPS line {}: invalid {btype} bound", line_no + 1)),
+                };
+                if bound_name.get_or_insert_with(|| set.to_owned()) != set {
                     continue;
-                };
-                let parse_v = |t: Option<&str>| -> Result<f64> {
-                    t.ok_or_else(|| format!("MPS line {}: missing bound value", line_no + 1))?
-                        .parse()
-                        .map_err(|_| format!("MPS line {}: invalid bound float", line_no + 1))
+                }
+                let &j = col_map.get(col).ok_or_else(|| {
+                    format!("MPS line {}: unknown bound column {col}", line_no + 1)
+                })?;
+                let value = || {
+                    tokens[tokens.len() - 1]
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(|| format!("MPS line {}: invalid bound value", line_no + 1))
                 };
                 match btype {
-                    "LO" => {
-                        lx[j] = parse_v(val_tok)?;
-                        bound_set[j] = true;
-                    }
-                    "UP" => {
-                        let v = parse_v(val_tok)?;
-                        ux[j] = v;
-                        if !bound_set[j] && v < 0.0 {
+                    "LO" | "LI" => lx[j] = value()?,
+                    "UP" | "UI" => {
+                        ux[j] = value()?;
+                        if !bound_set[j] && ux[j] < 0. && btype == "UP" {
                             lx[j] = f64::NEG_INFINITY;
                         }
-                        bound_set[j] = true;
                     }
                     "FX" => {
-                        let v = parse_v(val_tok)?;
-                        lx[j] = v;
-                        ux[j] = v;
-                        bound_set[j] = true;
+                        lx[j] = value()?;
+                        ux[j] = lx[j];
                     }
                     "FR" => {
                         lx[j] = f64::NEG_INFINITY;
                         ux[j] = f64::INFINITY;
-                        bound_set[j] = true;
                     }
-                    "MI" => {
-                        lx[j] = f64::NEG_INFINITY;
-                        bound_set[j] = true;
-                    }
-                    "PL" => {
-                        ux[j] = f64::INFINITY;
-                        bound_set[j] = true;
-                    }
+                    "MI" => lx[j] = f64::NEG_INFINITY,
+                    "PL" => ux[j] = f64::INFINITY,
                     "BV" => {
-                        col_int[j] = true;
                         lx[j] = 0.0;
                         ux[j] = 1.0;
-                        bound_set[j] = true;
                     }
-                    "LI" => {
-                        col_int[j] = true;
-                        lx[j] = parse_v(val_tok)?;
-                        bound_set[j] = true;
-                    }
-                    "UI" => {
-                        col_int[j] = true;
-                        ux[j] = parse_v(val_tok)?;
-                        bound_set[j] = true;
-                    }
-                    other => {
-                        return Err(format!(
-                            "MPS line {}: unknown bound type {other}",
-                            line_no + 1
-                        ));
-                    }
+                    _ => unreachable!("bound type validated above"),
                 }
+                col_int[j] |= matches!(btype, "BV" | "LI" | "UI");
+                bound_set[j] = true;
             }
             Sec::None => {}
         }
     }
 
+    if sec == Sec::ObjSense {
+        return Err("MPS: missing objective sense".into());
+    }
+    let maximize = sense.unwrap_or(false);
     let n = col_names.len();
     let m = row_kind.len();
     if lx.is_empty() {

@@ -179,3 +179,53 @@ fn scalar_operands_and_interval_sets_are_checked_without_enumeration() {
     assert_eq!(s.objectives, [2.]);
     assert_eq!(s.decisions.len(), 1);
 }
+
+#[test]
+fn mps_objective_sense_is_independent_of_line_breaks() {
+    let model = "NAME f\nOBJSENSE MAX\nROWS\n N obj\n L cap\nCOLUMNS\n x obj 1 cap 1\nRHS\n r cap 7 obj -2\nENDATA\n";
+    for (sense, z) in [
+        ("MAX", 9.),
+        ("\n maxIMIZE", 9.),
+        ("\nMAX", 9.),
+        ("MIN", 2.),
+        ("\n minimize", 2.),
+    ] {
+        let parsed = mps::parse(&model.replace("MAX", sense)).unwrap();
+        let r = mps::solve(&parsed, 0, None);
+        assert_eq!(r.status, Status::Optimal);
+        assert_eq!((r.objective, r.dual_bound), (Some(z), Some(z)));
+    }
+    for invalid in ["", "MA", "MAX extra", "MAX\nOBJSENSE MIN"] {
+        assert!(mps::parse(&model.replace("MAX", invalid)).is_err());
+    }
+    assert!(mps::parse("NAME f\nOBJSENSE\n").is_err());
+}
+
+#[test]
+fn mps_bound_set_and_variable_names_are_separate() {
+    let model = "NAME f\nROWS\n N obj\n L cap\nCOLUMNS\n s obj 2 cap 1\n x obj -1 cap 1\nRHS\n r cap 7\nBOUNDS\n BV s x\nENDATA\n";
+    for bound in ["BV s x", "BV x", "BV alt x", "BV s x\n UP other x 5"] {
+        let parsed = mps::parse(&model.replace("BV s x", bound)).unwrap();
+        assert_eq!(parsed.lp.is_int, [false, true]);
+        let r = mps::solve(&parsed, 0, None);
+        assert_eq!(r.status, Status::Optimal);
+        assert_eq!(r.objective, Some(-1.));
+        assert_eq!(r.decisions["x"], 1.);
+    }
+    for bound in ["UP s x 3", "UP x 3", "UI s x 3"] {
+        let parsed = mps::parse(&model.replace("BV s x", bound)).unwrap();
+        assert_eq!(parsed.lp.ux, [f64::INFINITY, 3.]);
+    }
+    for bound in ["BV s bad", "BV s x 4", "LO s x NaN", "UP x inf", "LO x"] {
+        assert!(mps::parse(&model.replace("BV s x", bound)).is_err());
+    }
+}
+
+#[test]
+fn continuous_validation_ignores_only_integrality() {
+    let model=mps::parse("NAME half\nROWS\n N obj\n E cap\nCOLUMNS\n x obj 1 cap 2\nRHS\n r cap 1\nBOUNDS\n BV x\nENDATA\n").unwrap();
+    assert_eq!(mip::eval_relaxation(&model.lp, &[0.5]), (0., 0.5));
+    assert_eq!(mip::eval_primal(&model.lp, &[0.5]), (0.5, 0.5));
+    assert_eq!(mip::eval_relaxation(&model.lp, &[0.75]), (0.5, 0.75));
+    assert!(mip::eval_relaxation(&model.lp, &[f64::NAN]).0.is_infinite());
+}

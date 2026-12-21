@@ -332,6 +332,16 @@ fn row_viol(act: f64, lc: f64, uc: f64) -> f64 {
 /// Maximum absolute violation over rows, variable bounds and integrality.
 /// Used for incumbents only. Fractional LP points are not MIP witnesses.
 pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    evaluate(lp, x, true)
+}
+
+/// Check a continuous relaxation, including when the source model has
+/// integer columns. The LP optimum may legitimately be fractional.
+pub fn eval_relaxation(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    evaluate(lp, x, false)
+}
+
+fn evaluate(lp: &LinearProgram, x: &[f64], check_integrality: bool) -> (f64, f64) {
     let invalid = (f64::INFINITY, f64::INFINITY);
     if x.len() != lp.num_vars {
         return invalid;
@@ -355,7 +365,7 @@ pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
         }
         add(&mut obj, &mut correction, lp.c[j] * xj);
         viol = viol.max(lp.lx[j] - xj).max(xj - lp.ux[j]);
-        if lp.is_int[j] {
+        if check_integrality && lp.is_int[j] {
             viol = viol.max((xj - xj.round()).abs());
         }
     }
