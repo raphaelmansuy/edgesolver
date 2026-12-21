@@ -284,3 +284,72 @@ impl Repair {
         }
     }
 }
+
+// Sum upper rows with nonnegative weights -y. If every coefficient
+// in the aggregate is positive, a finite box follows directly.
+pub(super) fn envelope(lp: &LinearProgram, y: &[f64]) -> Option<LinearProgram> {
+    if y.len() != lp.num_cons
+        || lp.lx.iter().any(|&l| l < 0.)
+        || lp.ux.iter().all(|u| u.is_finite())
+    {
+        return None;
+    }
+    let y: Vec<_> = y.iter().map(|v| v.min(0.)).collect();
+    let mut rhs = 0.;
+    for (i, &v) in y.iter().enumerate() {
+        if v < 0. {
+            rhs = (-v).mul_add(lp.uc[i], rhs).next_up();
+        }
+    }
+    if !rhs.is_finite() || rhs <= 0. {
+        return None;
+    }
+    let mut bounded = lp.clone();
+    for (j, u) in bounded.ux.iter_mut().enumerate() {
+        let a = (lp.reduced_interval(j, &y).0 - lp.c[j]).next_down();
+        if a <= 0. || !a.is_finite() {
+            return None;
+        }
+        *u = u.min((rhs / a).next_up().floor());
+    }
+    Some(bounded)
+}
+
+/// Search the variables that can still move within five basis points
+/// of the priced relaxation. Reduced-cost fixing preserves every point
+/// below the cutoff, so any bound from this tree must be capped there.
+pub(super) fn kernel(
+    lp: &LinearProgram,
+    y: &[f64],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    nodes: u64,
+) -> Option<MipResult> {
+    let base = lp.safe_dual_bound_raw(y, &lp.lx, &lp.ux);
+    let cutoff = base + 0.0005 * base.abs();
+    if !cutoff.is_finite() {
+        return None;
+    }
+    let mut reduced = lp.clone();
+    if !super::reduced_cost_fix(lp, y, cutoff, &mut reduced.lx, &mut reduced.ux)
+        || (lp.lx == reduced.lx && lp.ux == reduced.ux)
+    {
+        return None;
+    }
+    let end = deadline.map(|d| {
+        let now = Instant::now();
+        now + (d.saturating_duration_since(now) * 2 / 3).min(std::time::Duration::from_millis(1250))
+    });
+    let mut k = super::solve_mip_with_ub(
+        &reduced,
+        integer_obj,
+        seed,
+        end,
+        5000.min(nodes / 3),
+        f64::INFINITY,
+        0,
+    );
+    k.dual_bound = k.dual_bound.min(cutoff);
+    Some(k)
+}

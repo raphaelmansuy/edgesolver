@@ -12,6 +12,32 @@ struct Group {
     first_link: usize,
 }
 
+impl Group {
+    fn fill(&self, price: &[f64], order: &mut Vec<(f64, usize, f64)>, x: &mut [f64]) -> (f64, f64) {
+        // With the gate open, take negative cost items and fill
+        // the remaining load in increasing price per unit.
+        order.clear();
+        order.extend(self.items.iter().map(|&(j, w)| (price[j] / w, j, w)));
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut remaining = self.minimum;
+        let mut cost = price[self.gate];
+        let mut marginal = 0.;
+        for &(ratio, j, w) in order.iter() {
+            x[j] = if ratio < 0. {
+                1.
+            } else {
+                (remaining / w).clamp(0., 1.)
+            };
+            if x[j] > 0. && ratio > 0. {
+                marginal = ratio;
+            }
+            remaining -= x[j] * w;
+            cost += x[j] * price[j];
+        }
+        (cost, marginal)
+    }
+}
+
 pub(super) struct Pricing {
     groups: Vec<Group>,
     resources: Vec<usize>,
@@ -26,7 +52,7 @@ struct Region {
 }
 
 impl Pricing {
-    const MAX_SPLITS: u64 = 20;
+    const MAX_SPLITS: u64 = 24;
 
     pub(super) fn reserve(limit: u64) -> u64 {
         // Leave at least three quarters of a finite budget to find
@@ -149,6 +175,10 @@ impl Pricing {
         let mut warm = None;
         let mut trials = std::collections::BTreeSet::new();
         let gates = self.price(&relaxation, &mut root, deadline, result.primal_obj, 1024);
+        if let Some(proposal) = self.rounded(lp, &root.y, deadline) {
+            self.repair(lp, &proposal, result, deadline, &mut warm);
+            trials.insert(proposal);
+        }
         self.repair(lp, &gates, result, deadline, &mut warm);
         trials.insert(gates);
         let mut queue = vec![root];
@@ -194,6 +224,78 @@ impl Pricing {
                 queue.push(child);
             }
         }
+    }
+    fn prices(&self, lp: &LinearProgram, y: &[f64], price: &mut [f64]) -> f64 {
+        price.copy_from_slice(&lp.c);
+        let mut constant = lp.c0;
+        for &i in &self.resources {
+            constant += y[i] * lp.uc[i];
+            for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
+                price[lp.col_idx[k]] -= y[i] * lp.row_val[k];
+            }
+        }
+        constant
+    }
+
+    // Round the cheapest ambiguous gates together. Aggregate resource
+    // slack approximates the loss from opening too few groups. This is
+    // a primal proposal only, even when the resource weights differ.
+    fn rounded(&self, lp: &LinearProgram, y: &[f64], end: Option<Instant>) -> Option<Vec<bool>> {
+        let mut cost = lp.c.clone();
+        self.prices(lp, y, &mut cost);
+        let mut cap = self.resources.iter().map(|&i| lp.uc[i]).sum::<f64>();
+        let price = self
+            .resources
+            .iter()
+            .map(|&i| -y[i])
+            .fold(f64::INFINITY, f64::min);
+        if price <= 0. || !cap.is_finite() {
+            return None;
+        }
+        let mut order = Vec::new();
+        let mut x = vec![0.; lp.num_vars];
+        let mut score: Vec<_> = self
+            .groups
+            .iter()
+            .map(|g| g.fill(&cost, &mut order, &mut x).0)
+            .collect();
+        let mut ids: Vec<_> = (0..score.len()).collect();
+        ids.sort_unstable_by(|&a, &b| score[a].abs().total_cmp(&score[b].abs()));
+        let mut gates: Vec<_> = score.iter().map(|&c| c < 0.).collect();
+        for &j in ids.iter().skip(18) {
+            if gates[j] {
+                cap -= self.groups[j].minimum;
+            }
+        }
+        ids.truncate(18);
+        for &j in &ids {
+            score[j] -= price / 3. * self.groups[j].minimum;
+        }
+        let (mut value, mut mask) = (0., 0u32);
+        let mut best = if cap >= 0. { 0. } else { f64::INFINITY };
+        let mut winner = 0;
+        for t in 1u32..1 << ids.len() {
+            if t % 4096 == 0 && end.is_some_and(|d| Instant::now() >= d) {
+                return None;
+            }
+            let bit = t.trailing_zeros() as usize;
+            let j = ids[bit];
+            mask ^= 1 << bit;
+            let sign = if mask & (1 << bit) == 0 { -1. } else { 1. };
+            value += sign * score[j];
+            cap -= sign * self.groups[j].minimum;
+            if cap >= -1e-6 && value < best {
+                best = value;
+                winner = mask;
+            }
+        }
+        if !best.is_finite() {
+            return None;
+        }
+        for (i, &j) in ids.iter().enumerate() {
+            gates[j] = winner & (1 << i) != 0;
+        }
+        Some(gates)
     }
     fn repair(
         &self,
@@ -257,14 +359,7 @@ impl Pricing {
                     mean[i] += y[i];
                 }
             }
-            price.copy_from_slice(&lp.c);
-            let mut constant = lp.c0;
-            for &i in &self.resources {
-                constant += y[i] * lp.uc[i];
-                for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
-                    price[lp.col_idx[k]] -= y[i] * lp.row_val[k];
-                }
-            }
+            let constant = self.prices(lp, &y, &mut price);
             for (v, &c) in x.iter_mut().zip(&price) {
                 *v = if c < 0. { 1. } else { 0. };
             }
@@ -272,26 +367,7 @@ impl Pricing {
                 samples += 1.;
             }
             for g in &self.groups {
-                // With the gate open, take negative cost items and fill
-                // the remaining load in increasing price per unit.
-                order.clear();
-                order.extend(g.items.iter().map(|&(j, w)| (price[j] / w, j, w)));
-                order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-                let mut remaining = g.minimum;
-                let mut cost = price[g.gate];
-                let mut marginal = 0.;
-                for &(ratio, j, w) in &order {
-                    x[j] = if ratio < 0. {
-                        1.
-                    } else {
-                        (remaining / w).clamp(0., 1.)
-                    };
-                    if x[j] > 0. && ratio > 0. {
-                        marginal = ratio;
-                    }
-                    remaining -= x[j] * w;
-                    cost += x[j] * price[j];
-                }
+                let (cost, marginal) = g.fill(&price, &mut order, &mut x);
                 x[g.gate] = if cost < 0. {
                     region.upper[g.gate]
                 } else {

@@ -17,6 +17,8 @@
 
 [Dual pricing and branching](62-milp-dual-pricing.md) measures four remaining MILP cases and checks their lower bounds independently.
 
+[Joint moves and stronger MILP bounds](63-milp-incumbents-and-bounds.md) checks three incumbent gaps and the ten prior SCIP bound losses.
+
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 
 | Read in order | Decision | Evidence |

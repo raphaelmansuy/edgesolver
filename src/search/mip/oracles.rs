@@ -1280,3 +1280,241 @@ fn total_prices_are_invariant_to_equation_scaling() {
     lp.uc[1] = 1.;
     assert!(total_priority(&lp, &[-8., 2.]).is_none());
 }
+
+#[test]
+fn polar_cut_preserves_every_knapsack_pattern() {
+    for cap in [5., 7., 9., 11.] {
+        let weights = [2., 3., 4., 4., 5., 5., 3., 2.];
+        let mut ints = vec![true; 128];
+        ints[127] = false;
+        let lp = LinearProgram::from_triplets(
+            128,
+            1,
+            0.,
+            vec![0.; 128],
+            vec![0.; 128],
+            vec![1.; 128],
+            vec![-INF],
+            vec![cap],
+            ints,
+            vec![],
+            weights
+                .iter()
+                .enumerate()
+                .map(|(j, &w)| (0, j, w))
+                .collect(),
+        );
+        let mut hull = polar::Hull::detect(&lp, None).pop().unwrap();
+        let mut iters = 0;
+        let mut x = vec![1.; 128];
+        for t in 0..10 {
+            if let Some((terms, _, rhs)) = hull.separate(&x, &mut iters, None) {
+                assert!(terms.iter().map(|&(j, c)| c * x[j]).sum::<f64>() > rhs);
+                for mask in 0_usize..256 {
+                    let active = |j: usize| mask & (1 << j) != 0;
+                    if weights
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| active(*j))
+                        .map(|(_, w)| w)
+                        .sum::<f64>()
+                        <= cap
+                    {
+                        assert!(
+                            terms
+                                .iter()
+                                .filter(|(j, _)| active(*j))
+                                .map(|(_, c)| c)
+                                .sum::<f64>()
+                                <= rhs
+                        );
+                    }
+                }
+            } else {
+                assert!(t > 0);
+            }
+            for (j, v) in x.iter_mut().enumerate() {
+                *v = ((13 * j + 7 * t) % 11) as f64 / 10.;
+            }
+        }
+    }
+}
+
+#[test]
+fn incidence_bounds_are_checked_against_the_actual_columns() {
+    let rows = (0_usize..16)
+        .flat_map(|i| {
+            (0_usize..16)
+                .filter(move |&j| (i ^ j).count_ones() <= 1)
+                .map(move |j| (i, j, 1.))
+        })
+        .collect();
+    let mut lp = LinearProgram::from_triplets(
+        16,
+        16,
+        0.,
+        vec![-1.; 16],
+        vec![0.; 16],
+        vec![1.; 16],
+        vec![-INF; 16],
+        vec![1.; 16],
+        vec![true; 16],
+        vec![],
+        rows,
+    );
+    // The four-dimensional radius-one balls admit two antipodal choices.
+    let lb = incidence::packing(&lp).unwrap();
+    assert_eq!(lb, -2.);
+    for bits in 0u32..65536 {
+        if -(bits.count_ones() as f64) < lb {
+            assert!((0..16).any(|i| {
+                lp.col_idx[lp.row_ptr[i]..lp.row_ptr[i + 1]]
+                    .iter()
+                    .filter(|&&j| bits & (1 << j) != 0)
+                    .count()
+                    > 1
+            }));
+        }
+    }
+    lp.uc[0] = 2.;
+    assert!(incidence::packing(&lp).is_none());
+    let masks = [3, 5, 6, 7, 1, 2, 4];
+    let cuts = incidence::triples(3, &masks, &[0.5, 0.5, 0.5, 0., 0., 0., 0.]);
+    assert_eq!(
+        cuts,
+        vec![(vec![(0, 1.), (1, 1.), (2, 1.), (3, 1.)], -INF, 1.)]
+    );
+}
+
+#[test]
+fn interrupted_disjunction_proof_keeps_the_previous_bound() {
+    let mut rows = vec![(0, 0, 1.), (0, 1, 1.), (1, 2, 1.), (1, 3, 1.)];
+    for j in 0..4 {
+        rows.extend([(2 + j, 4, 1.), (2 + j, j, -2.)]);
+    }
+    let lp = LinearProgram::from_triplets(
+        6,
+        6,
+        17.,
+        vec![0., 0., 0., 0., 1e5, 0.],
+        vec![0.; 6],
+        vec![1., 1., 1., 1., 4., 1.],
+        vec![1., 1., 0., 0., 0., 0.],
+        vec![1., 1., INF, INF, INF, INF],
+        vec![true, true, true, true, false, false],
+        vec![],
+        rows,
+    );
+    let mut result = MipResult::unknown(6);
+    result.dual_bound = 100017.;
+    disjunction::Test::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut result, None, 0);
+    assert_eq!(result.dual_bound, 100017.);
+    disjunction::Test::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut result, None, 64);
+    assert!((100018. ..=200017.).contains(&result.dual_bound));
+    assert!(result.nodes <= 64);
+}
+
+#[test]
+fn dense_envelope_requires_a_positive_aggregate() {
+    let lp = LinearProgram::from_triplets(
+        2,
+        2,
+        0.,
+        vec![-2., 3.],
+        vec![0.; 2],
+        vec![INF; 2],
+        vec![-INF; 2],
+        vec![7., 4.],
+        vec![true; 2],
+        vec![],
+        vec![(0, 0, 2.), (0, 1, -1.), (1, 0, -1.), (1, 1, 3.)],
+    );
+    let bounded = neighborhood::envelope(&lp, &[-1., -1.]).unwrap();
+    assert_eq!(bounded.ux, [11., 5.]);
+    assert!(neighborhood::envelope(&lp, &[-1., 0.]).is_none());
+    for a in 0..20 {
+        for b in 0..20 {
+            let x = [f64::from(a), f64::from(b)];
+            if eval_primal(&lp, &x).0 == 0. {
+                assert_eq!(eval_primal(&bounded, &x), eval_primal(&lp, &x));
+            }
+        }
+    }
+}
+
+#[test]
+fn exchanges_rebuild_totals_and_recheck_unpriced_rows() {
+    // Column zero blocks each cheaper assignment, which can coexist.
+    let mut rows = vec![
+        (0, 0, 1.),
+        (0, 1, 1.),
+        (1, 0, 1.),
+        (1, 2, 1.),
+        (2, 0, 1.),
+        (2, 1, 1.),
+        (2, 18, -1.),
+        (3, 2, 1.),
+        (3, 19, -1.),
+    ];
+    for i in 4..8 {
+        rows.push((i, 18 + i % 2, 1.));
+    }
+    rows.extend([(8, 1, 1.), (8, 2, 1.)]);
+    let mut ints = vec![true; 20];
+    ints[18..].fill(false);
+    let mut costs = vec![0.; 20];
+    costs[..3].copy_from_slice(&[-4., -3., -2.]);
+    let mut lp = LinearProgram::from_triplets(
+        20,
+        9,
+        0.,
+        costs,
+        vec![0.; 20],
+        vec![1.; 20],
+        vec![-INF, -INF, 0., 0., -INF, -INF, -INF, -INF, -INF],
+        vec![1., 1., 0., 0., 2., 2., 2., 2., 2.],
+        ints,
+        vec![],
+        rows,
+    );
+    for cap in [1., 2.] {
+        lp.uc[8] = cap;
+        let mut result = MipResult::unknown(20);
+        let mut x = vec![0.; 20];
+        x[0] = 1.;
+        x[18] = 1.;
+        result.offer(&lp, x);
+        swaps::Totals::detect(&lp)
+            .unwrap()
+            .improve(&lp, &mut result, None);
+        assert_eq!(result.primal_obj, -3. - cap);
+        assert_eq!(eval_primal(&lp, &result.x), (0., result.primal_obj));
+    }
+}
+
+#[test]
+fn restricted_search_cannot_publish_its_local_optimum() {
+    // The LP pays 10 for half a unit. The first cheap integer cover
+    // costs 20, but the column excluded by the trial cutoff costs only 11.
+    let lp = LinearProgram::from_triplets(
+        2,
+        1,
+        0.,
+        vec![20., 11.],
+        vec![0.; 2],
+        vec![1.; 2],
+        vec![1.],
+        vec![INF],
+        vec![true; 2],
+        vec![],
+        vec![(0, 0, 2.), (0, 1, 1.)],
+    );
+    let r = neighborhood::kernel(&lp, &[10.], true, 0, None, 90).unwrap();
+    assert_eq!(r.primal_obj, 20.);
+    assert!(r.dual_bound > 10. && r.dual_bound <= 10.005);
+    assert!(r.nodes <= 30);
+}
