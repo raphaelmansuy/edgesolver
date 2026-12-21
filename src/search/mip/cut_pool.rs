@@ -7,11 +7,33 @@ use std::time::Instant;
 
 pub(super) fn optimize(
     (rounds, batch): (usize, usize),
-    mut active: LinearProgram,
+    active: LinearProgram,
     result: &mut MipResult,
     end: Option<Instant>,
     separate: impl Fn(&[f64]) -> Vec<LinearRow>,
 ) {
+    run((rounds, batch), active, result, end, separate, false);
+}
+
+pub(super) fn optimize_compact(
+    budget: (usize, usize),
+    active: LinearProgram,
+    result: &mut MipResult,
+    end: Option<Instant>,
+    separate: impl Fn(&[f64]) -> Vec<LinearRow>,
+) {
+    run(budget, active, result, end, separate, true);
+}
+
+fn run(
+    (rounds, batch): (usize, usize),
+    mut active: LinearProgram,
+    result: &mut MipResult,
+    end: Option<Instant>,
+    separate: impl Fn(&[f64]) -> Vec<LinearRow>,
+    compact: bool,
+) {
+    let base = compact.then(|| active.clone());
     if !matches!(result.status, Status::Unknown | Status::Feasible) {
         return;
     }
@@ -54,5 +76,21 @@ pub(super) fn optimize(
         }
         x = sr.sol.x;
         warm = sr.basis;
+        if active.num_cons > 310
+            && round + 1 < rounds
+            && let (Some(base), Some(basis)) = (&base, &mut warm)
+        {
+            let retained = basis.drop_basic_slacks(active.num_vars, base.num_cons);
+            let rows: Vec<_> = retained
+                .into_iter()
+                .map(|i| {
+                    let terms = (active.row_ptr[i]..active.row_ptr[i + 1])
+                        .map(|k| (active.col_idx[k], active.row_val[k]))
+                        .collect();
+                    (terms, active.lc[i], active.uc[i])
+                })
+                .collect();
+            active = base.with_extra_rows(&rows);
+        }
     }
 }

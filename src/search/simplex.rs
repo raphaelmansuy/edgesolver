@@ -22,6 +22,52 @@ pub struct BasisState {
 }
 
 impl BasisState {
+    /// Remove a cut only along with its basic logical column. Expanding
+    /// the basis determinant along that unit column proves that the
+    /// remaining basis is nonsingular. Return retained cut row indices.
+    pub(super) fn drop_basic_slacks(&mut self, n: usize, original: usize) -> Vec<usize> {
+        let mut remove = vec![false; self.basis.len()];
+        let mut kept = vec![];
+        let mut ids = vec![0; self.basis.len()];
+        let mut status = self.status[..n].to_vec();
+        for (i, &s) in self.status[n..].iter().enumerate() {
+            if i >= original
+                && let VarStatus::Basic(k) = s
+            {
+                remove[k] = true;
+                continue;
+            }
+            if i >= original {
+                kept.push(i);
+            }
+            ids[i] = status.len();
+            status.push(s);
+        }
+        let mut basis = vec![];
+        for (k, &j) in self.basis.iter().enumerate() {
+            if !remove[k] {
+                let id = if j < n { j } else { ids[j - n] };
+                status[id] = VarStatus::Basic(basis.len());
+                basis.push(id);
+            }
+        }
+        self.status = status;
+        self.basis = basis;
+        kept
+    }
+
+    /// Insert nonbasic columns before the logical variables.
+    pub(super) fn with_columns(mut self, n: usize, count: usize) -> Self {
+        for j in &mut self.basis {
+            if *j >= n {
+                *j += count;
+            }
+        }
+        self.status
+            .splice(n..n, std::iter::repeat_n(VarStatus::AtLo, count));
+        self
+    }
+
     /// Extend the existing factorization's index set with basic row slacks.
     pub(super) fn with_basic_slacks(&self, n: usize, rows: std::ops::Range<usize>) -> Self {
         let mut next = self.clone();

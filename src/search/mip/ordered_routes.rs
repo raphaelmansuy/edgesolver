@@ -3,7 +3,10 @@
 use super::{LinearProgram, LinearRow, MipResult, Status};
 use std::{collections::BTreeMap, time::Instant};
 
+mod cover;
+mod windows;
 pub(super) struct Routes {
+    windows: Option<windows::Windows>,
     arcs: Vec<(usize, usize)>,
     master: LinearProgram,
     outside: usize,
@@ -142,6 +145,7 @@ impl Routes {
             coo,
         );
         Some(Self {
+            windows: windows::Windows::detect(lp, &ends, &layers, count),
             arcs,
             master,
             outside: count,
@@ -200,6 +204,17 @@ impl Routes {
             }
         }
         cuts
+    }
+
+    pub(super) fn price(&self, lp: &LinearProgram, deadline: Option<Instant>) -> Option<MipResult> {
+        let windows = self.windows.as_ref()?;
+        let mut r = MipResult::unknown(lp.num_vars);
+        let end = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 4).min(std::time::Duration::from_millis(420))
+        });
+        windows.improve(lp, &mut r, end);
+        Some(r)
     }
 
     pub(super) fn improve(&self, result: &mut MipResult, end: Option<Instant>) {

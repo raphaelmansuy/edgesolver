@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "roadmap"))
 from campaign import check_lp, digest, linear_models
 
 
-def solve(row, base=BASE, new=NEW):
+def solve(row, base=BASE, new=NEW, *, references=None):
     name = row["instance"]
     seed = row["seed"]
     budget = max(1, min(int(row[k + "_nodes"]) for k in (base, new)))
@@ -51,7 +51,8 @@ def solve(row, base=BASE, new=NEW):
         err = check_lp(lp, x, z)
         assert err is None or err <= 1e-6
 
-        assert r["dual_bound"] <= reference()[name] + 1e-6
+        limit = (reference() if references is None else references)[name]
+        assert r["dual_bound"] <= limit + 1e-6
         out.update(
             {
                 k: z,

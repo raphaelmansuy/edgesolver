@@ -935,3 +935,178 @@ fn shared_link_detour_reprices_bounded_equipment() {
     assert_eq!(eval_primal(&lp, &r.x), (0., 14.));
     assert!(r.dual_bound <= 14.);
 }
+
+#[test]
+fn common_resource_proves_both_branches_or_declines() {
+    for seed in 0..12 {
+        let mut lp = LinearProgram::from_triplets(
+            7,
+            3,
+            3.,
+            vec![1., 3., -8., -9., 4., 7., -3.],
+            vec![0.; 7],
+            vec![INF, 2., 1., 1., 3., 3., 1.],
+            vec![-INF; 3],
+            vec![(seed % 4) as f64, (seed / 4) as f64, 2.],
+            vec![false, false, true, true, true, true, true],
+            vec![],
+            vec![
+                (0, 0, -1.),
+                (0, 1, -1.),
+                (0, 2, 5.),
+                (0, 4, -2.),
+                (0, 6, 12.),
+                (1, 0, -1.),
+                (1, 1, -1.),
+                (1, 3, 6.),
+                (1, 5, -3.),
+                (1, 6, 12.),
+                (2, 0, 1.),
+            ],
+        );
+        let mut best = INF;
+        // Include half-unit purchases, both shared choices, and every
+        // private decision, even nonminimal relief.
+        for k in 0..3200 {
+            let mut q = k;
+            let mut x = vec![];
+            for count in [5, 5, 2, 2, 4, 4, 2] {
+                let scale = if x.len() < 2 { 0.5 } else { 1. };
+                x.push((q % count) as f64 * scale);
+                q /= count;
+            }
+            let (v, z) = eval_primal(&lp, &x);
+            if v == 0. {
+                best = best.min(z);
+            }
+        }
+        let r = common_resource::solve(&lp, None).unwrap();
+        assert_eq!((r.primal_obj, r.dual_bound), (best, best));
+        assert!(common_resource::solve(&lp, Some(Instant::now())).is_none());
+        lp.c[6] = -100.;
+        assert!(common_resource::solve(&lp, None).is_none());
+        lp.c[6] = -3.;
+        lp.uc[1] += 0.1;
+        assert!(common_resource::solve(&lp, None).is_none());
+    }
+}
+
+#[test]
+fn support_rounding_can_drop_an_integral_lp_choice_without_claiming_a_bound() {
+    let lp = LinearProgram::from_triplets(
+        4,
+        3,
+        0.,
+        vec![0., 0., 0., 1.],
+        vec![0.; 4],
+        vec![1., 1., 1., 20.],
+        vec![-INF, 10., 10.],
+        vec![2., INF, INF],
+        vec![true, true, true, false],
+        vec![],
+        vec![
+            (0, 0, 1.),
+            (0, 1, 1.),
+            (0, 2, 1.),
+            (1, 0, 2.),
+            (1, 1, 8.),
+            (1, 3, 1.),
+            (2, 0, 2.),
+            (2, 2, 8.),
+            (2, 3, 1.),
+        ],
+    );
+    let r = recourse::round_support(&lp, &[1., 0.5, 0.5, 4.], None).unwrap();
+    assert_eq!(r.x, vec![0., 1., 1., 2.]);
+    assert_eq!(r.dual_bound, -INF);
+}
+
+#[test]
+fn modular_path_cuts_are_valid_for_both_wrap_directions() {
+    for (l, h) in [(7., 8.), (1., 2.), (5., 5.), (0., 9.)] {
+        // Two paid periods in [2,5], with their sum in [l,h] mod 10.
+        let lp = LinearProgram::from_triplets(
+            6,
+            3,
+            0.,
+            vec![-1., 0., 1., 10., 10., 0.],
+            vec![0.; 6],
+            vec![9., 9., 9., 1., 1., 1.],
+            vec![2., 2., l],
+            vec![5., 5., h],
+            vec![false, false, false, true, true, true],
+            vec![],
+            vec![
+                (0, 0, -1.),
+                (0, 1, 1.),
+                (0, 3, 10.),
+                (1, 1, -1.),
+                (1, 2, 1.),
+                (1, 4, 10.),
+                (2, 0, -1.),
+                (2, 2, 1.),
+                (2, 5, 10.),
+            ],
+        );
+        let mut r = MipResult::unknown(6);
+        if let Some((lower, _)) = periodic::bound(&lp, None) {
+            r.retain_bound(lower);
+        }
+        let optimum = (4..=10)
+            .map(|i| (i, (i % 10) as f64))
+            .find(|&(_, z)| z >= l && z <= h);
+        if let Some((z, _)) = optimum {
+            assert!(r.dual_bound <= z as f64 + 1e-8);
+            if l == 7. {
+                assert!(r.dual_bound >= 7. - 1e-8);
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_charge_forest_matches_all_bounded_flows() {
+    let arcs = [(0, 1), (0, 2), (0, 3), (1, 2), (2, 1), (1, 3), (3, 1)];
+    for seed in 0..16 {
+        let n = arcs.len();
+        let mut terms = vec![];
+        let mut c = vec![0.; 2 * n];
+        let mut b = vec![-1., -1., 1., 1.];
+        b.resize(4 + n, 0.);
+        let mut lower = b.clone();
+        lower[4..].fill(-INF);
+        for (j, &(a, d)) in arcs.iter().enumerate() {
+            c[j] = ((seed + 3 * j) % 5 + 1) as f64;
+            c[n + j] = ((seed * j + j + 1) % 7) as f64;
+            terms.extend([(a, j, -1.), (d, j, 1.), (4 + j, j, 1.), (4 + j, n + j, -2.)]);
+        }
+        let lp = LinearProgram::from_triplets(
+            2 * n,
+            4 + n,
+            0.,
+            c,
+            vec![0.; 2 * n],
+            [vec![2.; n], vec![1.; n]].concat(),
+            lower,
+            b,
+            [vec![false; n], vec![true; n]].concat(),
+            vec![],
+            terms,
+        );
+        let mut best = INF;
+        for mut code in 0..3usize.pow(n as u32) {
+            let mut x = vec![0.; 2 * n];
+            for j in 0..n {
+                x[j] = (code % 3) as f64;
+                x[j + n] = x[j].min(1.);
+                code /= 3;
+            }
+            let (v, z) = eval_primal(&lp, &x);
+            if v == 0. {
+                best = best.min(z);
+            }
+        }
+        let r = terminal_tree::solve(&lp, None).unwrap();
+        assert_eq!((r.primal_obj, r.dual_bound), (best, best));
+    }
+}

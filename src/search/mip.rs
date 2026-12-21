@@ -6,7 +6,9 @@
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
 mod activation;
 mod capacity;
+mod common_resource;
 mod cut_pool;
+mod cyclic;
 mod exchange;
 mod flow_mir;
 mod inventory;
@@ -18,6 +20,7 @@ mod oracles;
 mod ordered_routes;
 mod packing;
 mod parity;
+mod periodic;
 mod recourse;
 mod terminal_tree;
 use super::{
@@ -2309,6 +2312,12 @@ pub(crate) fn solve_profiled(
         if let Some(result) = parity::solve(orig_lp, deadline, max_nodes) {
             return (result, "parity-enumeration");
         }
+        if let Some(result) = cyclic::solve(orig_lp, deadline) {
+            return (result, "cyclic-inventory");
+        }
+        if let Some(result) = common_resource::solve(orig_lp, deadline) {
+            return (result, "common-resource");
+        }
         if let Some(result) = packing::solve(orig_lp, deadline) {
             return (result, "binary-packing-mitm");
         }
@@ -2320,8 +2329,21 @@ pub(crate) fn solve_profiled(
     let spent_lifted = max_nodes - remaining;
     let max_nodes = remaining;
     let independent = lots::bound(orig_lp, deadline);
+    let clock_bound = periodic::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
-    let local = refinement.start_neighborhood(orig_lp, deadline, max_nodes);
+    let mut routes = if let Refinement::Routes(r) = &refinement {
+        r.price(orig_lp, deadline)
+    } else {
+        None
+    };
+    if let Some(mut r) =
+        routes.take_if(|r| r.status == Status::Feasible && r.primal_obj == r.dual_bound)
+    {
+        r.nodes += spent_lifted;
+        r.status = Status::Optimal;
+        return (r, "time-window-pricing");
+    }
+    let local = routes.or_else(|| refinement.start_neighborhood(orig_lp, deadline, max_nodes));
     let spent = local.as_ref().map_or(0, |r| r.nodes);
     // The post-search repair needs both time and nodes. Unused
     // reservations are never charged to the reported node count.
@@ -2341,6 +2363,11 @@ pub(crate) fn solve_profiled(
         12,
     );
     if let Some(candidate) = local {
+        if matches!(refinement, Refinement::Routes(_))
+            && matches!(result.status, Status::Unknown | Status::Feasible)
+        {
+            result.retain_bound(candidate.dual_bound);
+        }
         result.nodes += candidate.nodes;
         result.lp_iters += candidate.lp_iters;
         if matches!(result.status, Status::Feasible | Status::Unknown)
@@ -2354,6 +2381,12 @@ pub(crate) fn solve_profiled(
         }
     }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
+    if let Some((lower, iters)) = clock_bound {
+        result.lp_iters += iters;
+        if matches!(result.status, Status::Unknown | Status::Feasible) {
+            result.retain_bound(lower);
+        }
+    }
     result.nodes += spent_lifted;
     exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
@@ -3109,6 +3142,11 @@ fn solve_mip_core(
     //     Lifted Cover + c-MIR + Disaggregated VUB + Flow Cover + Zero-Half + Clique),
     //     with Dual-Feasible Basis Extension Warm-Starts across up to 14 rounds!
     let is_restart = cutoff_ub.is_finite();
+    let support = if !is_restart && root_lp.status == LpStatus::Optimal {
+        recourse::round_support(lp, &root_lp.x, root_deadline)
+    } else {
+        None
+    };
     let max_cut_nnz = 96usize.max(n / 3);
     let max_total_cuts = if is_restart {
         (lp.num_cons / 4).clamp(24, 96)
@@ -3375,6 +3413,14 @@ fn solve_mip_core(
         });
         feasibility_jump(lp, &seeds, seed, fj_steps, fj_deadline)
     };
+
+    if let Some(candidate) = support
+        && (best_viol > 1e-7 || candidate.primal_obj < best_obj)
+    {
+        best_x = candidate.x;
+        best_viol = candidate.violation;
+        best_obj = candidate.primal_obj;
+    }
 
     // Check if rounded LP solution itself is already exact and better!
     if rv <= 1e-7 && (best_viol > 1e-7 || ro < best_obj) {

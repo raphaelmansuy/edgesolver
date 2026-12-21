@@ -1,0 +1,76 @@
+{
+  "binary": "b98bf675d181a193e4489471bf39da6f6305a81ef00c565871a8283f5c0dd9b6",
+  "k16x240b": {
+    "minimum": 11393,
+    "masks": 32768,
+    "sha256": "f143388581113bc4c2d50032a501c7d0c817f5b211b72e9576d4e4f40a0ca665",
+    "violation": 0.0
+  },
+  "mas76": {
+    "support": 21,
+    "subsets": 54264,
+    "restricted_minimum": 40005.054142,
+    "sha256": "114b73dbe17c1d1b4d37a09311424571781225e01edfbec1c6acb320214593f6",
+    "violation": 0.0
+  },
+  "mik-250-20-75-4": {
+    "minimum": -52301,
+    "total": 31,
+    "other_branch": -8761,
+    "levels": 197,
+    "sha256": "b29fe88b56bf3c924894f473cee77e25efb4dbaccb322e95c98b9210fb875e6d",
+    "violation": 0.0
+  },
+  "neos-1456979": {
+    "prices": [
+      -28,
+      52,
+      23,
+      81,
+      79,
+      20,
+      -20,
+      18,
+      55,
+      71,
+      42,
+      67,
+      -18,
+      12,
+      30,
+      36,
+      20,
+      -5,
+      23,
+      19,
+      98,
+      30,
+      68,
+      58,
+      4,
+      20,
+      44,
+      54,
+      55,
+      135,
+      103,
+      152,
+      68,
+      168,
+      118
+    ],
+    "tenths": 1752,
+    "least_reduced": 0,
+    "states": 18049,
+    "minimum": 176,
+    "sha256": "4858bf0d031363f0a61c047b5a8f9368bd079e6f7663b0b9ec1ba885bc0ccb3a",
+    "violation": 0.0
+  },
+  "neos-3627168-kasai": {
+    "minimum": 988585.62,
+    "masks": 16384,
+    "cycles": 16,
+    "sha256": "e0fce9d13f3ec671ad4f7964d1b01a398c9c5d128eca8ba40cf67a4949cca37e",
+    "violation": 0.0
+  }
+}
