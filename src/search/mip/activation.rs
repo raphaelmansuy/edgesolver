@@ -17,7 +17,23 @@ pub(super) struct Pricing {
     resources: Vec<usize>,
 }
 
+struct Region {
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    y: Vec<f64>,
+    bound: f64,
+    split: Option<usize>,
+}
+
 impl Pricing {
+    const MAX_SPLITS: u64 = 20;
+
+    pub(super) fn reserve(limit: u64) -> u64 {
+        // Leave at least three quarters of a finite budget to find
+        // the first incumbent. Charge only complete pairs of children.
+        2 * Self::MAX_SPLITS.min(limit / 8)
+    }
+
     pub(super) fn detect(lp: &LinearProgram) -> Option<Self> {
         let n = lp.num_vars;
         if n > 20000
@@ -108,6 +124,7 @@ impl Pricing {
         lp: &LinearProgram,
         result: &mut MipResult,
         deadline: Option<Instant>,
+        max_nodes: u64,
     ) {
         if result.status != Status::Feasible || !result.primal_obj.is_finite() {
             return;
@@ -122,16 +139,123 @@ impl Pricing {
             })
             .collect();
         let relaxation = lp.with_extra_rows(&extra);
-        let mut y = vec![0.; relaxation.num_cons];
+        let mut root = Region {
+            lower: lp.lx.clone(),
+            upper: lp.ux.clone(),
+            y: vec![0.; relaxation.num_cons],
+            bound: result.dual_bound,
+            split: None,
+        };
+        let mut warm = None;
+        let mut trials = std::collections::BTreeSet::new();
+        let gates = self.price(&relaxation, &mut root, deadline, result.primal_obj, 1024);
+        self.repair(lp, &gates, result, deadline, &mut warm);
+        trials.insert(gates);
+        let mut queue = vec![root];
+        // Both children inherit the certified parent bound. Thus even an
+        // interrupted price update keeps a cover of the full feasible set.
+        for splits in 0..=Self::MAX_SPLITS {
+            let i = queue
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.bound.total_cmp(&b.1.bound))
+                .unwrap()
+                .0;
+            let parent = &queue[i];
+            result.retain_bound(parent.bound);
+            let Some(j) = parent.split else {
+                break;
+            };
+            if splits == Self::MAX_SPLITS
+                || max_nodes.saturating_sub(result.nodes) < 2
+                || deadline.is_some_and(|d| Instant::now() >= d)
+            {
+                break;
+            }
+            let parent = queue.swap_remove(i);
+            for open in [false, true] {
+                let mut child = Region {
+                    lower: parent.lower.clone(),
+                    upper: parent.upper.clone(),
+                    y: parent.y.clone(),
+                    bound: parent.bound,
+                    split: None,
+                };
+                if open {
+                    child.lower[j] = 1.;
+                } else {
+                    child.upper[j] = 0.;
+                }
+                result.nodes += 1;
+                let gates = self.price(&relaxation, &mut child, deadline, f64::INFINITY, 176);
+                if trials.len() < 16 && trials.insert(gates.clone()) {
+                    self.repair(lp, &gates, result, deadline, &mut warm);
+                }
+                queue.push(child);
+            }
+        }
+    }
+    fn repair(
+        &self,
+        lp: &LinearProgram,
+        gates: &[bool],
+        result: &mut MipResult,
+        end: Option<Instant>,
+        warm: &mut Option<super::BasisState>,
+    ) {
+        if end.is_some_and(|d| Instant::now() >= d) || gates.is_empty() {
+            return;
+        }
+        let mut lo = lp.lx.clone();
+        let mut hi = lp.ux.clone();
+        for (g, &open) in self.groups.iter().zip(gates) {
+            if open {
+                lo[g.gate] = 1.;
+            } else {
+                hi[g.gate] = 0.;
+                for &(j, _) in &g.items {
+                    hi[j] = 0.;
+                }
+            }
+        }
+        if let Some(sr) =
+            super::solve_dual_simplex(lp, Some(&lo), Some(&hi), warm.as_ref(), 2000, false, end)
+        {
+            result.lp_iters += sr.sol.iterations as u64;
+            *warm = sr.basis;
+            result.offer(lp, sr.sol.x);
+        }
+    }
+    fn price(
+        &self,
+        lp: &LinearProgram,
+        region: &mut Region,
+        deadline: Option<Instant>,
+        upper: f64,
+        rounds: usize,
+    ) -> Vec<bool> {
+        let mut y = region.y.clone();
+        let mut freq = vec![0.; lp.num_vars];
+        let mut samples = 0.;
         let mut candidate = y.clone();
         let mut price = lp.c.clone();
         let mut x = vec![0.; lp.num_vars];
         let mut gradient = vec![0.; lp.num_cons];
         let mut order = Vec::new();
         let mut peak = f64::NEG_INFINITY;
-        for iter in 0..1024 {
+        let mut mean = vec![0.; lp.num_cons];
+        for iter in 0..=rounds {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 break;
+            }
+            if iter == rounds && samples > 0. {
+                for &i in &self.resources {
+                    y[i] = mean[i] / samples;
+                }
+            } else if iter >= rounds / 2 {
+                for &i in &self.resources {
+                    mean[i] += y[i];
+                }
             }
             price.copy_from_slice(&lp.c);
             let mut constant = lp.c0;
@@ -143,6 +267,9 @@ impl Pricing {
             }
             for (v, &c) in x.iter_mut().zip(&price) {
                 *v = if c < 0. { 1. } else { 0. };
+            }
+            if iter >= rounds / 2 {
+                samples += 1.;
             }
             for g in &self.groups {
                 // With the gate open, take negative cost items and fill
@@ -165,7 +292,14 @@ impl Pricing {
                     remaining -= x[j] * w;
                     cost += x[j] * price[j];
                 }
-                x[g.gate] = if cost < 0. { 1. } else { 0. };
+                x[g.gate] = if cost < 0. {
+                    region.upper[g.gate]
+                } else {
+                    region.lower[g.gate]
+                };
+                if iter >= rounds / 2 {
+                    freq[g.gate] += x[g.gate];
+                }
                 y[g.load] = marginal;
                 for (k, &(j, w)) in g.items.iter().enumerate() {
                     x[j] *= x[g.gate];
@@ -187,15 +321,38 @@ impl Pricing {
                     norm += gradient[i] * gradient[i];
                 }
             }
-            if norm <= 1e-16 || value >= result.primal_obj {
+            if norm <= 1e-16 {
                 break;
             }
-            let step = (result.primal_obj - value) / norm / (1. + iter as f64 / 8.);
+            let target = if upper.is_finite() {
+                (upper - peak) / (1. + iter as f64 / 6.)
+            } else {
+                ((1. + region.bound.abs()) * 2e-4) / (1. + iter as f64 / 12.)
+            };
+            let step = (target + peak - value) / norm;
             for &i in &self.resources {
                 y[i] = (y[i] - step * gradient[i]).min(0.);
             }
         }
-        let bound = relaxation.safe_dual_bound(&candidate, &lp.lx, &lp.ux);
-        result.retain_bound(bound);
+        region.bound =
+            region
+                .bound
+                .max(lp.safe_dual_bound(&candidate, &region.lower, &region.upper));
+        region.y = candidate;
+        region.split = self
+            .groups
+            .iter()
+            .map(|g| g.gate)
+            .filter(|&j| freq[j] > 0. && freq[j] < samples)
+            .min_by(|&a, &b| {
+                (freq[a] - 0.5 * samples)
+                    .abs()
+                    .total_cmp(&(freq[b] - 0.5 * samples).abs())
+            });
+
+        self.groups
+            .iter()
+            .map(|g| freq[g.gate] > 0.5 * samples)
+            .collect()
     }
 }

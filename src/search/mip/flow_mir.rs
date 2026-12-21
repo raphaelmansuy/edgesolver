@@ -2,6 +2,7 @@
 //! Recognition is deliberately exact. Every selected arc has a proof
 //! 0 <= x <= U y for a nonnegative integer y, with integral U.
 use super::{LinearProgram, LinearRow};
+mod stars;
 
 struct Balance {
     demand: i64,
@@ -170,6 +171,10 @@ pub(super) fn bound(
     result: &mut super::MipResult,
     deadline: Option<std::time::Instant>,
 ) {
+    if let Some(lb) = stars::bound(lp, network, result, deadline) {
+        result.retain_bound(lb);
+        return;
+    }
     super::cut_pool::optimize((20, 14), lp.clone(), result, deadline, |x| {
         let mut rows = Vec::new();
         network.separate(x, &mut rows);

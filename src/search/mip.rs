@@ -22,6 +22,7 @@ mod packing;
 mod parity;
 mod periodic;
 mod recourse;
+mod repeated_weights;
 mod terminal_tree;
 use super::{
     clauses::WatchedClauseDb,
@@ -1068,6 +1069,7 @@ fn reduced_cost_fix(
 /// strong-branching probes AND every solved B&B child node across all parallel workers!
 #[derive(Clone)]
 struct Pseudocosts {
+    priority: Option<Vec<f64>>,
     sum_down: Vec<f64>,
     cnt_down: Vec<u32>,
     sum_up: Vec<f64>,
@@ -1078,11 +1080,57 @@ struct Pseudocosts {
     tot_cnt_up: u64,
 }
 
+// Resolve a scarce aggregate before exploring nearly interchangeable
+// items in cheaper totals. Only influences ordering, never pruning.
+fn total_priority(lp: &LinearProgram, y: &[f64]) -> Option<Vec<f64>> {
+    let m = lp.is_int.iter().filter(|v| !**v).count();
+    if !(2..=32).contains(&m) || lp.num_vars < 10 * m {
+        return None;
+    }
+    let mut priority = vec![0.; lp.num_vars];
+    let mut seen = vec![false; lp.num_vars];
+    let mut count = 0;
+    for (i, &price) in y.iter().take(lp.num_cons).enumerate() {
+        if lp.lc[i] != 0. || lp.uc[i] != 0. {
+            continue;
+        }
+        let range = lp.row_ptr[i]..lp.row_ptr[i + 1];
+        if range.len() < 5 {
+            continue;
+        }
+        let mut totals = range.clone().filter(|&k| !lp.is_int[lp.col_idx[k]]);
+        let Some(total) = totals.next() else {
+            continue;
+        };
+        if totals.next().is_some()
+            || lp.c[lp.col_idx[total]] != 0.
+            || range.clone().any(|k| {
+                k != total
+                    && (lp.row_val[k].signum() == lp.row_val[total].signum()
+                        || lp.ux[lp.col_idx[k]] > 1.)
+            })
+        {
+            continue;
+        }
+        if std::mem::replace(&mut seen[lp.col_idx[total]], true) {
+            return None;
+        }
+        count += 1;
+        let score = (price * lp.row_val[total]).abs();
+        for k in range {
+            let j = lp.col_idx[k];
+            priority[j] = score.max(priority[j]);
+        }
+    }
+    (count == m).then_some(priority)
+}
+
 impl Pseudocosts {
     const RELIABLE_CNT: u32 = 4;
 
     fn new(n: usize) -> Self {
         Self {
+            priority: None,
             sum_down: vec![0.0; n],
             cnt_down: vec![0; n],
             sum_up: vec![0.0; n],
@@ -2172,6 +2220,20 @@ impl MipResult {
         }
     }
 
+    fn offer(&mut self, lp: &LinearProgram, x: Vec<f64>) {
+        let (violation, obj) = eval_primal(lp, &x);
+        if matches!(self.status, Status::Unknown | Status::Feasible)
+            && violation <= 1e-7
+            && obj < self.primal_obj
+            && obj >= self.dual_bound
+        {
+            self.primal_obj = obj;
+            self.violation = violation;
+            self.x = x;
+            self.status = Status::Feasible;
+        }
+    }
+
     fn retain_bound(&mut self, lb: f64) {
         if lb.is_finite() && lb <= self.primal_obj {
             self.dual_bound = self.dual_bound.max(lb);
@@ -2255,7 +2317,7 @@ impl Refinement {
             Self::Routes(_) => (40, 40),
             Self::Shared(_) => (6, 315),
             Self::Design(_) => (10, 180),
-            Self::Pricing(_) => (20, 60),
+            Self::Pricing(_) => (6, 320),
             Self::Inventory(_) => (6, 320),
             Self::Network(_) => (8, 240),
             Self::Repair(_) => (8, 210),
@@ -2281,7 +2343,7 @@ impl Refinement {
             Self::Routes(r) => r.improve(result, end),
             Self::Shared(s) => s.improve(lp, result, end),
             Self::Design(d) => d.improve(lp, result, end),
-            Self::Pricing(p) => p.improve(lp, result, end),
+            Self::Pricing(p) => p.improve(lp, result, end, max_nodes),
             Self::Inventory(plan) => plan.improve(lp, result, end),
             Self::Network(net) => flow_mir::bound(lp, &net, result, end),
             Self::Repair(repair) => repair.improve(lp, result, end, max_nodes),
@@ -2347,10 +2409,10 @@ pub(crate) fn solve_profiled(
     let spent = local.as_ref().map_or(0, |r| r.nodes);
     // The post-search repair needs both time and nodes. Unused
     // reservations are never charged to the reported node count.
-    let reserved = if matches!(refinement, Refinement::Repair(_)) {
-        neighborhood::Repair::reserve(max_nodes)
-    } else {
-        0
+    let reserved = match refinement {
+        Refinement::Repair(_) => neighborhood::Repair::reserve(max_nodes),
+        Refinement::Pricing(_) => activation::Pricing::reserve(max_nodes),
+        _ => 0,
     };
     let search_deadline = deadline.map(|d| refinement.search_deadline(d));
     let mut result = solve_mip_with_ub(
@@ -3155,6 +3217,66 @@ fn solve_mip_core(
     };
     let max_cut_rounds = if is_restart { 3 } else { 26 };
 
+    let extend = |active_lp: &LinearProgram,
+                  root_lp: &lp::LpSolution,
+                  root_basis: &Option<BasisState>,
+                  cuts: &[LinearRow],
+                  want_gmi: bool| {
+        let m_old = active_lp.num_cons;
+        let next_lp = active_lp.with_extra_rows(cuts);
+        let m_new = next_lp.num_cons;
+        // Extend parent dual-feasible BasisState by making the `m_new - m_old` new cut slacks basic!
+        let ext_basis = root_basis
+            .as_ref()
+            .map(|pb| pb.with_basic_slacks(n, m_old..m_new));
+        let mut warm_y = root_lp.y.clone();
+        warm_y.resize(m_new, 0.0);
+        let solved = solve_node_lp(
+            &next_lp,
+            None,
+            &root_lx,
+            &root_ux,
+            Some(&root_lp.x),
+            Some(&warm_y),
+            ext_basis.as_ref(),
+            root_lp_iters / 2,
+            want_gmi,
+            root_deadline,
+        );
+        (next_lp, solved)
+    };
+    // Long knapsack cuts can be valuable for pricing but expensive at
+    // every descendant. Keep their basis separate from the search tree.
+    if !is_restart && root_lp.status == LpStatus::Optimal && root_basis.is_some() {
+        let mut pool = None;
+        for _ in 0..6 {
+            if root_deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            let (cur, x, basis) = match &pool {
+                Some((p, s, b)) => (p, s, b),
+                None => (&active_lp, &root_lp, &root_basis),
+            };
+            let mut cuts = vec![];
+            repeated_weights::separate(lp, &x.x, &mut cuts);
+            if cuts.is_empty() {
+                break;
+            }
+            let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false);
+            total_lp_iters += sol.iterations as u64;
+            if sol.status != LpStatus::Optimal {
+                break;
+            }
+            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
+            if trace {
+                eprintln!(
+                    "mip repeated weights rows={} lb={discarded_cut_lb}",
+                    cuts.len()
+                );
+            }
+            pool = Some((next, sol, basis));
+        }
+    }
     let mut before_tail = None;
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
@@ -3204,27 +3326,8 @@ fn solve_mip_core(
         if cuts.is_empty() {
             break;
         }
-        let m_old = active_lp.num_cons;
-        let next_lp = active_lp.with_extra_rows(&cuts);
-        let m_new = next_lp.num_cons;
-        // Extend parent dual-feasible BasisState by making the `m_new - m_old` new cut slacks basic!
-        let ext_basis = root_basis
-            .as_ref()
-            .map(|pb| pb.with_basic_slacks(n, m_old..m_new));
-        let mut warm_y = root_lp.y.clone();
-        warm_y.resize(m_new, 0.0);
-        let (next_sol, next_basis, next_gmi, _) = solve_node_lp(
-            &next_lp,
-            None,
-            &root_lx,
-            &root_ux,
-            Some(&root_lp.x),
-            Some(&warm_y),
-            ext_basis.as_ref(),
-            root_lp_iters / 2,
-            true,
-            root_deadline,
-        );
+        let (next_lp, (next_sol, next_basis, next_gmi, _)) =
+            extend(&active_lp, &root_lp, &root_basis, &cuts, true);
         total_lp_iters += next_sol.iterations as u64;
         if next_sol.status == LpStatus::Infeasible {
             return MipResult {
@@ -3305,7 +3408,7 @@ fn solve_mip_core(
             // A valid bound survives dropping these rows. Keep it out of
             // pseudocosts and queue priorities for the retained LP basis.
             if next_lb.is_finite() {
-                discarded_cut_lb = next_lb;
+                discarded_cut_lb = discarded_cut_lb.max(next_lb);
             }
             break;
         }
@@ -3841,6 +3944,7 @@ fn solve_mip_core(
 
     let mut heap: BinaryHeap<BbNode> = BinaryHeap::new();
     let mut pseudocosts = Pseudocosts::new(n);
+    pseudocosts.priority = total_priority(lp, &root_lp.y);
     let mut conflicts = WatchedClauseDb::new(n);
     let sym_group = SymmetryGroup::detect(&active_lp, &global_root_lx, &global_root_ux);
     // Inject exact verified Root Lex-Leader / Packing-Orbitope Symmetry-Breaking Cuts
@@ -4634,6 +4738,21 @@ fn pick_branch_var_strong(
     }
     if fracs.is_empty() {
         return Ok(None);
+    }
+    if let Some(priority) = &pseudocosts.priority
+        && let Some(&(_, column, value, _, _)) = fracs.iter().max_by(|a, b| {
+            priority[a.1]
+                .total_cmp(&priority[b.1])
+                .then(a.3.min(a.4).total_cmp(&b.3.min(b.4)))
+        })
+        && priority[column] > 0.
+    {
+        return Ok(Some(Branch {
+            column,
+            value,
+            down: node_lb,
+            up: node_lb,
+        }));
     }
     if fracs.len() == 1 {
         return Ok(Some(Branch {
