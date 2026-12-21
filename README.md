@@ -64,6 +64,8 @@ Use a single model interface for scheduling, routing and numerical optimization.
 
 The LP bound evaluator encloses reduced costs and rounds sums downward. A numerical status still depends on parsing, presolve, relaxations and search. Use an independently checked proof for decisions requiring exact optimality. GPU status codes alone cannot certify infeasibility.
 
+The [LP integrity and twelve-model MILP report](specs/70-integrity-and-bounds.md) includes the corrected source-to-proof checks, independent solution replay, per-instance comparisons with HiGHS and SCIP, and remaining bound regressions.
+
 
 ---
 
