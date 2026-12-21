@@ -1,0 +1,11 @@
+{
+  "variables": 18,
+  "integers": 11,
+  "bound_sides": 29,
+  "row_sides": 24,
+  "objective": 1201500.0,
+  "derivations": 2537,
+  "verification": "Successfully verified optimal value range [1201500, 1201500].",
+  "mps_sha256": "a1f0cb79a95639450dd984473a00efca24365457153d7fcb859c6581ddab4c2c",
+  "proof_sha256": "09c90fdbd3309f4053f46314672ee46d4cc675b5676c6bbb3feb6cc8b1554bcf"
+}

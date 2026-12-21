@@ -1,4 +1,5 @@
 //! Best-bound disjunctions on the setup decisions of the priced lot relaxation.
+mod calendar;
 use super::{Instant, LinearProgram, Period, Q, Resource};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -222,7 +223,19 @@ pub(super) fn strengthen(
             else {
                 return floor as i128;
             };
-            let lb = parent.max(value);
+            let mut lb = parent.max(value);
+            if split.is_none()
+                && let Some(bound) = calendar::bound(&mut search, &prices)
+            {
+                lb = lb.max(bound);
+                if search
+                    .incumbent
+                    .as_ref()
+                    .is_some_and(|(z, _)| lb == *z as i64 * SCALE)
+                {
+                    return lb as i128;
+                }
+            }
             if let Some(k) = branch {
                 queue.push(Reverse((lb, fix, prices, Some(k))));
             } else {

@@ -185,6 +185,139 @@ impl Test {
         }
         true
     }
+    fn active_gate(&self, group: &[usize], b: &Bounds) -> Option<usize> {
+        group.iter().copied().find(|&j| {
+            self.rows[j]
+                .iter()
+                .all(|q| q.terms.iter().map(|&(k, w)| w * b[k].0).sum::<f64>() >= q.lower)
+        })
+    }
+    // Pair coordinates that participate in precisely the same
+    // disjunctions. Sweep possible placements in objective order.
+    fn place(&self, lp: &LinearProgram, r: &mut MipResult, end: Option<Instant>) -> Option<()> {
+        use crate::Rng;
+        let mut signature = vec![0u128; self.index.len()];
+        for (g, options) in self.groups.iter().enumerate() {
+            for &j in options {
+                for row in &self.rows[j] {
+                    for &(k, _) in &row.terms {
+                        signature[k] |= 1 << g;
+                    }
+                }
+            }
+        }
+        let mut objects = vec![];
+        for (k, &sig) in signature.iter().enumerate() {
+            if sig == 0 || signature[..k].contains(&sig) {
+                continue;
+            }
+            let other = signature.iter().rposition(|&s| s == sig)?;
+            if other == k {
+                return None;
+            }
+            let (a, b) = if lp.c[self.index[k]] >= lp.c[self.index[other]] {
+                (k, other)
+            } else {
+                (other, k)
+            };
+            objects.push((a, b, sig));
+        }
+        if !(2..=16).contains(&objects.len()) {
+            return None;
+        }
+        let mut rng = Rng(23);
+        let obj = self.index[self.main];
+        let lower = (r.dual_bound - lp.c0) / lp.c[obj];
+        if !lower.is_finite() || lower <= 0. {
+            return None;
+        }
+        let mut ceiling = lower * 2.;
+        let tick = 10_f64.powf(lower.log10().floor() - 1.);
+        for _ in 0..3000 {
+            if end.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            let mut b: Vec<_> = self.index.iter().map(|&j| (lp.lx[j], lp.ux[j])).collect();
+            b[self.main].1 = ceiling;
+            for row in &self.plain {
+                row.propagate(&mut b)?;
+            }
+            let mut x = lp.lx.clone();
+            let mut active = 0u128;
+            let mut ok = true;
+            rng.shuffle(&mut objects);
+            for &(a, c, sig) in &objects {
+                let mask = active & sig;
+                active |= sig;
+                let mut found = false;
+                let (left, right) = b[a];
+                let (bottom, top) = b[c];
+                if !right.is_finite() || !top.is_finite() {
+                    return None;
+                }
+                'grid: for u in 0..=32 {
+                    let x0 = left + u as f64 * tick;
+                    if x0 > right + 1e-7 {
+                        break;
+                    }
+                    b[a] = (x0, x0);
+                    for v in 0..=32 {
+                        let y0 = bottom + v as f64 * tick;
+                        if y0 > top + 1e-7 {
+                            break;
+                        }
+                        b[c] = (y0, y0);
+                        let mut todo = mask;
+                        while todo != 0 {
+                            let g = todo.trailing_zeros() as usize;
+                            if self.active_gate(&self.groups[g], &b).is_none() {
+                                break;
+                            }
+                            todo &= todo - 1;
+                        }
+                        if todo == 0 {
+                            x[self.index[a]] = x0;
+                            x[self.index[c]] = y0;
+                            found = true;
+                            break 'grid;
+                        }
+                    }
+                }
+                if !found {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            for g in &self.groups {
+                let j = self.active_gate(g, &b)?;
+                x[j] = 1.;
+            }
+            for q in &self.plain {
+                let mut lo = q.lower;
+                let mut coeff = 0.;
+                for &(k, w) in &q.terms {
+                    if k == self.main {
+                        coeff = w;
+                    } else {
+                        lo -= w * x[self.index[k]];
+                    }
+                }
+                if coeff > 0. {
+                    x[obj] = x[obj].max((lo / coeff).ceil());
+                }
+            }
+            let height = x[obj];
+            let old = r.primal_obj;
+            r.offer(lp, x);
+            if r.primal_obj < old {
+                ceiling = ceiling.min(height);
+            }
+        }
+        Some(())
+    }
     pub(super) fn improve(
         self,
         lp: &LinearProgram,
@@ -210,5 +343,6 @@ impl Test {
             r.retain_bound(lp.c[j].mul_add(u, lp.c0).next_down());
         }
         r.nodes += initial - budget;
+        self.place(lp, r, end);
     }
 }

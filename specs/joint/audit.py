@@ -40,7 +40,7 @@ def jobs():
                 yield r | {k + "_nodes": n for k in (BASE, NEW)}
 
 
-def replay():
+def replay(rows, base, new):
     sys.path.insert(0, str(HERE.parent / "capacity"))
     from matched import solve
 
@@ -50,7 +50,7 @@ def replay():
     ]["minimum"]
     with ThreadPoolExecutor(2) as pool:
         for i, r in enumerate(
-            pool.map(lambda row: solve(row, BASE, NEW, references=refs), jobs())
+            pool.map(lambda row: solve(row, base, new, references=refs), rows)
         ):
             if not i:
                 out = csv.DictWriter(
@@ -61,10 +61,10 @@ def replay():
             sys.stdout.flush()
 
 
-def report(rows):
-    for k in (BASE, "highs", "scip"):
-        print(k, "primal", pairs(rows, NEW, k, ""), "dual", pairs(rows, NEW, k, "_lb"))
-    for k in (BASE, NEW, "highs", "scip"):
+def report(rows, base=BASE, new=NEW):
+    for k in (base, "highs", "scip"):
+        print(k, "primal", pairs(rows, new, k, ""), "dual", pairs(rows, new, k, "_lb"))
+    for k in (base, new, "highs", "scip"):
         print(
             k,
             sum(bool(r[k]) for r in rows),
@@ -175,6 +175,6 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
     if "--matched" in sys.argv:
-        replay()
+        replay(jobs(), BASE, NEW)
     else:
         check()
