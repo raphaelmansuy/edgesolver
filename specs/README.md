@@ -78,3 +78,5 @@
 | [22 · Congestion and incremental propagation](22-congestion.md) | How time windows connect congested machines and strengthen square-shop proofs | [77 stage comparisons](congestion/stages.csv), [996 runs](congestion/runs.csv), [summary](congestion/summary.csv) |
 
 The numbered requirements are scoped to this release. Research questions are explicitly separate. All implementations here are independent. The crate and offline tests run independently. The optional compatibility suite requires the public example archives listed in [05](05-validation.md).
+
+[Priced production runs and setup branching](64-milp-pricing-and-setup-branches.md) checks the binkar10_1 and mad incumbents and the tr12-30 bound against HiGHS and SCIP.

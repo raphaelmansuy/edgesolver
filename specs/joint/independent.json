@@ -1,0 +1,25 @@
+{
+  "tr12-30": {
+    "sha256": "2a7983305400189ae1ecb8e40a22e39d96fada3e9eb67b2583b92d7cb056c83a",
+    "highs": {
+      "nodes": 12755,
+      "lower": 130431.24348619832,
+      "incumbent": 130605.0,
+      "seconds": 48.535083250142634
+    },
+    "scip": {
+      "lower": 130423.51899102842,
+      "incumbent": 130624.0,
+      "nodes": 31771
+    }
+  },
+  "binkar10_1": {
+    "sha256": "71dc18a14f1d26f39473eaf64b81c12691a0c0d4ab00dec43679071ed7f3e09c",
+    "highs": {
+      "nodes": 5765,
+      "lower": 6742.200024,
+      "incumbent": 6742.200024,
+      "seconds": 17.940292624756694
+    }
+  }
+}

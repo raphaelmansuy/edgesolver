@@ -175,7 +175,7 @@ fn lot_duals_never_exclude_a_feasible_optimum() {
                     })
                     .min()
                     .unwrap();
-                let lb = lots::bound(&lp, None).unwrap().lower;
+                let lb = lots::bound(&lp, None, &mut 32).unwrap().lower;
                 assert!(lb > 0. && lb <= optimum as f64);
             }
         }
@@ -250,7 +250,18 @@ fn interrupted_integral_iterate_cannot_close_unresolved_search() {
         vec![],
         vec![(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)],
     );
-    let r = solve_mip_core(&lp, &[], true, 1, Some(Instant::now()), 100, true, INF, 0);
+    let r = solve_mip_core(
+        &lp,
+        &[],
+        true,
+        1,
+        Some(Instant::now()),
+        100,
+        true,
+        INF,
+        0,
+        None,
+    );
     assert!(r.dual_bound <= 2.);
     assert_ne!(r.status, Status::Infeasible);
     if r.status == Status::Optimal {
@@ -1517,4 +1528,191 @@ fn restricted_search_cannot_publish_its_local_optimum() {
     assert_eq!(r.primal_obj, 20.);
     assert!(r.dual_bound > 10. && r.dual_bound <= 10.005);
     assert!(r.nodes <= 30);
+}
+
+#[test]
+fn setup_frontier_covers_both_sides_under_small_budgets() {
+    // Two products, two periods. After fixing setups, the only free
+    // decisions are the two quantities carried from the first period.
+    // The stock box intersected with bounds on their sum is integral.
+    let mut split = false;
+    for a in 0..=2 {
+        for cap in (a + 3)..=(a + 8) {
+            let mut rows = vec![];
+            for i in 0..2 {
+                let j = 6 * i;
+                let r = 4 * i;
+                rows.extend([
+                    (r, j, 1.),
+                    (r, j + 2, -1.),
+                    (r + 1, j + 2, 1.),
+                    (r + 1, j + 1, 1.),
+                    (r + 1, j + 3, -1.),
+                    (r + 2, j, 1.),
+                    (r + 2, j + 4, -9.),
+                    (r + 3, j + 1, 1.),
+                    (r + 3, j + 5, -9.),
+                    (8, j, 1.),
+                    (8, j + 4, 1.),
+                    (9, j + 1, 1.),
+                    (9, j + 5, 2.),
+                ]);
+            }
+            let lp = LinearProgram::from_triplets(
+                12,
+                10,
+                0.,
+                vec![0., 1., 1., 0., 4., 9., 1., 0., 2., 0., 3., 11.],
+                vec![0.; 12],
+                [9., 9., 9., 9., 1., 1.].repeat(2),
+                vec![a as f64, 3., -INF, -INF, 1., 4., -INF, -INF, -INF, -INF],
+                vec![a as f64, 3., 0., 0., 1., 4., 0., 0., cap as f64, 11.],
+                [false, false, false, false, true, true].repeat(2),
+                vec![],
+                rows,
+            );
+            let mut best = f64::INFINITY;
+            for u in 0..=3 {
+                for v in 0..=4 {
+                    let x = [
+                        (a + u) as f64,
+                        (3 - u) as f64,
+                        u as f64,
+                        0.,
+                        f64::from(a + u > 0),
+                        f64::from(u < 3),
+                        (1 + v) as f64,
+                        (4 - v) as f64,
+                        v as f64,
+                        0.,
+                        1.,
+                        f64::from(v < 4),
+                    ];
+                    let (err, z) = eval_primal(&lp, &x);
+                    if err == 0. {
+                        best = best.min(z);
+                    }
+                }
+            }
+            let mut previous = 0.;
+            for budget in [1, 2, 3, 4, 5, 8, 40] {
+                let mut left = budget;
+                let r = lots::bound(&lp, None, &mut left).unwrap();
+                assert!(left > 0 && left <= budget);
+                split |= budget - left >= 3;
+                assert!(previous <= r.lower && r.lower <= best);
+                previous = r.lower;
+                if let Some((z, x)) = r.incumbent {
+                    assert_eq!(eval_primal(&lp, &x), (0., z));
+                    assert!(z >= best);
+                }
+            }
+            let mut left = 32;
+            lots::bound(&lp, Some(Instant::now()), &mut left);
+            assert!(left >= 31);
+        }
+    }
+    assert!(split);
+}
+
+#[test]
+fn deviation_cover_reconstructs_original_signed_slacks() {
+    // Assign one of two tasks to each bin. The cross assignment has
+    // equal weights. A side constraint rules it out in the second run.
+    let lp = LinearProgram::from_triplets(
+        8,
+        7,
+        0.,
+        vec![0., 0., 0., 0., 1., 1., 1., 1.],
+        vec![0.; 8],
+        vec![1.; 8],
+        vec![1., 1., -INF, -INF, 0., 0., 0.],
+        vec![1., 1., 1., 1., INF, 0., 0.],
+        vec![true, true, true, true, false, false, false, false],
+        vec![],
+        vec![
+            (0, 0, 1.),
+            (0, 2, 1.),
+            (1, 1, 1.),
+            (1, 3, 1.),
+            (2, 0, 1.),
+            (2, 1, 1.),
+            (3, 2, 1.),
+            (3, 3, 1.),
+            (4, 0, 0.2),
+            (4, 1, 0.5),
+            (4, 2, 0.5),
+            (4, 3, 0.3),
+            (5, 0, -0.1),
+            (5, 1, -0.25),
+            (5, 2, 0.25),
+            (5, 3, 0.15),
+            (5, 4, 1.),
+            (5, 5, -1.),
+            (6, 0, 0.1),
+            (6, 1, 0.25),
+            (6, 2, -0.25),
+            (6, 3, -0.15),
+            (6, 6, 1.),
+            (6, 7, -1.),
+        ],
+    );
+    let plan = deviation::Balance::detect(&lp).unwrap();
+    let mut r = MipResult::unknown(8);
+    plan.improve(&lp, &mut r, None);
+    assert_eq!(r.primal_obj, 0.);
+    assert_eq!(&r.x[..4], &[0., 1., 1., 0.]);
+    assert_eq!(r.dual_bound, -INF);
+    let mut restricted = lp;
+    restricted.ux[1] = 0.;
+    let mut r = MipResult::unknown(8);
+    plan.improve(&restricted, &mut r, None);
+    assert_eq!(r.status, Status::Unknown);
+}
+
+#[test]
+fn priced_chains_restore_stops_and_reject_overloaded_runs() {
+    // Each group can start one run covering both periods, or pay
+    // a second setup. Capacities admit the two longer runs together.
+    let mut rows = vec![];
+    for g in 0..2 {
+        let j = 7 * g;
+        let i = 4 + 4 * g;
+        rows.extend([
+            (2 * g, j + 2, 1.),
+            (2 * g + 1, j + 3, 1.),
+            (2 * g + 1, j + 4, 1.),
+            (i, j, 1.),
+            (i, j + 2, -1.),
+            (i + 1, j + 2, 1.),
+            (i + 1, j + 3, -1.),
+            (i + 1, j + 5, -1.),
+            (i + 2, j + 3, 1.),
+            (i + 2, j + 4, 1.),
+            (i + 2, j + 6, -1.),
+            (i + 3, j + 1, 1.),
+            (i + 3, j + 4, -1.),
+            (12, j, 1.),
+            (13, j + 1, 1.),
+        ]);
+    }
+    let mut lp = LinearProgram::from_triplets(
+        14,
+        14,
+        0.,
+        [1., 2., 1., 1., 1., 0., 0.].repeat(2),
+        vec![0.; 14],
+        vec![1.; 14],
+        [vec![1.; 4], vec![0.; 8], vec![-INF; 2]].concat(),
+        [vec![1.; 4], vec![0.; 8], vec![2.; 2]].concat(),
+        [true, true, false, false, false, false, false].repeat(2),
+        vec![],
+        rows,
+    );
+    let map: Vec<_> = (0..14).collect();
+    let x = runs::priced(&lp, &map, &lp, &[0.; 14], None).unwrap();
+    assert_eq!(eval_primal(&lp, &x), (0., 6.));
+    assert!(runs::priced(&lp, &map, &lp, &[0.; 14], Some(Instant::now())).is_none());
+    lp.uc[12] = 1.;
+    assert!(runs::priced(&lp, &map, &lp, &[0.; 14], None).is_none());
 }
