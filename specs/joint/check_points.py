@@ -1,4 +1,4 @@
-"""Verify the sparse witnesses directly against the three original MPS texts."""
+"""Verify the sparse witnesses directly against the original MPS texts."""
 
 from collections import defaultdict
 from fractions import Fraction
@@ -29,8 +29,12 @@ def verify(path, record):
         elif section == "ROWS":
             rows[data[0]] = tag
         elif section == "BOUNDS":
-            assert tag in {"UP", "PL"}
-            if tag == "UP":
+            assert tag in {"UP", "PL", "LO", "BV", "FX"}
+            if tag == "BV":
+                assert values.get(data[1], 0) in (0, 1)
+            if tag in ("LO", "FX"):
+                assert values.get(data[1], 0) >= Fraction(data[2])
+            if tag in ("UP", "FX"):
                 upper[data[1]] = Fraction(data[2])
         elif section in ("COLUMNS", "RHS"):
             if data[0] == "'MARKER'":
@@ -39,6 +43,8 @@ def verify(path, record):
             if section == "COLUMNS":
                 columns.add(tag)
                 value = values.get(tag, Fraction(0))
+                if integer:
+                    upper.setdefault(tag, Fraction(1))
                 assert value >= 0 and (not integer or value.denominator == 1)
             for name, v in zip(data[::2], data[1::2], strict=True):
                 assert name in rows

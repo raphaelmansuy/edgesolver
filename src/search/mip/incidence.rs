@@ -161,6 +161,41 @@ pub(super) fn improve(
         .map(|j| lp.reduced_interval(j, &y).0)
         .collect();
     let all = (1u64 << lp.num_cons) - 1;
+    // Meet in the middle on four-column covers. Disjoint pairs sharing
+    // a union mask have identical completion sets, so keep the cheapest.
+    if masks.iter().map(|m| m.count_ones()).max().unwrap_or(0) * 4 >= lp.num_cons as u32 {
+        let mut pairs = std::collections::HashMap::<u64, (f64, usize, usize)>::new();
+        let mut best = f64::INFINITY;
+        let mut chosen = None;
+        for (i, &a) in masks.iter().enumerate() {
+            if pairs.len() >= 650_000 || end.is_some_and(|d| std::time::Instant::now() >= d) {
+                break;
+            }
+            for (j, &b) in masks[..i].iter().enumerate() {
+                if a & b != 0 || a == 0 || b == 0 {
+                    continue;
+                }
+                let cost = lp.c[i] + lp.c[j];
+                if let Some(&(c, k, l)) = pairs.get(&(all ^ (a | b)))
+                    && c + cost < best
+                {
+                    best = c + cost;
+                    chosen = Some([i, j, k, l]);
+                }
+                let old = pairs.entry(a | b).or_insert((cost, i, j));
+                if cost < old.0 {
+                    *old = (cost, i, j);
+                }
+            }
+        }
+        if let Some(set) = chosen {
+            let mut x = vec![0.; lp.num_vars];
+            for j in set {
+                x[j] = 1.;
+            }
+            result.offer(lp, x);
+        }
+    }
     let mut beam = vec![(0u64, 0., Vec::<usize>::new())];
     for _ in 0..lp.num_cons {
         let mut next = Vec::new();

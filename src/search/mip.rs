@@ -11,12 +11,14 @@ mod cut_pool;
 mod cyclic;
 mod deviation;
 mod disjunction;
+mod dispatch;
 mod exchange;
 mod flow_mir;
 mod incidence;
 mod inventory;
 mod lifted;
 mod lots;
+mod minimax;
 mod neighborhood;
 #[cfg(test)]
 mod oracles;
@@ -2261,6 +2263,9 @@ enum Refinement {
     Inventory(inventory::Inventory),
     Repair(neighborhood::Repair, Option<swaps::Totals>),
     Balance(deviation::Balance),
+    Minimax(minimax::Residuals),
+    Dispatch(dispatch::Dispatch),
+    Clocks(periodic::Clocks),
     Neighborhood,
     Recourse(usize),
     None,
@@ -2270,6 +2275,15 @@ impl Refinement {
     fn select(lp: &LinearProgram, max_nodes: u64) -> Self {
         if max_nodes == 0 || !lp.is_int.contains(&true) {
             return Self::None;
+        }
+        if let Some(d) = dispatch::Dispatch::detect(lp) {
+            return Self::Dispatch(d);
+        }
+        if let Some(c) = periodic::Clocks::detect(lp) {
+            return Self::Clocks(c);
+        }
+        if let Some(plan) = minimax::Residuals::detect(lp) {
+            return Self::Minimax(plan);
         }
         if let Some(plan) = deviation::Balance::detect(lp) {
             return Self::Balance(plan);
@@ -2317,8 +2331,10 @@ impl Refinement {
         max_nodes: u64,
     ) -> Option<MipResult> {
         let end = deadline?;
-        if !matches!(self, Self::Partition(_) | Self::Balance(_))
-            && (!matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES)
+        if !matches!(
+            self,
+            Self::Partition(_) | Self::Balance(_) | Self::Dispatch(_)
+        ) && (!matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES)
         {
             return None;
         }
@@ -2345,6 +2361,9 @@ impl Refinement {
             Self::Inventory(_) => (6, 320),
             Self::Network(_) => (8, 240),
             Self::Repair(_, None) => (8, 210),
+            Self::Dispatch(_) => (5, 160),
+            Self::Clocks(_) => (5, 320),
+            Self::Minimax(_) => (6, 200),
             Self::Balance(_) => (8, 150),
             Self::Neighborhood => (5, 420),
             Self::Recourse(_) => (30, 60),
@@ -2386,6 +2405,9 @@ impl Refinement {
                     t.improve(lp, result, end);
                 }
             }
+            Self::Dispatch(plan) => plan.improve(lp, result, end),
+            Self::Clocks(plan) => plan.improve(lp, result, end),
+            Self::Minimax(plan) => plan.improve(lp, result, end),
             Self::Balance(plan) => plan.improve(lp, result, end),
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
             Self::Recourse(y) => recourse::polish(lp, y, result, end),
@@ -2430,10 +2452,22 @@ pub(crate) fn solve_profiled(
     }
     let independent = lots::bound(orig_lp, deadline, &mut remaining);
     let spent_before_tree = max_nodes - remaining;
+    if let Some(plan) = &independent
+        && plan.closed
+        && let Some((cost, x)) = &plan.incumbent
+        && let Some(mut result) = checked_optimum(orig_lp, x.clone(), *cost)
+    {
+        result.nodes = spent_before_tree;
+        return (result, "lot-calendar");
+    }
     let max_nodes = remaining;
     let packing_bound = incidence::packing(orig_lp);
-    let clock_bound = periodic::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
+    let clock_bound = if let Refinement::Clocks(c) = &refinement {
+        c.bound(orig_lp, deadline)
+    } else {
+        None
+    };
     let mut routes = if let Refinement::Routes(r) = &refinement {
         r.price(orig_lp, deadline)
     } else {

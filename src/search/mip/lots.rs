@@ -20,6 +20,7 @@ fn small(x: f64) -> bool {
 
 pub(super) struct Relaxation {
     pub lower: f64,
+    pub closed: bool,
     pub incumbent: Option<(f64, Vec<f64>)>,
 }
 
@@ -344,7 +345,13 @@ pub(super) fn bound(
     // The relaxation with integer demands and costs has an integral
     // unpriced lot optimum, but shared resources can admit fractional flows.
     // Preserve the fractional bound, rounding downward on conversion.
+    // Exact equality of scaled integers is required to close a proof.
+    // Recovered integral vectors are checked again in the original LP.
+    let closed = incumbent.as_ref().is_some_and(|(z, _)| {
+        *z <= (1u64 << 52) as f64 && z.fract() == 0. && best == *z as i128 * Q
+    });
     Some(Relaxation {
+        closed,
         lower: (best as f64 / Q as f64).next_down(),
         incumbent,
     })

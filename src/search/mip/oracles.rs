@@ -1060,7 +1060,7 @@ fn modular_path_cuts_are_valid_for_both_wrap_directions() {
             ],
         );
         let mut r = MipResult::unknown(6);
-        if let Some((lower, _)) = periodic::bound(&lp, None) {
+        if let Some((lower, _)) = periodic::Clocks::detect(&lp).and_then(|c| c.bound(&lp, None)) {
             r.retain_bound(lower);
         }
         let optimum = (4..=10)
@@ -1715,4 +1715,251 @@ fn priced_chains_restore_stops_and_reject_overloaded_runs() {
     assert!(runs::priced(&lp, &map, &lp, &[0.; 14], Some(Instant::now())).is_none());
     lp.uc[12] = 1.;
     assert!(runs::priced(&lp, &map, &lp, &[0.; 14], None).is_none());
+}
+
+#[test]
+fn calendar_bound_respects_every_small_inventory_optimum() {
+    // With setups fixed this is a capacitated network with integral
+    // supplies and costs. Enumerate every pair of production schedules
+    // with no discarded stock, independent of nominal run choices.
+    let mut rng = crate::Rng(471);
+    let mut solved = 0;
+    let mut tested = 0;
+    for _ in 0..72 {
+        let mut c = vec![0.; 18];
+        let mut hi = vec![9.; 18];
+        let mut integer = vec![false; 18];
+        let mut rhs = vec![0.; 15];
+        let mut lower = vec![-INF; 15];
+        let mut rows = vec![];
+        let mut schedules = [vec![], vec![]];
+        for (i, options) in schedules.iter_mut().enumerate() {
+            let hold = 1 + rng.index(4);
+            let j = 9 * i;
+            for t in 0..3 {
+                let d = rng.index(3) + usize::from(t == 2);
+                let setup = 1 + rng.index(8);
+                let load = rng.index(3);
+                c[j + 3 + t] = hold as f64;
+                c[j + 6 + t] = setup as f64;
+                hi[j + 6 + t] = 1.;
+                integer[j + 6 + t] = true;
+                let row = 3 * i + t;
+                rhs[row] = d as f64;
+                lower[row] = d as f64;
+                rows.extend([
+                    (row, j + t, 1.),
+                    (row, j + 3 + t, -1.),
+                    (6 + row, j + t, 1.),
+                    (6 + row, j + 6 + t, -9.),
+                    (12 + t, j + t, 1.),
+                    (12 + t, j + 6 + t, load as f64),
+                ]);
+                if t > 0 {
+                    rows.push((row, j + 2 + t, 1.));
+                }
+            }
+            let a = rhs[i * 3] as usize;
+            let b = a + rhs[i * 3 + 1] as usize;
+            let total = b + rhs[i * 3 + 2] as usize;
+            for u in a..=total {
+                for v in b.max(u)..=total {
+                    let mut x = vec![0.; 18];
+                    x[j] = u as f64;
+                    x[j + 1] = (v - u) as f64;
+                    x[j + 2] = (total - v) as f64;
+                    x[j + 3] = (u - a) as f64;
+                    x[j + 4] = (v - b) as f64;
+                    for k in j..j + 3 {
+                        x[k + 6] = f64::from(x[k] > 0.);
+                    }
+                    options.push(x);
+                }
+            }
+        }
+        for v in &mut rhs[12..] {
+            *v = (3 + rng.index(7)) as f64;
+        }
+        let lp = LinearProgram::from_triplets(
+            18,
+            15,
+            0.,
+            c,
+            vec![0.; 18],
+            hi,
+            lower,
+            rhs,
+            integer,
+            vec![],
+            rows,
+        );
+        let mut optimum = INF;
+        for a in &schedules[0] {
+            for b in &schedules[1] {
+                let x: Vec<_> = a.iter().zip(b).map(|(x, y)| x + y).collect();
+                let (v, z) = eval_primal(&lp, &x);
+                if v == 0. {
+                    optimum = optimum.min(z);
+                }
+            }
+        }
+        let mut budget = 2;
+        let plan = lots::bound(&lp, None, &mut budget).unwrap();
+        assert!(plan.lower <= optimum && budget == 1);
+        tested += usize::from(optimum.is_finite());
+        if plan.closed {
+            let (z, x) = plan.incumbent.unwrap();
+            assert_eq!(z, optimum);
+            assert_eq!(eval_primal(&lp, &x), (0., optimum));
+            solved += 1;
+        }
+    }
+    assert!(tested >= 30 && solved > 0);
+}
+
+#[test]
+fn grouped_facilities_redistribute_capacity_and_respect_quotas() {
+    // Four groups of four switches each, one open switch per group.
+    // Two cheap types can absorb all six demands with a unit of slack
+    // per type. Starting from one switch per type forces costly routes.
+    let mut terms = vec![];
+    let mut cost = vec![0.; 112];
+    let mut low = vec![-INF; 26];
+    let mut high = vec![0.; 26];
+    for j in 0..16 {
+        terms.extend([(j, j, -2.), (22 + j / 4, j, 1.)]);
+        for k in 0..6 {
+            let x = 16 + j * 6 + k;
+            terms.extend([(j, x, 1.), (16 + k, x, 1.)]);
+            cost[x] = if j % 4 == k / 3 {
+                1.
+            } else {
+                10. + (j % 4) as f64
+            };
+        }
+    }
+    low[16..].fill(1.);
+    high[16..].fill(1.);
+    let mut int = vec![false; 112];
+    int[..16].fill(true);
+    let lp = LinearProgram::from_triplets(
+        112,
+        26,
+        0.,
+        cost,
+        vec![0.; 112],
+        vec![1.; 112],
+        low,
+        high,
+        int,
+        vec![],
+        terms,
+    );
+    let mut r = MipResult::unknown(112);
+    dispatch::Dispatch::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 6.));
+    assert_eq!(r.dual_bound, -INF);
+}
+
+#[test]
+fn dispatch_packs_incompatible_sizes_without_relaxing_capacity() {
+    let n = 10;
+    let mut rows = vec![];
+    for i in 0..n {
+        rows.push((i, i, -10.));
+        for j in 0..n {
+            let x = n + i * n + j;
+            rows.push((i, x, if j % 2 == 0 { 7. } else { 3. }));
+            rows.push((n + j, x, 1.));
+        }
+    }
+    let lp = LinearProgram::from_triplets(
+        110,
+        20,
+        0.,
+        [vec![1.; n], vec![0.; n * n]].concat(),
+        vec![0.; 110],
+        vec![1.; 110],
+        [vec![-INF; n], vec![1.; n]].concat(),
+        [vec![0.; n], vec![1.; n]].concat(),
+        vec![true; 110],
+        vec![],
+        rows,
+    );
+    let mut r = MipResult::unknown(110);
+    dispatch::Dispatch::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 5.));
+    assert_eq!(r.dual_bound, -INF);
+}
+
+#[test]
+fn phase_moves_preserve_wraps_and_recheck_free_intervals() {
+    let lp = LinearProgram::from_triplets(
+        6,
+        3,
+        0.,
+        vec![-1., 0., 1., 10., 10., 0.],
+        vec![0.; 6],
+        vec![9., 9., 9., 1., 1., 1.],
+        vec![2., 2., 4.],
+        vec![5., 5., 8.],
+        vec![false, false, false, true, true, true],
+        vec![],
+        vec![
+            (0, 0, -1.),
+            (0, 1, 1.),
+            (0, 3, 10.),
+            (1, 1, -1.),
+            (1, 2, 1.),
+            (1, 4, 10.),
+            (2, 0, -1.),
+            (2, 2, 1.),
+            (2, 5, 10.),
+        ],
+    );
+    let mut r = MipResult::unknown(6);
+    r.offer(&lp, vec![6., 0., 4., 1., 0., 1.]);
+    assert_eq!(r.primal_obj, 8.);
+    periodic::Clocks::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 4.));
+    assert_eq!(r.dual_bound, -INF);
+}
+
+#[test]
+fn minimax_reconstructs_signed_residuals_and_declines_fractional_weights() {
+    let mut terms = vec![(0, 1, 2.), (0, 2, 2.), (1, 3, 2.), (1, 4, 2.)];
+    for i in 0..4 {
+        terms.extend([
+            (i / 2, 5 + i, if i % 2 == 0 { 1. } else { -1. }),
+            (2 + i, 0, 1.),
+            (2 + i, 5 + i, -1.),
+        ]);
+    }
+    let mut lp = LinearProgram::from_triplets(
+        9,
+        6,
+        0.,
+        vec![1., 0., 0., 0., 0., 0., 0., 0., 0.],
+        vec![0.; 9],
+        vec![INF, 1., 1., 1., 1., INF, INF, INF, INF],
+        vec![2., 2., 0., 0., 0., 0.],
+        vec![2., 2., INF, INF, INF, INF],
+        vec![false, true, true, true, true, false, false, false, false],
+        vec![],
+        terms,
+    );
+    let mut r = MipResult::unknown(9);
+    minimax::Residuals::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 0.));
+    assert_eq!(r.dual_bound, -INF);
+    lp.row_val[0] = 1.5;
+    assert!(minimax::Residuals::detect(&lp).is_none());
 }
