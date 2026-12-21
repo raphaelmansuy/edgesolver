@@ -9,8 +9,10 @@ mod capacity;
 mod common_resource;
 mod cut_pool;
 mod cyclic;
+mod disjunction;
 mod exchange;
 mod flow_mir;
+mod incidence;
 mod inventory;
 mod lifted;
 mod lots;
@@ -21,8 +23,10 @@ mod ordered_routes;
 mod packing;
 mod parity;
 mod periodic;
+mod polar;
 mod recourse;
 mod repeated_weights;
+mod swaps;
 mod terminal_tree;
 use super::{
     clauses::WatchedClauseDb,
@@ -2247,10 +2251,12 @@ enum Refinement {
     Routes(Box<ordered_routes::Routes>),
     Shared(capacity::Shared),
     Design(Box<capacity::Design>),
+    Partition(Vec<u64>),
+    Disjunction(disjunction::Test),
     Pricing(activation::Pricing),
     Network(flow_mir::Network),
     Inventory(inventory::Inventory),
-    Repair(neighborhood::Repair),
+    Repair(neighborhood::Repair, Option<swaps::Totals>),
     Neighborhood,
     Recourse(usize),
     None,
@@ -2260,6 +2266,12 @@ impl Refinement {
     fn select(lp: &LinearProgram, max_nodes: u64) -> Self {
         if max_nodes == 0 || !lp.is_int.contains(&true) {
             return Self::None;
+        }
+        if let Some(test) = disjunction::Test::detect(lp) {
+            return Self::Disjunction(test);
+        }
+        if let Some(masks) = incidence::partition(lp) {
+            return Self::Partition(masks);
         }
         if let Some(prices) = activation::Pricing::detect(lp) {
             return Self::Pricing(prices);
@@ -2280,7 +2292,7 @@ impl Refinement {
             return Self::Inventory(plan);
         }
         if let Some(repair) = neighborhood::Repair::detect(lp) {
-            return Self::Repair(repair);
+            return Self::Repair(repair, swaps::Totals::detect(lp));
         }
         if neighborhood::eligible(lp) {
             return Self::Neighborhood;
@@ -2298,7 +2310,9 @@ impl Refinement {
         max_nodes: u64,
     ) -> Option<MipResult> {
         let end = deadline?;
-        if !matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES {
+        if !matches!(self, Self::Partition(_))
+            && (!matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES)
+        {
             return None;
         }
         let mut candidate = MipResult::unknown(orig_lp.num_vars);
@@ -2317,10 +2331,13 @@ impl Refinement {
             Self::Routes(_) => (40, 40),
             Self::Shared(_) => (6, 315),
             Self::Design(_) => (10, 180),
-            Self::Pricing(_) => (6, 320),
+            Self::Repair(_, Some(_)) => (6, 330),
+            Self::Disjunction(_) => (8, 190),
+            Self::Partition(_) => (6, 300),
+            Self::Pricing(_) => (5, 390),
             Self::Inventory(_) => (6, 320),
             Self::Network(_) => (8, 240),
-            Self::Repair(_) => (8, 210),
+            Self::Repair(_, None) => (8, 210),
             Self::Neighborhood => (5, 420),
             Self::Recourse(_) => (30, 60),
             Self::None => return end,
@@ -2343,10 +2360,24 @@ impl Refinement {
             Self::Routes(r) => r.improve(result, end),
             Self::Shared(s) => s.improve(lp, result, end),
             Self::Design(d) => d.improve(lp, result, end),
+            Self::Disjunction(t) => t.improve(lp, result, end, max_nodes),
+            Self::Partition(masks) => incidence::improve(lp, &masks, result, end),
             Self::Pricing(p) => p.improve(lp, result, end, max_nodes),
             Self::Inventory(plan) => plan.improve(lp, result, end),
             Self::Network(net) => flow_mir::bound(lp, &net, result, end),
-            Self::Repair(repair) => repair.improve(lp, result, end, max_nodes),
+            Self::Repair(repair, totals) => {
+                let repair_end = end.map(|d| {
+                    if totals.is_some() {
+                        d - d.saturating_duration_since(Instant::now()) / 3
+                    } else {
+                        d
+                    }
+                });
+                repair.improve(lp, result, repair_end, max_nodes);
+                if let Some(t) = totals {
+                    t.improve(lp, result, end);
+                }
+            }
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
             Self::Recourse(y) => recourse::polish(lp, y, result, end),
             Self::None => {}
@@ -2390,6 +2421,7 @@ pub(crate) fn solve_profiled(
     }
     let spent_lifted = max_nodes - remaining;
     let max_nodes = remaining;
+    let packing_bound = incidence::packing(orig_lp);
     let independent = lots::bound(orig_lp, deadline);
     let clock_bound = periodic::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
@@ -2405,12 +2437,16 @@ pub(crate) fn solve_profiled(
         r.status = Status::Optimal;
         return (r, "time-window-pricing");
     }
+    // Partition cuts and route pricing bound the full model. A restricted
+    // dense neighborhood can only contribute a feasible point.
+    let global_refinement = matches!(refinement, Refinement::Routes(_) | Refinement::Partition(_));
     let local = routes.or_else(|| refinement.start_neighborhood(orig_lp, deadline, max_nodes));
     let spent = local.as_ref().map_or(0, |r| r.nodes);
     // The post-search repair needs both time and nodes. Unused
     // reservations are never charged to the reported node count.
     let reserved = match refinement {
-        Refinement::Repair(_) => neighborhood::Repair::reserve(max_nodes),
+        Refinement::Repair(..) => neighborhood::Repair::reserve(max_nodes),
+        Refinement::Disjunction(_) => 8192.min(max_nodes / 3),
         Refinement::Pricing(_) => activation::Pricing::reserve(max_nodes),
         _ => 0,
     };
@@ -2425,9 +2461,7 @@ pub(crate) fn solve_profiled(
         12,
     );
     if let Some(candidate) = local {
-        if matches!(refinement, Refinement::Routes(_))
-            && matches!(result.status, Status::Unknown | Status::Feasible)
-        {
+        if global_refinement && matches!(result.status, Status::Unknown | Status::Feasible) {
             result.retain_bound(candidate.dual_bound);
         }
         result.nodes += candidate.nodes;
@@ -2443,6 +2477,9 @@ pub(crate) fn solve_profiled(
         }
     }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
+    if let Some(lb) = packing_bound {
+        result.retain_bound(lb);
+    }
     if let Some((lower, iters)) = clock_bound {
         result.lp_iters += iters;
         if matches!(result.status, Status::Unknown | Status::Feasible) {
@@ -2893,6 +2930,44 @@ fn solve_mip_core(
     cutoff_ub: f64,
     restarts_left: u8,
 ) -> MipResult {
+    let mut kernel = None;
+    let mut result = solve_tree(
+        lp,
+        cliques,
+        integer_obj,
+        seed,
+        deadline,
+        max_nodes,
+        allow_rins,
+        cutoff_ub,
+        restarts_left,
+        &mut kernel,
+    );
+    if let Some(k) = kernel {
+        result.nodes += k.nodes;
+        result.lp_iters += k.lp_iters;
+        result.fj_moves += k.fj_moves;
+        if matches!(k.status, Status::Optimal | Status::Feasible) {
+            result.offer(lp, k.x);
+            result.retain_bound(k.dual_bound);
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_tree(
+    lp: &LinearProgram,
+    cliques: &[Vec<usize>],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+    allow_rins: bool,
+    cutoff_ub: f64,
+    restarts_left: u8,
+    kernel: &mut Option<MipResult>,
+) -> MipResult {
     let n = lp.num_vars;
     let has_int = lp.is_int.iter().any(|&b| b);
 
@@ -3159,7 +3234,7 @@ fn solve_mip_core(
     // Immutable globally valid root bounds (BEFORE any incumbent reduced-cost fixing!)
     // for 100%-sound 1-UIP Farkas dual-ray conflict learning across the entire B&C tree!
     let global_root_lx = root_lx.clone();
-    let global_root_ux = root_ux.clone();
+
     let (mut root_lp, mut root_basis, mut gmi_pool, _) = solve_node_lp(
         &active_lp,
         None,
@@ -3173,6 +3248,32 @@ fn solve_mip_core(
         root_deadline,
     );
     let mut total_lp_iters = root_lp.iterations as u64;
+    let mut bounded_dense = false;
+    if root_lp.status == LpStatus::Optimal
+        && neighborhood::eligible(lp)
+        && let Some(boxed) = neighborhood::envelope(lp, &root_lp.y)
+        && let Some(reopt) = solve_dual_simplex(
+            &boxed,
+            Some(&root_lx),
+            Some(&boxed.ux),
+            None,
+            3000,
+            true,
+            root_deadline,
+        )
+        && reopt.sol.status == LpStatus::Optimal
+    {
+        for (u, v) in root_ux.iter_mut().zip(&boxed.ux) {
+            *u = u.min(*v);
+        }
+        bounded_dense = true;
+        active_lp = boxed;
+        root_basis = reopt.basis;
+        total_lp_iters += reopt.sol.iterations as u64;
+        root_lp = reopt.sol;
+        gmi_pool = reopt.gmi_cuts;
+    }
+    let global_root_ux = root_ux.clone();
     if root_lp.status == LpStatus::Infeasible {
         return MipResult {
             status: Status::Infeasible,
@@ -3249,7 +3350,13 @@ fn solve_mip_core(
     // every descendant. Keep their basis separate from the search tree.
     if !is_restart && root_lp.status == LpStatus::Optimal && root_basis.is_some() {
         let mut pool = None;
-        for _ in 0..6 {
+        let mut hulls = if restarts_left > 0 {
+            polar::Hull::detect(lp, root_deadline)
+        } else {
+            Vec::new()
+        };
+        let mut repeated = false;
+        for _ in 0..if hulls.is_empty() { 6 } else { 40 } {
             if root_deadline.is_some_and(|d| Instant::now() >= d) {
                 break;
             }
@@ -3258,7 +3365,15 @@ fn solve_mip_core(
                 None => (&active_lp, &root_lp, &root_basis),
             };
             let mut cuts = vec![];
+            for hull in &mut hulls {
+                if let Some(cut) = hull.separate(&x.x, &mut total_lp_iters, root_deadline) {
+                    cuts.push(cut);
+                }
+            }
+            let old = cuts.len();
             repeated_weights::separate(lp, &x.x, &mut cuts);
+            repeated |= cuts.len() > old;
+
             if cuts.is_empty() {
                 break;
             }
@@ -3270,13 +3385,22 @@ fn solve_mip_core(
             discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
             if trace {
                 eprintln!(
-                    "mip repeated weights rows={} lb={discarded_cut_lb}",
+                    "mip auxiliary cuts rows={} lb={discarded_cut_lb}",
                     cuts.len()
                 );
             }
             pool = Some((next, sol, basis));
         }
+        if repeated
+            && restarts_left > 0
+            && max_nodes > 32
+            && lp.is_int.iter().all(|v| *v)
+            && let Some((p, s, _)) = pool
+        {
+            *kernel = neighborhood::kernel(&p, &s.y, integer_obj, seed, deadline, max_nodes);
+        }
     }
+    let max_nodes = max_nodes.saturating_sub(kernel.as_ref().map_or(0, |k| k.nodes));
     let mut before_tail = None;
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
@@ -3348,6 +3472,7 @@ fn solve_mip_core(
         let scale = 1. + root_lp.safe_dual_bound.abs();
         let significant = gain > 2e-4 * scale;
         let improved = significant
+            || (bounded_dense && next_basis.is_some() && _cut_round < 9 && gain > 1e-6)
             || (gain > 1e-5 * scale
                 && next_basis.is_some()
                 && lp.num_cons >= 512

@@ -11,8 +11,8 @@ pub(super) fn optimize(
     result: &mut MipResult,
     end: Option<Instant>,
     separate: impl Fn(&[f64]) -> Vec<LinearRow>,
-) {
-    run((rounds, batch), active, result, end, separate, false);
+) -> Vec<f64> {
+    run((rounds, batch), active, result, end, separate, false)
 }
 
 pub(super) fn optimize_compact(
@@ -32,10 +32,11 @@ fn run(
     end: Option<Instant>,
     separate: impl Fn(&[f64]) -> Vec<LinearRow>,
     compact: bool,
-) {
+) -> Vec<f64> {
+    let mut prices = vec![];
     let base = compact.then(|| active.clone());
     if !matches!(result.status, Status::Unknown | Status::Feasible) {
-        return;
+        return prices;
     }
     let mut warm = None;
     let mut x = vec![0.; active.num_vars];
@@ -74,6 +75,9 @@ fn run(
                 active.num_cons, sr.sol.safe_dual_bound, sr.sol.iterations
             );
         }
+        if round == 0 {
+            prices = sr.sol.y;
+        }
         x = sr.sol.x;
         warm = sr.basis;
         if active.num_cons > 310
@@ -93,4 +97,5 @@ fn run(
             active = base.with_extra_rows(&rows);
         }
     }
+    prices
 }
