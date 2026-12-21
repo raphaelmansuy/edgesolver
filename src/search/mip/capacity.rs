@@ -436,6 +436,7 @@ fn violated(pool: &[LinearRow], x: &[f64]) -> Vec<LinearRow> {
 type Link = (usize, usize, Vec<(usize, i64)>);
 pub(super) struct Shared {
     edges: Vec<Link>,
+    flows: Vec<[usize; 2]>,
     rhs: Vec<i64>,
     upper: Vec<f64>,
 }
@@ -471,6 +472,7 @@ impl Shared {
             return None;
         }
         let mut edges = vec![];
+        let mut directions = vec![];
         let mut upper = lp.ux.clone();
         let mut used = vec![false; lp.num_vars];
         for i in 0..lp.num_cons {
@@ -509,6 +511,7 @@ impl Shared {
                 return None;
             }
             edges.push((a?, b?, units));
+            directions.push([x, y]);
             upper[x] = upper[x].min(max_load);
             upper[y] = upper[y].min(max_load);
         }
@@ -520,13 +523,19 @@ impl Shared {
         {
             return None;
         }
-        Some(Self { edges, rhs, upper })
+        Some(Self {
+            edges,
+            rhs,
+            upper,
+            flows: directions,
+        })
     }
 
     pub(super) fn improve(&self, lp: &LinearProgram, result: &mut MipResult, end: Option<Instant>) {
         if !matches!(result.status, Status::Feasible | Status::Unknown) {
             return;
         }
+        self.reroute(lp, result, end);
         let mut active = lp.clone();
         active.ux.clone_from(&self.upper);
         let mut pool = vec![];

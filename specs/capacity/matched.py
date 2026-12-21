@@ -16,10 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "roadmap"))
 from campaign import check_lp, digest, linear_models
 
 
-def solve(row):
+def solve(row, base=BASE, new=NEW):
     name = row["instance"]
     seed = row["seed"]
-    budget = max(1, min(int(row[k + "_nodes"]) for k in (BASE, NEW)))
+    budget = max(1, min(int(row[k + "_nodes"]) for k in (base, new)))
     assert budget > 0
     path = linear_models()[name]
     assert digest(path) == row["sha256"]
@@ -28,7 +28,7 @@ def solve(row):
     assert h.readModel(str(path)) == hs.HighsStatus.kOk
     lp = h.getLp()
     out = dict(instance=name, seed=seed, sha256=row["sha256"], limit=budget)
-    for k in [BASE, NEW]:
+    for k in [base, new]:
         label = "paths" if k == NEW and "--final" in sys.argv else k
         binary = Path(f"tmp/bounds/node-{label}/target/release/examples/nodes")
 
@@ -38,14 +38,14 @@ def solve(row):
             )
 
         r = run(budget)
-        if k == NEW:
+        if k == new:
             out["revised_nodes_at_limit"] = r["nodes"]
             assert r["nodes"] <= budget
-            if out[BASE + "_nodes"] > budget:
+            if out[base + "_nodes"] > budget:
                 # Compare at the actual work consumed by the old build,
                 # after independently checking the corrected lower limit.
-                r = run(out[BASE + "_nodes"])
-                assert r["nodes"] <= out[BASE + "_nodes"]
+                r = run(out[base + "_nodes"])
+                assert r["nodes"] <= out[base + "_nodes"]
         z = r["objective"]
         x = None if z is None else np.array([r["decisions"][c] for c in lp.col_names_])
         err = check_lp(lp, x, z)

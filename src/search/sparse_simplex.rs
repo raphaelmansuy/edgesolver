@@ -353,6 +353,9 @@ impl SparseBasis {
                         if nv.abs() > 1e-14 {
                             rows[r].push((cc, nv));
                         } else {
+                            // Remove cancelled incidences. If a later pivot fills this
+                            // position again it must occur exactly once in L.
+                            cols[cc].retain(|&rr| rr != r);
                             col_deg[cc] = col_deg[cc].saturating_sub(1);
                             let nd = col_deg[cc];
                             if nd > 0 {
@@ -2754,6 +2757,48 @@ fn infeasible_res(n: usize, m: usize) -> SimplexResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_entries_can_reenter_the_basis_pattern() {
+        let rows = [
+            [-1, 0, 0, -1, 1],
+            [0, -1, 1, -1, 0],
+            [1, 1, -1, 1, 0],
+            [0, 0, -1, -1, 1],
+            [0, 1, 0, -1, -1],
+        ];
+        let coo = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(i, row)| row.iter().enumerate().map(move |(j, &a)| (i, j, a as f64)))
+            .collect();
+        let lp = LinearProgram::from_triplets(
+            5,
+            5,
+            0.,
+            vec![0.; 5],
+            vec![0.; 5],
+            vec![1.; 5],
+            vec![0.; 5],
+            vec![1.; 5],
+            vec![false; 5],
+            vec![],
+            coo,
+        );
+        let lu = SparseBasis::factorize(&lp, &[0, 1, 2, 3, 4]).unwrap();
+        let mut x = [0.; 5];
+        let mut check = [0.; 5];
+        for j in 0..5 {
+            let mut unit = [0.; 5];
+            unit[j] = 1.;
+            lu.ftran(&unit, &mut check, &mut x);
+            lp.mul_a(&x, &mut check);
+            assert!(check.iter().zip(unit).all(|(a, b)| (a - b).abs() < 1e-12));
+            lu.btran(&unit, &mut check, &mut x);
+            lp.mul_at(&x, &mut check);
+            assert!(check.iter().zip(unit).all(|(a, b)| (a - b).abs() < 1e-12));
+        }
+    }
 
     #[test]
     fn sparse_simplex_solves_badly_scaled_unbounded_lp() {

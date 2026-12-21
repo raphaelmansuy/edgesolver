@@ -154,3 +154,161 @@ impl Design {
         }
     }
 }
+
+// Bounded knapsack price and reconstruction for a shared link. Binary
+// expansion makes each bundle a zero/one choice, even for large boxes.
+struct Tariff {
+    cost: Vec<f64>,
+    bundles: Vec<(usize, usize, usize, Vec<bool>)>,
+}
+impl Tariff {
+    fn new(units: &[(usize, i64)], lp: &LinearProgram, limit: usize) -> Self {
+        let mut cost = vec![f64::INFINITY; limit + 1];
+        cost[0] = 0.;
+        let mut bundles = vec![];
+        for &(j, u) in units {
+            let mut rem = (lp.ux[j] as usize).min(limit.div_ceil(u as usize));
+            let mut batch = 1;
+            while rem > 0 {
+                let k = rem.min(batch);
+                let size = k * u as usize;
+                let mut take = vec![false; limit + 1];
+                for d in (1..=limit).rev() {
+                    let candidate = cost[d.saturating_sub(size)] + k as f64 * lp.c[j];
+                    if candidate < cost[d] {
+                        cost[d] = candidate;
+                        take[d] = true;
+                    }
+                }
+                bundles.push((j, k, size, take));
+                batch *= 2;
+                rem -= k;
+            }
+        }
+        Self { cost, bundles }
+    }
+}
+
+impl super::Shared {
+    pub(super) fn reroute(&self, lp: &LinearProgram, r: &mut MipResult, end: Option<Instant>) {
+        if r.status != Status::Feasible || lp.c.iter().any(|&v| v < 0.) {
+            return;
+        }
+        let mut flow: Vec<_> = self
+            .flows
+            .iter()
+            .map(|&[x, y]| (r.x[x] - r.x[y]).round() as i64)
+            .collect();
+        let max = flow
+            .iter()
+            .map(|v| v.unsigned_abs() as usize)
+            .max()
+            .unwrap_or(0);
+        let limit = max.saturating_mul(2);
+        if max == 0 || limit.saturating_mul(lp.num_vars) > 6_000_000 {
+            return;
+        }
+        let tariff: Vec<_> = self
+            .edges
+            .iter()
+            .map(|(_, _, u)| Tariff::new(u, lp, limit))
+            .collect();
+        let n = self.rhs.len();
+        let mut adj = vec![vec![]; n];
+        for (e, &(a, b, _)) in self.edges.iter().enumerate() {
+            adj[a].push((b, e, 1));
+            adj[b].push((a, e, -1));
+        }
+        let cost = |e: usize, v: i64| {
+            let t = v.unsigned_abs() as usize;
+            tariff[e].cost.get(t).copied().unwrap_or(f64::INFINITY)
+                + lp.c[self.flows[e][usize::from(v < 0)]] * t as f64
+        };
+        let mut dist = vec![0.; n];
+        let mut prev = vec![(0, 0, 0); n];
+        let mut done = vec![false; n];
+        // Remove part of one flow. Price an alternate path at the
+        // extra cost of the necessary bundles. Ignoring savings on
+        // opposite arcs keeps Dijkstra valid and overprices the move.
+        'passes: for _ in 0..6 {
+            let mut changed = false;
+            for (i, &(a, b, _)) in self.edges.iter().enumerate() {
+                let v = flow[i];
+                if v == 0 {
+                    continue;
+                }
+                let (src, dst) = if v > 0 { (a, b) } else { (b, a) };
+                let mut best = 1e-8;
+                let mut path = vec![];
+                for t in 1..=v.abs() {
+                    let removed = v.signum() * t;
+                    let saving = cost(i, v) - cost(i, v - removed);
+                    if saving <= best || cost(i, v - removed) == cost(i, v - removed + v.signum()) {
+                        continue;
+                    }
+                    if end.is_some_and(|d| Instant::now() >= d) {
+                        break 'passes;
+                    }
+                    dist.fill(f64::INFINITY);
+                    done.fill(false);
+                    dist[src] = 0.;
+                    while let Some(u) = (0..n)
+                        .filter(|&u| !done[u] && dist[u] < saving - best)
+                        .min_by(|&a, &b| dist[a].total_cmp(&dist[b]))
+                    {
+                        if u == dst {
+                            break;
+                        }
+                        done[u] = true;
+                        for &(w, e, sign) in &adj[u] {
+                            if done[w] || e == i {
+                                continue;
+                            }
+                            let extra = cost(e, flow[e] + sign * t) - cost(e, flow[e]);
+                            let alt = dist[u] + extra.max(0.);
+                            if alt < dist[w] {
+                                dist[w] = alt;
+                                prev[w] = (u, e, sign * t);
+                            }
+                        }
+                    }
+                    if saving - dist[dst] > best {
+                        best = saving - dist[dst];
+                        path.clear();
+                        path.push((i, -removed));
+                        let mut w = dst;
+                        while w != src {
+                            let (u, e, d) = prev[w];
+                            path.push((e, d));
+                            w = u;
+                        }
+                    }
+                }
+                changed |= !path.is_empty();
+                for (e, d) in path {
+                    flow[e] += d;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut x = vec![0.; lp.num_vars];
+        for (e, &v) in flow.iter().enumerate() {
+            let mut d = v.unsigned_abs() as usize;
+            x[self.flows[e][usize::from(v < 0)]] = d as f64;
+            for &(j, k, size, ref take) in tariff[e].bundles.iter().rev() {
+                if take[d] {
+                    x[j] += k as f64;
+                    d = d.saturating_sub(size);
+                }
+            }
+        }
+        let (violation, obj) = eval_primal(lp, &x);
+        if violation == 0. && obj < r.primal_obj {
+            r.x = x;
+            r.primal_obj = obj;
+            r.violation = violation;
+        }
+    }
+}
