@@ -374,7 +374,7 @@ pub fn solve_ipm(
             let mut reg = 1e-10;
             let mut ok = false;
             for _ in 0..8 {
-                if cholesky_factor(&dense_mat, m_std, reg, &mut dense_chol) {
+                if cholesky_factor(&dense_mat, m_std, reg, &mut dense_chol, |_| 0) {
                     ok = true;
                     break;
                 }
@@ -666,14 +666,22 @@ fn max_step(v: &[f64], dv: &[f64]) -> f64 {
     a.max(0.0)
 }
 
-fn cholesky_factor(mat: &[f64], m: usize, reg: f64, l: &mut [f64]) -> bool {
+/// The first structurally nonzero column of a row bounds Cholesky fill
+/// from the left. Dense callers pass a constant zero.
+pub(super) fn cholesky_factor(
+    mat: &[f64],
+    m: usize,
+    reg: f64,
+    l: &mut [f64],
+    first: impl Fn(usize) -> usize,
+) -> bool {
     l.fill(0.0);
     for i in 0..m {
         let ri = i * m;
-        for j in 0..=i {
+        for j in first(i)..=i {
             let mut sum = mat[ri + j] + if i == j { reg } else { 0.0 };
             let rj = j * m;
-            for k in 0..j {
+            for k in first(i).max(first(j))..j {
                 sum -= l[ri + k] * l[rj + k];
             }
             if i == j {
@@ -689,7 +697,7 @@ fn cholesky_factor(mat: &[f64], m: usize, reg: f64, l: &mut [f64]) -> bool {
     true
 }
 
-fn cholesky_solve(l: &[f64], m: usize, rhs: &[f64], out: &mut [f64]) {
+pub(super) fn cholesky_solve(l: &[f64], m: usize, rhs: &[f64], out: &mut [f64]) {
     for i in 0..m {
         let ri = i * m;
         let mut s = rhs[i];

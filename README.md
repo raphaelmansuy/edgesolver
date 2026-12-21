@@ -2,7 +2,7 @@
 
 **EdgeSolver is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
 
-See the [December 2026 assessment](specs/53-first-principles-assessment.md) and the [repairs, new measurements and research priorities](specs/54-result-integrity-and-frontier.md). The strongest measured use case is fixed-route job-shop scheduling.
+See the [December 2026 assessment](specs/67-edgesolver-assessment.md) and [measured implementation plan](specs/68-measured-plan.md) for current limitations, reproducible comparisons and research priorities. The strongest measured use case is fixed-route job-shop scheduling.
 
 [![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)
@@ -63,6 +63,8 @@ Use a single model interface for scheduling, routing and numerical optimization.
 ```
 
 The LP bound evaluator encloses reduced costs and rounds sums downward. A numerical status still depends on parsing, presolve, relaxations and search. Use an independently checked proof for decisions requiring exact optimality. GPU status codes alone cannot certify infeasibility.
+
+The [LP integrity and twelve-model MILP report](specs/70-integrity-and-bounds.md) includes the corrected source-to-proof checks, independent solution replay, per-instance comparisons with HiGHS and SCIP, and remaining bound regressions.
 
 
 ---
@@ -181,6 +183,15 @@ The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for ex
 `--proof` requires a new output path. It solves once and attempts a bounded branch replay with the remaining solve budget. Rational reconstruction and writing add time. The exporter checks a primal witness, every linear combination and the complementary splits. It returns an error for incomplete proofs, nonzero objective offsets or failed rational reconstruction. The proof describes the **parsed model** with each finite coefficient interpreted as its shortest round-trip decimal. Compare that model to the source independently. Check the file with [viprchk](https://github.com/scipopt/vipr).
 
 An `Unbounded` result on the supported continuous LP path includes a feasible base point and an improving coordinate ray. General recession directions may remain unresolved. `Unknown` gives no feasible-solution guarantee. The C ABI uses status 4 for `Unbounded`.
+
+The linear LP reader accepts an objective, linear rows, one bound per line, general and binary variables and a final `End`. Inline section bodies and separated signs are supported. Unsupported syntax, conflicting bounds and unfinished expressions are errors. For proof export, supply one term per variable per expression, no nonzero expression constants and decimal coefficients that survive shortest-decimal conversion. The proof JSON includes `vipr_columns` in certificate order.
+
+For independent source verification, install highspy and viprchk. The following check compares the original model as read by HiGHS with all original VIPR sides, domains and objective, checks the solution and invokes viprchk. It prints SHA-256 digests of the three artifacts on success. Use it before accepting a proof. It requires both readers to agree under shortest-decimal semantics and rejects reader warnings. It cannot establish equivalence to unsupported file dialects or unrounded MPS numbers.
+
+```sh
+target/release/edgesolver input.lp --proof result.vipr > result.json
+python3 scripts/check_vipr.py input.lp result.json result.vipr
+```
 
 #### 3. Diagnose an Infeasible Model with Minimal IIS (`--iis`)
 

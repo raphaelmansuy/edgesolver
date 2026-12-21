@@ -334,6 +334,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     }
 
     if lp.is_int.contains(&true) {
+        super::lattice::homogeneous::fix_zeros(lp, &rows, &mut ux);
         for (i, row) in rows.iter_mut().enumerate() {
             super::lattice::tighten_row(&lp.is_int, &lx, &ux, row, &mut lc[i], &mut uc[i]);
             row.retain(|&(_, v)| v != 0.);

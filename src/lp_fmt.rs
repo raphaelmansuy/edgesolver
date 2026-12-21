@@ -1,427 +1,458 @@
-//! Standard Industry CPLEX `.lp` File Format Parser (`Minimize`/`Maximize`, `Subject To`,
-//! `Bounds`, `Binaries`, `Generals`, `End`) producing ZZ Solver's `ParsedMps` representation!
-//!
-//! Enables drop-in execution via `edgesolver model.lp [hxTimeLimit=S] [hxSeed=N]` alongside `.hxm` & `.mps`.
+//! Linear CPLEX LP subset. Every non-comment token must be consumed.
+//! Unsupported constructs must fail before the solver or proof exporter runs.
 use crate::{Result, lp::LinearProgram, mps::ParsedMps};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sec {
-    None,
+    Start,
     Obj,
-    Cons,
+    Rows,
     Bounds,
-    Generals,
-    Binaries,
+    General,
+    Binary,
+    End,
 }
 
-fn parse_bound_val(tok: &str) -> Result<f64> {
-    let low = tok.to_ascii_lowercase();
-    if low == "+inf" || low == "inf" || low == "+infinity" || low == "infinity" {
-        Ok(f64::INFINITY)
-    } else if low == "-inf" || low == "-infinity" {
-        Ok(f64::NEG_INFINITY)
-    } else {
-        tok.parse::<f64>()
-            .map_err(|_| format!("invalid number '{tok}' in .lp file"))
+fn section(word: &str) -> Option<(Sec, bool)> {
+    Some(match word.to_ascii_lowercase().as_str() {
+        "minimize" | "minimum" | "min" => (Sec::Obj, false),
+        "maximize" | "maximum" | "max" => (Sec::Obj, true),
+        "subject" | "such" | "st" | "st." | "s.t." => (Sec::Rows, false),
+        "bounds" | "bound" => (Sec::Bounds, false),
+        "general" | "generals" | "gen" | "integer" | "integers" => (Sec::General, false),
+        "binary" | "binaries" | "bin" => (Sec::Binary, false),
+        "end" => (Sec::End, false),
+        _ => return None,
+    })
+}
+
+fn name(s: &str) -> Result<&str> {
+    if s.is_empty()
+        || s.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        || section(s).is_some()
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "free"
+                | "inf"
+                | "infinity"
+                | "nan"
+                | "sos"
+                | "semi"
+                | "semis"
+                | "semi-continuous"
+                | "semicontinuous"
+                | "sos1"
+                | "sos2"
+                | "lazy"
+                | "user"
+                | "pwl"
+        )
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.$(),#@?!%&'{}~".contains(&b))
+    {
+        return Err(format!("invalid or unsupported LP name '{s}'"));
+    }
+    Ok(s)
+}
+
+// Keep the exponent sign only inside a number. A trailing 'e' in a column
+// name must never turn the following subtraction into part of its name.
+fn tokens(mut s: &str) -> Result<Vec<&str>> {
+    if !s.is_ascii() {
+        return Err("non-ASCII LP tokens are unsupported".into());
+    }
+    let mut out = vec![];
+    while !s.trim_start().is_empty() {
+        s = s.trim_start();
+        let b = s.as_bytes();
+        let mut i = 1;
+        match b[0] {
+            b'<' | b'>' => {
+                if b.get(1) == Some(&b'=') {
+                    i += 1
+                } else {
+                    return Err(format!("expected <= or >= in '{s}'"));
+                }
+            }
+            b'+' | b'-' | b'=' | b':' => (),
+            _ => {
+                while i < b.len() && !b[i].is_ascii_whitespace() {
+                    if b"+-".contains(&b[i])
+                        && matches!(b[i - 1], b'e' | b'E')
+                        && (b[0].is_ascii_digit() || b[0] == b'.')
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    if b"+-<>=:".contains(&b[i]) {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        out.push(&s[..i]);
+        s = &s[i..];
+    }
+    Ok(out)
+}
+
+// Compare base-ten significands without first rounding the input to f64.
+fn normalized(s: &str) -> Result<(String, i64)> {
+    let (base, exp) = s.split_once(['e', 'E']).unwrap_or((s, "0"));
+    let exp = i64::from(exp.parse::<i32>().map_err(|_| "invalid decimal exponent")?);
+    let places = base.split_once('.').map_or(0, |(_, tail)| tail.len());
+    let digits = base.replace('.', "");
+    let body = digits.trim_end_matches('0');
+    if body.is_empty() {
+        return Ok((String::new(), 0));
+    }
+    Ok((
+        body.trim_start_matches('0').to_owned(),
+        exp - places as i64 + (digits.len() - body.len()) as i64,
+    ))
+}
+
+struct Cursor<'a> {
+    t: &'a [&'a str],
+    proof: bool,
+}
+impl<'a> Cursor<'a> {
+    fn pop(&mut self) -> Result<&'a str> {
+        let (word, rest) = self.t.split_first().ok_or("incomplete LP expression")?;
+        self.t = rest;
+        Ok(word)
+    }
+    fn sign(&mut self) -> f64 {
+        match self.t.first() {
+            Some(&"+") => {
+                self.t = &self.t[1..];
+                1.
+            }
+            Some(&"-") => {
+                self.t = &self.t[1..];
+                -1.
+            }
+            _ => 1.,
+        }
+    }
+    fn number(&mut self, infinite: bool) -> Result<f64> {
+        let sign = self.sign();
+        let word = self.pop()?;
+        if infinite && (word.eq_ignore_ascii_case("inf") || word.eq_ignore_ascii_case("infinity")) {
+            return Ok(sign * f64::INFINITY);
+        }
+        let x = word
+            .parse::<f64>()
+            .map_err(|_| format!("invalid LP number '{word}'"))?;
+        if !x.is_finite()
+            || (x == 0.
+                && word
+                    .split(['e', 'E'])
+                    .next()
+                    .unwrap()
+                    .contains(['1', '2', '3', '4', '5', '6', '7', '8', '9']))
+        {
+            return Err(format!("out of range LP number '{word}'"));
+        }
+        if self.proof && normalized(word)? != normalized(&x.to_string())? {
+            return Err(format!("LP proof would round source decimal '{word}'"));
+        }
+        Ok(sign * x)
+    }
+    fn end(self) -> Result<()> {
+        if self.t.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("unexpected LP tokens {:?}", self.t))
+        }
     }
 }
 
-/// Parse an industry-standard CPLEX `.lp` linear / mixed-integer program into `ParsedMps`.
-pub fn parse(src: &str) -> Result<ParsedMps> {
-    let mut sec = Sec::None;
-    let mut maximize = false;
-    let mut var_map: HashMap<String, usize> = HashMap::new();
-    let mut var_names: Vec<String> = Vec::new();
-    let mut lx: Vec<f64> = Vec::new();
-    let mut ux: Vec<f64> = Vec::new();
-    let mut is_int: Vec<bool> = Vec::new();
-
-    let get_var = |name: &str,
-                   vmap: &mut HashMap<String, usize>,
-                   vnames: &mut Vec<String>,
-                   lx: &mut Vec<f64>,
-                   ux: &mut Vec<f64>,
-                   is_int: &mut Vec<bool>|
-     -> usize {
-        if let Some(&id) = vmap.get(name) {
-            return id;
+#[derive(Default)]
+struct Columns {
+    ids: HashMap<String, usize>,
+    names: Vec<String>,
+    lo: Vec<f64>,
+    hi: Vec<f64>,
+    int: Vec<bool>,
+    binary: Vec<bool>,
+    specified: Vec<[bool; 2]>,
+}
+impl Columns {
+    fn id(&mut self, s: &str) -> Result<usize> {
+        if let Some(&j) = self.ids.get(s) {
+            return Ok(j);
         }
-        let id = vnames.len();
-        vmap.insert(name.to_owned(), id);
-        vnames.push(name.to_owned());
-        lx.push(0.0);
-        ux.push(f64::INFINITY);
-        is_int.push(false);
-        id
-    };
+        let j = self.names.len();
+        self.names.push(name(s)?.to_owned());
+        self.ids.insert(s.to_owned(), j);
+        self.lo.push(0.);
+        self.hi.push(f64::INFINITY);
+        self.int.push(false);
+        self.binary.push(false);
+        self.specified.push([false; 2]);
+        Ok(j)
+    }
+    fn side(&mut self, j: usize, op: &str, v: f64) -> Result<()> {
+        let side = match op {
+            ">=" => 0,
+            "<=" => 1,
+            "=" => {
+                self.side(j, ">=", v)?;
+                1
+            }
+            _ => return Err(format!("invalid LP bound operator '{op}'")),
+        };
+        if (side == 0 && v == f64::INFINITY) || (side == 1 && v == f64::NEG_INFINITY) {
+            return Err("invalid infinite endpoint".into());
+        }
+        let end = if side == 0 {
+            &mut self.lo[j]
+        } else {
+            &mut self.hi[j]
+        };
+        if self.specified[j][side] && *end != v {
+            return Err(format!("ambiguous repeated bound for {}", self.names[j]));
+        }
+        self.specified[j][side] = true;
+        *end = v;
+        Ok(())
+    }
+    fn bound(&mut self, t: &[&str], proof: bool) -> Result<()> {
+        let mut c = Cursor { t, proof };
+        if name(t[0]).is_ok() {
+            let j = self.id(c.pop()?)?;
+            let op = c.pop()?;
+            if op.eq_ignore_ascii_case("free") {
+                self.side(j, ">=", f64::NEG_INFINITY)?;
+                self.side(j, "<=", f64::INFINITY)?;
+            } else {
+                self.side(j, op, c.number(true)?)?;
+            }
+        } else {
+            let left = c.number(true)?;
+            let op = c.pop()?;
+            let j = self.id(c.pop()?)?;
+            self.side(
+                j,
+                match op {
+                    "<=" => ">=",
+                    ">=" => "<=",
+                    "=" => "=",
+                    _ => return Err("invalid LP bound".into()),
+                },
+                left,
+            )?;
+            if !c.t.is_empty() {
+                if c.pop()? != op || op == "=" {
+                    return Err("invalid LP bound chain".into());
+                }
+                self.side(j, op, c.number(true)?)?;
+            }
+        }
+        c.end()
+    }
+    fn expression(&mut self, t: &[&str], proof: bool) -> Result<(Vec<(usize, f64)>, f64)> {
+        let body = match t {
+            [label, ":", rest @ ..] => {
+                name(label)?;
+                rest
+            }
+            _ => t,
+        };
+        if body.is_empty() {
+            return Err("empty LP expression".into());
+        }
+        let mut c = Cursor { t: body, proof };
+        let mut terms = vec![];
+        let mut seen = HashSet::new();
+        let mut constant = 0.;
+        while !c.t.is_empty() {
+            if c.t.len() != body.len() && !matches!(c.t[0], "+" | "-") {
+                return Err(format!("missing LP operator before '{}'", c.t[0]));
+            }
+            let sign = c.sign();
+            let first = c.t.first().ok_or("trailing sign in LP expression")?;
+            let coef = if first.starts_with(|ch: char| ch.is_ascii_digit() || ch == '.') {
+                let v = sign * c.number(false)?;
+                if c.t.is_empty() || matches!(c.t[0], "+" | "-") {
+                    if proof && v != 0. {
+                        return Err("nonzero expression constants unsupported in LP proofs".into());
+                    }
+                    constant += v;
+                    continue;
+                }
+                v
+            } else {
+                sign
+            };
+            let j = self.id(c.pop()?)?;
+            if proof && !seen.insert(j) {
+                return Err("repeated terms require aggregation before LP proof export".into());
+            }
+            terms.push((j, coef));
+        }
+        if !constant.is_finite() {
+            return Err("LP constant overflow".into());
+        }
+        Ok((terms, constant))
+    }
+}
 
-    let mut obj_buf = String::new();
-    let mut cons_bufs: Vec<String> = Vec::new();
-    let mut cur_con = String::new();
-    let mut bounds_lines: Vec<String> = Vec::new();
-    let mut gen_vars: Vec<String> = Vec::new();
-    let mut bin_vars: Vec<String> = Vec::new();
+/// Read a numerical model.
+pub fn parse(src: &str) -> Result<ParsedMps> {
+    read(src, false)
+}
 
-    for raw_line in src.lines() {
-        let line = raw_line.split('\\').next().unwrap_or("").trim();
-        if line.is_empty() {
+/// Reject source numbers and reductions whose exact meaning may change
+/// under VIPR's shortest round-trip decimal convention.
+pub fn parse_for_proof(src: &str) -> Result<ParsedMps> {
+    read(src, true)
+}
+
+fn read(src: &str, proof: bool) -> Result<ParsedMps> {
+    let mut sec = Sec::Start;
+    let mut maximize = false;
+    let mut cols = Columns::default();
+    let mut obj = vec![];
+    let mut rows = vec![];
+    let mut current = vec![];
+    let mut bounds = vec![];
+    let mut domains = vec![];
+    for (line_idx, line) in src.lines().enumerate() {
+        let text = line.split('\\').next().unwrap().trim();
+        if text.is_empty() {
             continue;
         }
-        let low = line.to_ascii_lowercase();
-        let kw = low.split_whitespace().next().unwrap_or("");
-        match kw {
-            "minimize" | "min" | "minimum" => {
-                maximize = false;
-                sec = Sec::Obj;
-                let rest = line[kw.len()..].trim();
-                if !rest.is_empty() {
-                    obj_buf.push(' ');
-                    obj_buf.push_str(rest);
-                }
-                continue;
-            }
-            "maximize" | "max" | "maximum" => {
-                maximize = true;
-                sec = Sec::Obj;
-                let rest = line[kw.len()..].trim();
-                if !rest.is_empty() {
-                    obj_buf.push(' ');
-                    obj_buf.push_str(rest);
-                }
-                continue;
-            }
-            "subject" | "such" | "st" | "s.t." | "st." => {
-                if !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                sec = Sec::Cons;
-                continue;
-            }
-            "bounds" | "bound" => {
-                if !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                sec = Sec::Bounds;
-                continue;
-            }
-            "general" | "generals" | "gen" | "integer" | "integers" => {
-                if !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                sec = Sec::Generals;
-                let rest = line[kw.len()..].trim();
-                for t in rest.split_whitespace() {
-                    gen_vars.push(t.to_owned());
-                }
-                continue;
-            }
-            "binary" | "binaries" | "bin" => {
-                if !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                sec = Sec::Binaries;
-                let rest = line[kw.len()..].trim();
-                for t in rest.split_whitespace() {
-                    bin_vars.push(t.to_owned());
-                }
-                continue;
-            }
-            "end" => {
-                if !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                break;
-            }
-            _ => {}
+        let mut t = tokens(text)?;
+        if sec == Sec::End {
+            return Err("unexpected LP text after End".into());
         }
-
+        if let Some((next, max)) = section(t[0]) {
+            let header = t.remove(0);
+            if header.eq_ignore_ascii_case("subject") || header.eq_ignore_ascii_case("such") {
+                let suffix = if header.eq_ignore_ascii_case("subject") {
+                    "to"
+                } else {
+                    "that"
+                };
+                if t.is_empty() || !t.remove(0).eq_ignore_ascii_case(suffix) {
+                    return Err("invalid LP constraint header".into());
+                }
+            }
+            if !current.is_empty() {
+                return Err("unfinished LP constraint".into());
+            }
+            let valid = match next {
+                Sec::Obj => sec == Sec::Start,
+                Sec::Rows => sec == Sec::Obj,
+                Sec::Bounds | Sec::General | Sec::Binary | Sec::End => sec != Sec::Start,
+                Sec::Start => false,
+            };
+            if !valid {
+                return Err(format!("unexpected LP section on line {}", line_idx + 1));
+            }
+            if next == Sec::Obj {
+                maximize = max
+            }
+            sec = next;
+        }
+        if t.is_empty() {
+            continue;
+        }
         match sec {
-            Sec::Obj => {
-                obj_buf.push(' ');
-                obj_buf.push_str(line);
+            Sec::Start | Sec::End => {
+                return Err(format!("unexpected LP text on line {}", line_idx + 1));
             }
-            Sec::Cons => {
-                if line.contains(':') && !cur_con.trim().is_empty() {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-                cur_con.push(' ');
-                cur_con.push_str(line);
-                if line.contains("<=") || line.contains(">=") || line.contains('=') {
-                    cons_bufs.push(std::mem::take(&mut cur_con));
-                }
-            }
-            Sec::Bounds => bounds_lines.push(line.to_owned()),
-            Sec::Generals => {
-                for t in line.split_whitespace() {
-                    gen_vars.push(t.to_owned());
+            Sec::Obj => obj.extend(t),
+            Sec::Rows => {
+                current.extend(t);
+                if let Some(p) = current.iter().position(|s| matches!(*s, "<=" | ">=" | "="))
+                    && current.len() > p + 1
+                    && !matches!(current.last(), Some(&"+") | Some(&"-"))
+                {
+                    rows.push((std::mem::take(&mut current), p));
                 }
             }
-            Sec::Binaries => {
-                for t in line.split_whitespace() {
-                    bin_vars.push(t.to_owned());
-                }
-            }
-            Sec::None => {}
+            Sec::Bounds => bounds.push(t),
+            Sec::Binary | Sec::General => domains.push((sec, t)),
         }
     }
-
-    // Tokenize linear expression `a1 x1 - a2 x2 + c0` into `(terms, const_offset)`!
-    let parse_lin_expr = |expr: &str,
-                          vmap: &mut HashMap<String, usize>,
-                          vnames: &mut Vec<String>,
-                          lx: &mut Vec<f64>,
-                          ux: &mut Vec<f64>,
-                          is_int: &mut Vec<bool>|
-     -> Result<(Vec<(usize, f64)>, f64)> {
-        let body = expr.split(':').next_back().unwrap_or(expr);
-        // Split cleanly while preserving `+` and `-` signs (except inside scientific notation `1e-5`).
-        let mut spaced = String::with_capacity(body.len() + 32);
-        let bytes = body.as_bytes();
-        for i in 0..bytes.len() {
-            let ch = bytes[i] as char;
-            let prev = if i > 0 { bytes[i - 1] as char } else { ' ' };
-            if (ch == '+' || ch == '-') && prev != 'e' && prev != 'E' {
-                spaced.push(' ');
-                spaced.push(ch);
-                spaced.push(' ');
-            } else {
-                spaced.push(ch);
-            }
-        }
-        let toks: Vec<&str> = spaced.split_whitespace().collect();
-        let mut terms: Vec<(usize, f64)> = Vec::new();
-        let mut c0 = 0.0f64;
-        let mut sign = 1.0f64;
-        let mut idx = 0usize;
-        while idx < toks.len() {
-            match toks[idx] {
-                "+" => {
-                    sign = 1.0;
-                    idx += 1;
-                }
-                "-" => {
-                    sign = -1.0;
-                    idx += 1;
-                }
-                tok => {
-                    if let Ok(num) = tok.parse::<f64>() {
-                        if idx + 1 < toks.len() && toks[idx + 1] != "+" && toks[idx + 1] != "-" {
-                            let vname = toks[idx + 1];
-                            let vid = get_var(vname, vmap, vnames, lx, ux, is_int);
-                            terms.push((vid, sign * num));
-                            idx += 2;
-                        } else {
-                            c0 += sign * num;
-                            idx += 1;
-                        }
-                    } else {
-                        let vid = get_var(tok, vmap, vnames, lx, ux, is_int);
-                        terms.push((vid, sign));
-                        idx += 1;
-                    }
-                    sign = 1.0;
-                }
-            }
-        }
-        Ok((terms, c0))
-    };
-
-    let (obj_terms, obj_c0) = parse_lin_expr(
-        &obj_buf,
-        &mut var_map,
-        &mut var_names,
-        &mut lx,
-        &mut ux,
-        &mut is_int,
-    )?;
-
-    let mut triplets: Vec<(usize, usize, f64)> = Vec::new();
-    let mut lc: Vec<f64> = Vec::new();
-    let mut uc: Vec<f64> = Vec::new();
-
-    for c_line in &cons_bufs {
-        let (lhs_str, sense, rhs_str) = if let Some(p) = c_line.find("<=") {
-            (&c_line[..p], "<=", &c_line[p + 2..])
-        } else if let Some(p) = c_line.find(">=") {
-            (&c_line[..p], ">=", &c_line[p + 2..])
-        } else if let Some(p) = c_line.find('=') {
-            (&c_line[..p], "=", &c_line[p + 1..])
-        } else {
-            return Err(format!("invalid constraint in .lp file: '{c_line}'"));
+    if !current.is_empty() {
+        return Err("unfinished LP constraint".into());
+    }
+    if sec != Sec::End {
+        return Err("missing LP End marker".into());
+    }
+    let (cost, offset) = cols.expression(&obj, proof)?;
+    let mut lc = vec![];
+    let mut uc = vec![];
+    let mut triplets = vec![];
+    for (r, (row, p)) in rows.into_iter().enumerate() {
+        let (terms, c0) = cols.expression(&row[..p], proof)?;
+        let mut rhs = Cursor {
+            t: &row[p + 1..],
+            proof,
         };
-        let (terms, lhs_c0) = parse_lin_expr(
-            lhs_str,
-            &mut var_map,
-            &mut var_names,
-            &mut lx,
-            &mut ux,
-            &mut is_int,
-        )?;
-        let rhs = parse_bound_val(rhs_str.trim())? - lhs_c0;
-        let r = lc.len();
-        for (vid, val) in terms {
-            triplets.push((r, vid, val));
+        let b = rhs.number(false)? - c0;
+        rhs.end()?;
+        if !b.is_finite() {
+            return Err("LP row bound overflow".into());
         }
-        match sense {
-            "<=" => {
-                lc.push(f64::NEG_INFINITY);
-                uc.push(rhs);
-            }
-            ">=" => {
-                lc.push(rhs);
-                uc.push(f64::INFINITY);
-            }
-            _ => {
-                lc.push(rhs);
-                uc.push(rhs);
-            }
+        lc.push(if row[p] == "<=" { f64::NEG_INFINITY } else { b });
+        uc.push(if row[p] == ">=" { f64::INFINITY } else { b });
+        triplets.extend(terms.into_iter().map(|(j, v)| (r, j, v)));
+    }
+    for t in bounds {
+        cols.bound(&t, proof)?
+    }
+    for (kind, t) in domains {
+        for word in t {
+            let j = cols.id(word)?;
+            cols.int[j] = true;
+            cols.binary[j] |= kind == Sec::Binary;
         }
     }
-
-    for bl in &bounds_lines {
-        let parts: Vec<&str> = bl.split_whitespace().collect();
-        if parts.len() == 2 && parts[1].eq_ignore_ascii_case("free") {
-            let vid = get_var(
-                parts[0],
-                &mut var_map,
-                &mut var_names,
-                &mut lx,
-                &mut ux,
-                &mut is_int,
-            );
-            lx[vid] = f64::NEG_INFINITY;
-            ux[vid] = f64::INFINITY;
-        } else if parts.len() == 5 && parts[1] == "<=" && parts[3] == "<=" {
-            let lo = parse_bound_val(parts[0])?;
-            let vid = get_var(
-                parts[2],
-                &mut var_map,
-                &mut var_names,
-                &mut lx,
-                &mut ux,
-                &mut is_int,
-            );
-            let hi = parse_bound_val(parts[4])?;
-            lx[vid] = lo;
-            ux[vid] = hi;
-        } else if parts.len() == 3 {
-            match parts[1] {
-                "<=" => {
-                    if let Ok(lo) = parse_bound_val(parts[0]) {
-                        let vid = get_var(
-                            parts[2],
-                            &mut var_map,
-                            &mut var_names,
-                            &mut lx,
-                            &mut ux,
-                            &mut is_int,
-                        );
-                        lx[vid] = lo;
-                    } else {
-                        let vid = get_var(
-                            parts[0],
-                            &mut var_map,
-                            &mut var_names,
-                            &mut lx,
-                            &mut ux,
-                            &mut is_int,
-                        );
-                        ux[vid] = parse_bound_val(parts[2])?;
-                    }
-                }
-                ">=" => {
-                    let vid = get_var(
-                        parts[0],
-                        &mut var_map,
-                        &mut var_names,
-                        &mut lx,
-                        &mut ux,
-                        &mut is_int,
-                    );
-                    lx[vid] = parse_bound_val(parts[2])?;
-                }
-                "=" => {
-                    let vid = get_var(
-                        parts[0],
-                        &mut var_map,
-                        &mut var_names,
-                        &mut lx,
-                        &mut ux,
-                        &mut is_int,
-                    );
-                    let v = parse_bound_val(parts[2])?;
-                    lx[vid] = v;
-                    ux[vid] = v;
-                }
-                _ => {}
-            }
+    let n = cols.names.len();
+    if n == 0 {
+        return Err("empty LP model".into());
+    }
+    for j in 0..n {
+        if cols.binary[j] {
+            cols.lo[j] = cols.lo[j].max(0.);
+            cols.hi[j] = cols.hi[j].min(1.)
         }
     }
-
-    for g in gen_vars {
-        let vid = get_var(
-            &g,
-            &mut var_map,
-            &mut var_names,
-            &mut lx,
-            &mut ux,
-            &mut is_int,
-        );
-        is_int[vid] = true;
+    let sign = if maximize { -1. } else { 1. };
+    let mut c = vec![0.; n];
+    for (j, v) in cost {
+        c[j] += sign * v
     }
-    for b in bin_vars {
-        let vid = get_var(
-            &b,
-            &mut var_map,
-            &mut var_names,
-            &mut lx,
-            &mut ux,
-            &mut is_int,
-        );
-        is_int[vid] = true;
-        lx[vid] = lx[vid].max(0.0);
-        ux[vid] = ux[vid].min(1.0);
-    }
-
-    let n = var_names.len();
-    let m = lc.len();
-    let sign = if maximize { -1.0 } else { 1.0 };
-    let mut c = vec![0.0; n];
-    for (vid, v) in obj_terms {
-        c[vid] += sign * v;
-    }
-    if !obj_c0.is_finite()
-        || c.iter().any(|v| !v.is_finite())
-        || triplets.iter().any(|&(_, _, v)| !v.is_finite())
-        || lx
-            .iter()
-            .chain(&ux)
-            .chain(&lc)
-            .chain(&uc)
-            .any(|v| v.is_nan())
-    {
-        return Err("nonfinite LP coefficient or invalid bound".into());
-    }
-    let integer_obj = obj_c0.fract() == 0.
+    let integer_obj = offset.fract() == 0.
         && c.iter()
             .enumerate()
-            .all(|(j, &cj)| cj == 0.0 || (is_int[j] && cj.fract() == 0.));
+            .all(|(j, &v)| v == 0. || (cols.int[j] && v.fract() == 0.));
     let lp = LinearProgram::from_triplets(
         n,
-        m,
-        sign * obj_c0,
+        lc.len(),
+        sign * offset,
         c,
-        lx,
-        ux,
+        cols.lo,
+        cols.hi,
         lc,
         uc,
-        is_int,
-        var_names,
+        cols.int,
+        cols.names,
         triplets,
     );
+    if !lp.c.iter().chain(&lp.row_val).all(|v| v.is_finite()) {
+        return Err("LP coefficient overflow".into());
+    }
     Ok(ParsedMps {
-        name: "LP".to_owned(),
+        name: "LP".into(),
         maximize,
         integer_obj,
         lp,

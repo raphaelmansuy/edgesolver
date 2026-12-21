@@ -467,7 +467,7 @@ impl GpuLpBackend {
 
                 let (use_avg, kkt) = if kkt_a < kkt_c { (true, kkt_a) } else { (false, kkt_c) };
                 if kkt <= gpu_tol {
-                    status = LpStatus::Optimal;
+                    // This is a precision handoff, not the final status.
                     break;
                 }
 
@@ -517,32 +517,50 @@ impl GpuLpBackend {
                 prev_kkt = kkt;
             }
 
-            // Mixed-Precision f32-GPU -> f64 Iterative Defect Refinement Polish:
-            // Lifts f32 GPU speed straight to high-precision f64 KKT accuracy (`<= 300` warm-started f64 steps)!
-            if (tol < 1e-4 || best_pres > tol || best_dres > tol)
-                && deadline.is_none_or(|d| Instant::now() < d)
-            {
-                let pol = lp.solve_rpdhg(None, None, Some((&best_x, &best_y)), tol, 300, deadline);
-                let final_safe = best_safe.max(pol.safe_dual_bound);
-                let use_pol = pol.status == LpStatus::Optimal
-                    || (pol.primal_res + pol.dual_res < best_pres + best_dres);
-                if use_pol {
-                    return Ok(LpSolution {
-                        status: if pol.status == LpStatus::Optimal {
-                            LpStatus::Optimal
-                        } else {
-                            status
-                        },
-                        x: pol.x,
-                        y: pol.y,
-                        primal_obj: pol.primal_obj,
-                        dual_obj: pol.dual_obj,
-                        safe_dual_bound: final_safe,
-                        primal_res: pol.primal_res,
-                        dual_res: pol.dual_res,
-                        iterations: total_iters + pol.iterations,
-                    });
+            // The f32 stopping floor is only a handoff criterion. Check the
+            // returned primal in original units and the conservative bound
+            // at the caller's tolerance, even when there is no time to polish.
+            let meets = |x: &[f64], y: &[f64], bound: f64| {
+                let (violation, obj) = edgesolver::mip::eval_relaxation(lp, x);
+                violation <= tol && obj.is_finite() && bound.is_finite()
+                    && y.iter().all(|v| v.is_finite())
+                    && (obj - bound).abs() <= tol * obj.abs().max(1.)
+            };
+            if meets(&best_x, &best_y, best_safe) {
+                status = LpStatus::Optimal;
+            } else if total_iters < max_iters && deadline.is_none_or(|d| Instant::now() < d) {
+                // The CPU stopping test uses a scaled two-norm. Tighten it
+                // before demanding an absolute maximum residual.
+                // At most 16 CPU checkpoints of 40 steps each, including
+                // refinement in the caller's iteration and time budgets.
+                let budget = (max_iters - total_iters).min(16 * batch);
+                let mut pol = lp.solve_rpdhg(
+                    None, None, Some((&best_x, &best_y)), tol / orig_b_norm.max(2.), budget, deadline,
+                );
+                total_iters += pol.iterations;
+                if pol.safe_dual_bound.is_finite() && pol.safe_dual_bound > best_safe {
+                    best_safe = pol.safe_dual_bound;
+                    best_y.copy_from_slice(&pol.y);
                 }
+                if meets(&pol.x, &best_y, best_safe) {
+                    pol.status = LpStatus::Optimal;
+                    pol.iterations = total_iters;
+                    pol.safe_dual_bound = best_safe;
+                    pol.y = best_y;
+                    return Ok(pol);
+                }
+                if meets(&best_x, &best_y, best_safe) {
+                    status = LpStatus::Optimal;
+                } else if pol.primal_res + pol.dual_res < best_pres + best_dres {
+                    best_x = pol.x;
+                    best_pobj = pol.primal_obj;
+                    best_dobj = pol.dual_obj;
+                    best_pres = pol.primal_res;
+                    best_dres = pol.dual_res;
+                }
+            }
+            if status != LpStatus::Optimal && deadline.is_some_and(|d| Instant::now() >= d) {
+                status = LpStatus::TimeLimit;
             }
 
             Ok(LpSolution {

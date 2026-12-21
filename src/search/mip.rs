@@ -8,11 +8,13 @@ mod activation;
 mod capacity;
 mod common_resource;
 mod congruence;
+mod construction;
 mod cut_pool;
 mod cyclic;
 mod deviation;
 mod disjunction;
 mod dispatch;
+mod dual_sweep;
 mod exchange;
 mod flow_mir;
 mod groups;
@@ -332,6 +334,16 @@ fn row_viol(act: f64, lc: f64, uc: f64) -> f64 {
 /// Maximum absolute violation over rows, variable bounds and integrality.
 /// Used for incumbents only. Fractional LP points are not MIP witnesses.
 pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    evaluate(lp, x, true)
+}
+
+/// Check a continuous relaxation, including when the source model has
+/// integer columns. The LP optimum may legitimately be fractional.
+pub fn eval_relaxation(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
+    evaluate(lp, x, false)
+}
+
+fn evaluate(lp: &LinearProgram, x: &[f64], check_integrality: bool) -> (f64, f64) {
     let invalid = (f64::INFINITY, f64::INFINITY);
     if x.len() != lp.num_vars {
         return invalid;
@@ -355,7 +367,7 @@ pub fn eval_primal(lp: &LinearProgram, x: &[f64]) -> (f64, f64) {
         }
         add(&mut obj, &mut correction, lp.c[j] * xj);
         viol = viol.max(lp.lx[j] - xj).max(xj - lp.ux[j]);
-        if lp.is_int[j] {
+        if check_integrality && lp.is_int[j] {
             viol = viol.max((xj - xj.round()).abs());
         }
     }
@@ -2236,7 +2248,7 @@ impl MipResult {
         let (violation, obj) = eval_primal(lp, &x);
         if matches!(self.status, Status::Unknown | Status::Feasible)
             && violation <= 1e-7
-            && obj < self.primal_obj
+            && (self.status == Status::Unknown || obj < self.primal_obj)
             && obj >= self.dual_bound
         {
             self.primal_obj = obj;
@@ -2247,7 +2259,7 @@ impl MipResult {
     }
 
     fn retain_bound(&mut self, lb: f64) {
-        if lb.is_finite() && lb <= self.primal_obj {
+        if lb.is_finite() && (self.status == Status::Unknown || lb <= self.primal_obj) {
             self.dual_bound = self.dual_bound.max(lb);
         }
     }
@@ -2457,6 +2469,12 @@ pub(crate) fn solve_profiled(
         );
     }
     if deadline.is_none_or(|d| Instant::now() < d) {
+        if let Some(result) = construction::segments::solve(orig_lp, deadline) {
+            return (result, "weighted-intervals");
+        }
+        if let Some(result) = construction::survivable::solve(orig_lp, deadline) {
+            return (result, "survivable-network");
+        }
         if let Some(result) = league::solve(orig_lp, deadline) {
             return (result, "league-matching");
         }
@@ -2480,6 +2498,29 @@ pub(crate) fn solve_profiled(
     if let Some(result) = lifted::solve(orig_lp, deadline, &mut remaining) {
         return (result, "lifted-assignment");
     }
+    let channel = construction::channel::search(orig_lp, deadline, &mut remaining);
+    if channel
+        .as_ref()
+        .is_some_and(|r| r.status == Status::Optimal || remaining == 0)
+    {
+        let mut result = channel.unwrap();
+        result.nodes = max_nodes - remaining;
+        return (result, "integer-channel");
+    }
+    let now = Instant::now();
+    let share = deadline.map_or(std::time::Duration::from_secs(1), |d| {
+        d.saturating_duration_since(now) / 8
+    });
+    let mut block_iters = 0;
+    let allowance = (remaining / 4).min(10000);
+    let mut budget = allowance;
+    let block_bound = construction::blocks::bound(
+        orig_lp,
+        now + share.min(std::time::Duration::from_secs(1)),
+        &mut budget,
+        &mut block_iters,
+    );
+    remaining -= allowance - budget;
     let independent = lots::bound(orig_lp, deadline, &mut remaining);
     let spent_before_tree = max_nodes - remaining;
     if let Some(plan) = &independent
@@ -2491,6 +2532,13 @@ pub(crate) fn solve_profiled(
         return (result, "lot-calendar");
     }
     let max_nodes = remaining;
+    let proposal = channel
+        .map(|r| construction::Proposal {
+            point: Some(r.x),
+            bound: r.dual_bound,
+            iters: 0,
+        })
+        .or_else(|| construction::propose(orig_lp, seed, deadline));
     let packing_bound = incidence::packing(orig_lp);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let clock_bound = if let Refinement::Clocks(c) = &refinement {
@@ -2549,6 +2597,15 @@ pub(crate) fn solve_profiled(
             result.x = candidate.x;
         }
     }
+    if let Some(candidate) = proposal {
+        if let Some(x) = candidate.point {
+            result.offer(orig_lp, x);
+        }
+        result.lp_iters += candidate.iters;
+        if matches!(result.status, Status::Unknown | Status::Feasible) {
+            result.retain_bound(candidate.bound);
+        }
+    }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
     if let Some(lb) = packing_bound {
         result.retain_bound(lb);
@@ -2558,6 +2615,12 @@ pub(crate) fn solve_profiled(
         if matches!(result.status, Status::Unknown | Status::Feasible) {
             result.retain_bound(lower);
         }
+    }
+    result.lp_iters += block_iters;
+    if let Some(lb) = block_bound
+        && matches!(result.status, Status::Unknown | Status::Feasible)
+    {
+        result.retain_bound(lb);
     }
     result.nodes += spent_before_tree;
     exchange::sweep(orig_lp, &mut result);
@@ -3304,7 +3367,15 @@ fn solve_tree(
         if d <= now {
             now
         } else {
-            now + d.duration_since(now) / 4
+            now + if lp.num_cons > 2 * n
+                && n >= 5000
+                && lp.row_val.len() >= 100_000
+                && d.duration_since(now).as_secs() >= 4
+            {
+                d.duration_since(now) * 3 / 5
+            } else {
+                d.duration_since(now) / 4
+            }
         }
     });
     let mut active_lp = lp.clone();
@@ -3659,6 +3730,10 @@ fn solve_tree(
     // An unfinished relaxation can have an integral-looking iterate or
     // even the all-zero fallback. No fractional variable is not a proof.
     let mut unresolved = f64::INFINITY;
+    if n >= 5000 && lp.num_cons >= 5000 && lp.row_val.len() >= 100_000 && !is_restart {
+        let polished = dual_sweep::bound(&active_lp, &root_lx, &root_ux, &root_lp.y, deadline);
+        discarded_cut_lb = discarded_cut_lb.max(tighten_lb(polished));
+    }
     let mut global_lb = root_lb;
 
     let is_closed = |lb: f64, ub: f64, viol: f64| -> bool {

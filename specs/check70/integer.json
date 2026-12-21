@@ -1,0 +1,20 @@
+{
+  "name": "LP",
+  "status": "Optimal",
+  "objective": 2.0,
+  "dual_bound": 2.0,
+  "gap": 0.0,
+  "violation": 0.0,
+  "method": "rpdhg-mip",
+  "vars": 1,
+  "constraints": 2,
+  "nodes": 1,
+  "lp_iters": 0,
+  "fj_moves": 0,
+  "decisions": {
+    "X": 2.0
+  },
+  "vipr_columns": [
+    "X"
+  ]
+}

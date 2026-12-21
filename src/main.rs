@@ -10,7 +10,7 @@ use std::{
 
 const HELP:&str="edgesolver MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N] [--expansion-limit N]
 edgesolver MODEL.mps [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
-edgesolver MODEL.lp [hxSeed=N] [hxTimeLimit=SECONDS]
+edgesolver MODEL.lp [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
 edgesolver MODEL.nl [hxSeed=N] [hxTimeLimit=SECONDS]
 edgesolver MODEL.fzn [hxTimeLimit=SECONDS]
 edgesolver pmedian GRAPH [--seed N] [--starts N]
@@ -110,7 +110,12 @@ fn run() -> Result<()> {
             let parsed = if path.ends_with(".mps") {
                 mps::parse(&source).map_err(|e| format!("{path}: {e}"))?
             } else {
-                lp_fmt::parse(&source).map_err(|e| format!("{path}: {e}"))?
+                let reader = if proof_path.is_some() {
+                    lp_fmt::parse_for_proof
+                } else {
+                    lp_fmt::parse
+                };
+                reader(&source).map_err(|e| format!("{path}: {e}"))?
             };
             let mps_seed = globals.get("hxSeed").map_or(seed, |&v| v as u64);
             let mps_time = globals
@@ -134,7 +139,16 @@ fn run() -> Result<()> {
                 let mut file = fs::File::create_new(pp).map_err(|e| format!("{pp}: {e}"))?;
                 file.write_all(proof.as_bytes())
                     .map_err(|e| format!("{pp}: {e}"))?;
-                return json(mps::format_result(&parsed, res));
+                #[derive(serde::Serialize)]
+                struct Proven<'a> {
+                    #[serde(flatten)]
+                    solution: mps::MpsSolution,
+                    vipr_columns: &'a [String],
+                }
+                return json(Proven {
+                    solution: mps::format_result(&parsed, res),
+                    vipr_columns: &parsed.lp.var_names,
+                });
             }
             json(mps::solve(&parsed, mps_seed, mps_time))
         }

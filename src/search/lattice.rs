@@ -1,5 +1,6 @@
 //! Arithmetic of original integer rows and separable continuous recourse.
 //! Recognition is exact. A near integer never counts as a multiple.
+pub(super) mod homogeneous;
 use super::{Status, lp::LinearProgram, mip::MipResult};
 
 fn gcd(mut a: i64, mut b: i64) -> i64 {

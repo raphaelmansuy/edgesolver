@@ -1,5 +1,6 @@
 //! Two-division schedules. Alternate along two rounds of a matching
 //! to preserve the opponent multiset and every team/round equation.
+mod layout;
 use super::{LinearProgram, MipResult, Status};
 use crate::Rng;
 use std::time::Instant;
@@ -262,7 +263,14 @@ impl League {
 }
 
 pub(super) fn solve(lp: &LinearProgram, end: Option<Instant>) -> Option<MipResult> {
-    let plan = League::detect(lp)?;
+    let (plan, map) = if let Some(plan) = League::detect(lp) {
+        (plan, None)
+    } else {
+        let map = layout::recover(lp)?;
+        let reordered = layout::reorder(lp, &map)?;
+        (League::detect(&reordered)?, Some(map))
+    };
+    let original = |j: usize| map.as_ref().map_or(j, |order| order[j]);
     let n = plan.n;
     let mut rng = Rng(1);
     let mut x = plan.seed();
@@ -344,11 +352,13 @@ pub(super) fn solve(lp: &LinearProgram, end: Option<Instant>) -> Option<MipResul
             }
             if total == 2 * plan.lower as i32 {
                 let mut point = vec![0.; lp.num_vars];
-                point[plan.cost] = plan.lower as f64;
+                point[original(plan.cost)] = plan.lower as f64;
                 for (i, team) in x.iter().enumerate() {
                     for (j, &v) in team.iter().enumerate() {
                         if v >= 0 {
-                            point[plan.start(i, if v == 0 { i } else { v as usize - 1 }) + j] = 1.;
+                            point[original(
+                                plan.start(i, if v == 0 { i } else { v as usize - 1 }) + j,
+                            )] = 1.;
                         }
                     }
                 }

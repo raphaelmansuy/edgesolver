@@ -2067,3 +2067,66 @@ fn one_sided_slacks_keep_fixed_columns_and_reject_excess() {
     lp.ux[1] = 1.;
     assert!(minimax::Residuals::detect(&lp).is_none());
 }
+
+#[test]
+fn unknown_trial_cost_never_blocks_a_checked_incumbent() {
+    let p = crate::lp_fmt::parse("Minimize 10 x\nSubject To x >= 1\nBinary x\nEnd").unwrap();
+    let mut result = MipResult::unknown(1);
+    result.primal_obj = 0.;
+    result.retain_bound(9.);
+    assert_eq!(result.dual_bound, 9.);
+    result.offer(&p.lp, vec![1.]);
+    assert_eq!(result.status, Status::Feasible);
+    assert_eq!(result.primal_obj, 10.);
+    result.offer(&p.lp, vec![0.]);
+    result.retain_bound(11.);
+    assert_eq!(result.primal_obj, 10.);
+    assert_eq!(result.dual_bound, 9.);
+}
+
+#[test]
+fn dual_coordinate_prices_are_safe_on_signed_rows() {
+    for seed in 1..=48 {
+        let mut rng = crate::Rng(seed);
+        let n = 8;
+        let mut rows = vec![];
+        let mut lower = vec![];
+        let mut upper = vec![];
+        for i in 0..5 {
+            let mut b = 0.;
+            for j in 0..n {
+                let w = rng.index(11) as f64 - 5.;
+                rows.push((i, j, w));
+                if j % 2 == 0 {
+                    b += w;
+                }
+            }
+            lower.push(if i % 3 == 0 { -INF } else { b });
+            upper.push(if i % 3 == 1 { INF } else { b });
+        }
+        let cost = (0..n).map(|_| rng.index(23) as f64 - 11.).collect();
+        let lp = LinearProgram::from_triplets(
+            n,
+            5,
+            3.,
+            cost,
+            vec![0.; n],
+            vec![1.; n],
+            lower,
+            upper,
+            vec![true; n],
+            vec![],
+            rows,
+        );
+        let y: Vec<_> = (0..5).map(|_| rng.unit() * 10. - 5.).collect();
+        let bound = dual_sweep::bound(&lp, &lp.lx, &lp.ux, &y, None);
+        assert!(bound.is_finite());
+        for pattern in 0..1 << n {
+            let x: Vec<_> = (0..n).map(|j| ((pattern >> j) & 1) as f64).collect();
+            let (v, z) = eval_primal(&lp, &x);
+            if v == 0. {
+                assert!(bound <= z, "{seed} {bound} > {z}")
+            }
+        }
+    }
+}

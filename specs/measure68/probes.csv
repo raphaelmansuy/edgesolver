@@ -1,0 +1,13 @@
+file,solver,status,objective,X,expected
+bound.mps,edge,Optimal,-1.0,1.0,-1
+bound.mps,highs,Optimal,-7.0,7.0,-1
+bound.mps,scip,optimal,-1.0,1.0,-1
+inline.mps,edge,Optimal,7.0,7.0,7
+inline.mps,highs,Optimal,7.0,7.0,7
+inline.mps,scip,optimal,7.0,7.0,7
+renamed.mps,edge,Optimal,-1.0,1.0,-1
+renamed.mps,highs,Optimal,-1.0,1.0,-1
+renamed.mps,scip,optimal,-1.0,1.0,-1
+split.mps,edge,Optimal,7.0,7.0,7
+split.mps,highs,Optimal,7.0,7.0,7
+split.mps,scip,optimal,7.0,7.0,7

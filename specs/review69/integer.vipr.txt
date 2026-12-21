@@ -1,0 +1,16 @@
+VER 1.0
+VAR 1
+x0
+INT 1
+0
+OBJ max
+1 0 1
+CON 3 2
+C0 G 0 1 0 1
+C1 L 7 1 0 1
+C2 L 7 1 0 1
+RTP range 7 7
+SOL 1
+best 1 0 7
+DER 1
+D3 L 7 OBJ { lin 1 1 1 } -1

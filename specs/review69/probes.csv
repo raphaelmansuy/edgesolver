@@ -1,0 +1,16 @@
+file,solver,status,objective,X,expected
+bound.lp,edge,Optimal,7.0,7.0,2
+bound.lp,highs,Optimal,2.0,2.0,2
+bound.lp,scip,optimal,2.0,2.0,2
+control.lp,edge,Optimal,2.0,2.0,2
+control.lp,highs,Optimal,2.0,2.0,2
+control.lp,scip,optimal,2.0,2.0,2
+integer.lp,edge,Optimal,7.0,7.0,2
+integer.lp,highs,Optimal,2.0,2.0,2
+integer.lp,scip,optimal,2.0,2.0,2
+row.lp,edge,Optimal,7.0,7.0,2
+row.lp,highs,Optimal,2.0,2.0,2
+row.lp,scip,optimal,2.0,2.0,2
+sign.lp,edge,Optimal,7.0,7.0,2
+sign.lp,highs,Optimal,2.0,2.0,2
+sign.lp,scip,optimal,2.0,2.0,2
