@@ -187,9 +187,9 @@ impl Network {
         let mut cuts = vec![];
         for side in 1..1u32 << (self.n - 1) {
             let mut cut = 0;
-            for i in 0..self.n {
+            for (i, &incident) in self.adjacency.iter().enumerate() {
                 if side & (1 << i) != 0 {
-                    cut ^= self.adjacency[i]
+                    cut ^= incident
                 }
             }
             let mut load = [0; 2];
