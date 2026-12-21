@@ -1,6 +1,7 @@
 //! Lagrangian lower bound for multi-item production planning. Recognize
 //! disjoint stock balances, drop finite upper bounds, and dualize shared
 //! capacity. Prices are heuristic, but every bound uses exact integer sums.
+mod frontier;
 use super::LinearProgram;
 use std::time::Instant;
 const Q: i128 = 4096;
@@ -146,7 +147,11 @@ impl Resource {
     }
 }
 
-pub(super) fn bound(lp: &LinearProgram, deadline: Option<Instant>) -> Option<Relaxation> {
+pub(super) fn bound(
+    lp: &LinearProgram,
+    deadline: Option<Instant>,
+    remaining: &mut u64,
+) -> Option<Relaxation> {
     let n = lp.num_vars;
     let m = lp.num_cons;
     if n > 12_000
@@ -321,6 +326,20 @@ pub(super) fn bound(lp: &LinearProgram, deadline: Option<Instant>) -> Option<Rel
             let cap = lp.uc[i] as i128;
             *p = (*p + (load - cap) * Q * 8 / (cap.max(1) * (it + 1))).clamp(0, Q * 1_000_000);
         }
+    }
+    if let Some(r) = &resource {
+        let end = deadline.map(|d| {
+            let now = Instant::now();
+            now + d.saturating_duration_since(now) / 2
+        });
+        best = best.max(frontier::strengthen(
+            lp,
+            &chains,
+            r,
+            end,
+            remaining,
+            &mut incumbent,
+        ));
     }
     // The relaxation with integer demands and costs has an integral
     // unpriced lot optimum, but shared resources can admit fractional flows.

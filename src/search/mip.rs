@@ -9,6 +9,7 @@ mod capacity;
 mod common_resource;
 mod cut_pool;
 mod cyclic;
+mod deviation;
 mod disjunction;
 mod exchange;
 mod flow_mir;
@@ -26,6 +27,7 @@ mod periodic;
 mod polar;
 mod recourse;
 mod repeated_weights;
+mod runs;
 mod swaps;
 mod terminal_tree;
 use super::{
@@ -2020,6 +2022,7 @@ pub(crate) fn solve_mip_sub(
         false,
         f64::INFINITY,
         0,
+        None,
     )
 }
 
@@ -2257,6 +2260,7 @@ enum Refinement {
     Network(flow_mir::Network),
     Inventory(inventory::Inventory),
     Repair(neighborhood::Repair, Option<swaps::Totals>),
+    Balance(deviation::Balance),
     Neighborhood,
     Recourse(usize),
     None,
@@ -2266,6 +2270,9 @@ impl Refinement {
     fn select(lp: &LinearProgram, max_nodes: u64) -> Self {
         if max_nodes == 0 || !lp.is_int.contains(&true) {
             return Self::None;
+        }
+        if let Some(plan) = deviation::Balance::detect(lp) {
+            return Self::Balance(plan);
         }
         if let Some(test) = disjunction::Test::detect(lp) {
             return Self::Disjunction(test);
@@ -2310,7 +2317,7 @@ impl Refinement {
         max_nodes: u64,
     ) -> Option<MipResult> {
         let end = deadline?;
-        if !matches!(self, Self::Partition(_))
+        if !matches!(self, Self::Partition(_) | Self::Balance(_))
             && (!matches!(self, Self::Neighborhood) || max_nodes < 2 * neighborhood::MAX_NODES)
         {
             return None;
@@ -2338,6 +2345,7 @@ impl Refinement {
             Self::Inventory(_) => (6, 320),
             Self::Network(_) => (8, 240),
             Self::Repair(_, None) => (8, 210),
+            Self::Balance(_) => (8, 150),
             Self::Neighborhood => (5, 420),
             Self::Recourse(_) => (30, 60),
             Self::None => return end,
@@ -2378,6 +2386,7 @@ impl Refinement {
                     t.improve(lp, result, end);
                 }
             }
+            Self::Balance(plan) => plan.improve(lp, result, end),
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
             Self::Recourse(y) => recourse::polish(lp, y, result, end),
             Self::None => {}
@@ -2419,10 +2428,10 @@ pub(crate) fn solve_profiled(
     if let Some(result) = lifted::solve(orig_lp, deadline, &mut remaining) {
         return (result, "lifted-assignment");
     }
-    let spent_lifted = max_nodes - remaining;
+    let independent = lots::bound(orig_lp, deadline, &mut remaining);
+    let spent_before_tree = max_nodes - remaining;
     let max_nodes = remaining;
     let packing_bound = incidence::packing(orig_lp);
-    let independent = lots::bound(orig_lp, deadline);
     let clock_bound = periodic::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let mut routes = if let Refinement::Routes(r) = &refinement {
@@ -2433,7 +2442,7 @@ pub(crate) fn solve_profiled(
     if let Some(mut r) =
         routes.take_if(|r| r.status == Status::Feasible && r.primal_obj == r.dual_bound)
     {
-        r.nodes += spent_lifted;
+        r.nodes += spent_before_tree;
         r.status = Status::Optimal;
         return (r, "time-window-pricing");
     }
@@ -2486,7 +2495,7 @@ pub(crate) fn solve_profiled(
             result.retain_bound(lower);
         }
     }
-    result.nodes += spent_lifted;
+    result.nodes += spent_before_tree;
     exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
         if let Some((obj, x)) = plan.incumbent
@@ -2896,6 +2905,7 @@ fn solve_mip_with_ub(
         true,
         cutoff_ub,
         restarts_left,
+        Some((orig_lp, &pre.new_to_orig)),
     );
     let x_orig = pre.unreduce_x(&res.x);
     let (viol_orig, obj_orig) = eval_primal(orig_lp, &x_orig);
@@ -2929,6 +2939,7 @@ fn solve_mip_core(
     allow_rins: bool,
     cutoff_ub: f64,
     restarts_left: u8,
+    original: Option<(&LinearProgram, &[usize])>,
 ) -> MipResult {
     let mut kernel = None;
     let mut result = solve_tree(
@@ -2942,6 +2953,7 @@ fn solve_mip_core(
         cutoff_ub,
         restarts_left,
         &mut kernel,
+        original,
     );
     if let Some(k) = kernel {
         result.nodes += k.nodes;
@@ -2967,6 +2979,7 @@ fn solve_tree(
     cutoff_ub: f64,
     restarts_left: u8,
     kernel: &mut Option<MipResult>,
+    original: Option<(&LinearProgram, &[usize])>,
 ) -> MipResult {
     let n = lp.num_vars;
     let has_int = lp.is_int.iter().any(|&b| b);
@@ -3305,7 +3318,7 @@ fn solve_tree(
     //     Lifted Cover + c-MIR + Disaggregated VUB + Flow Cover + Zero-Half + Clique),
     //     with Dual-Feasible Basis Extension Warm-Starts across up to 14 rounds!
     let is_restart = cutoff_ub.is_finite();
-    let support = if !is_restart && root_lp.status == LpStatus::Optimal {
+    let mut support = if !is_restart && root_lp.status == LpStatus::Optimal {
         recourse::round_support(lp, &root_lp.x, root_deadline)
     } else {
         None
@@ -3390,6 +3403,15 @@ fn solve_tree(
                 );
             }
             pool = Some((next, sol, basis));
+        }
+        if !hulls.is_empty()
+            && let Some((orig, map)) = original
+            && let Some((p, s, _)) = &pool
+            && let Some(x) = runs::priced(orig, map, p, &s.y, deadline)
+        {
+            support
+                .get_or_insert_with(|| MipResult::unknown(n))
+                .offer(lp, x);
         }
         if repeated
             && restarts_left > 0
@@ -4646,6 +4668,7 @@ fn solve_tree(
                                     false,
                                     f64::INFINITY,
                                     0,
+                                    None,
                                 );
                                 if sub.violation <= 1e-7 && sub.primal_obj < ub_now - 1e-9 {
                                     let (sv, so) = eval_primal(lp, &sub.x);
@@ -5597,6 +5620,7 @@ fn rens_root_heuristic(
                     false,
                     f64::INFINITY,
                     0,
+                    None,
                 );
                 if s.violation > 1e-6 {
                     return None;
@@ -5659,6 +5683,7 @@ fn local_branching_polish(
         false,
         f64::INFINITY,
         0,
+        None,
     );
     if sub.violation <= 1e-6 {
         let (v, o) = eval_primal(orig_lp, &sub.x);
@@ -5741,6 +5766,7 @@ fn proximity_search_polish(
         false,
         f64::INFINITY,
         0,
+        None,
     );
     if sub.violation <= 1e-6 {
         let (v, o) = eval_primal(orig_lp, &sub.x);
