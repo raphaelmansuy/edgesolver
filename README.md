@@ -182,6 +182,15 @@ The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for ex
 
 An `Unbounded` result on the supported continuous LP path includes a feasible base point and an improving coordinate ray. General recession directions may remain unresolved. `Unknown` gives no feasible-solution guarantee. The C ABI uses status 4 for `Unbounded`.
 
+The linear LP reader accepts an objective, linear rows, one bound per line, general and binary variables and a final `End`. Inline section bodies and separated signs are supported. Unsupported syntax, conflicting bounds and unfinished expressions are errors. For proof export, supply one term per variable per expression, no nonzero expression constants and decimal coefficients that survive shortest-decimal conversion. The proof JSON includes `vipr_columns` in certificate order.
+
+For independent source verification, install highspy and viprchk. The following check compares the original model as read by HiGHS with all original VIPR sides, domains and objective, checks the solution and invokes viprchk. It prints SHA-256 digests of the three artifacts on success. Use it before accepting a proof. It requires both readers to agree under shortest-decimal semantics and rejects reader warnings. It cannot establish equivalence to unsupported file dialects or unrounded MPS numbers.
+
+```sh
+target/release/edgesolver input.lp --proof result.vipr > result.json
+python3 scripts/check_vipr.py input.lp result.json result.vipr
+```
+
 #### 3. Diagnose an Infeasible Model with Minimal IIS (`--iis`)
 
 When a customer model unexpectedly returns `Infeasible`, run `--iis` to look for conflicting rows and bounds. Check the returned conflict before relying on its minimality.
