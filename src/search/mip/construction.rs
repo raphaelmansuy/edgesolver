@@ -1,0 +1,75 @@
+//! Build feasible original-space points by eliminating dependent decisions.
+//! A failed recognizer or an invalid reconstruction cannot prune any node.
+use super::LinearProgram;
+use crate::Rng;
+use std::time::{Duration, Instant};
+
+pub(super) mod blocks;
+mod chains;
+pub(super) mod channel;
+mod controls;
+mod cover;
+mod elastic;
+mod placement;
+mod routes;
+pub(super) mod segments;
+pub(super) mod survivable;
+mod timetable;
+
+fn valid(ok: bool) -> Option<()> {
+    ok.then_some(())
+}
+
+fn positive(x: f64) -> Option<i32> {
+    valid(x.fract() == 0. && (1.0..=10000.).contains(&x))?;
+    Some(x as i32)
+}
+
+fn row(lp: &LinearProgram, i: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+    (lp.row_ptr[i]..lp.row_ptr[i + 1]).map(|k| (lp.col_idx[k], lp.row_val[k]))
+}
+
+pub(super) struct Proposal {
+    pub point: Option<Vec<f64>>,
+    pub bound: f64,
+    pub iters: u64,
+}
+
+pub(super) fn propose(
+    lp: &LinearProgram,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<Proposal> {
+    if lp.num_vars < 40 || deadline.is_some_and(|d| Instant::now() >= d) {
+        return None;
+    }
+    let now = Instant::now();
+    let end = now
+        + deadline
+            .map_or(Duration::from_secs(1), |d| {
+                d.saturating_duration_since(now) / 5
+            })
+            .min(Duration::from_secs(2));
+    let mut rng = Rng(seed ^ 0xaffe);
+    if let Some(proposal) = cover::build(lp, &mut rng, end) {
+        return Some(proposal);
+    }
+    // On short runs, leave time for the first global relaxation
+    // after finding a point with repeated propagation.
+    let propagation_end = if end.duration_since(now) < Duration::from_secs(1) {
+        now + end.duration_since(now) / 3
+    } else {
+        end
+    };
+    elastic::build(lp, &mut rng, end)
+        .or_else(|| chains::build(lp, &mut rng, end))
+        .or_else(|| placement::build(lp, &mut rng, end))
+        .or_else(|| timetable::build(lp, &mut rng, propagation_end))
+        .or_else(|| routes::build(lp, end))
+        .or_else(|| controls::build(lp, &mut rng, propagation_end))
+        .map(|x| Proposal {
+            point: Some(x),
+            bound: f64::NEG_INFINITY,
+            iters: 0,
+        })
+}

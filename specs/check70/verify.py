@@ -54,6 +54,17 @@ def run():
             except ValueError:
                 continue
             raise AssertionError("mutated model accepted")
+    try:
+        verify(
+            Path("specs/review69/probes/integer.lp"),
+            Path("specs/check70/integer.json"),
+            Path("specs/review69/integer.vipr.txt"),
+            "tmp/viprchk",
+        )
+    except ValueError as exc:
+        assert "constraint count mismatch" in str(exc)
+    else:
+        raise AssertionError("old proof omitted a constraint")
     print(
         f"{checked} VIPR proofs checked, four source mutations rejected in {perf_counter() - start:.3f}s"
     )
