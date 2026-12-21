@@ -10,6 +10,7 @@ export PYTHONPATH=tmp/roadmap/peer
 py=tmp/market-env/bin/python
 "$py" specs/review69/probes.py | diff -u specs/check70/probes.csv -
 "$py" specs/check70/verify.py
+"$py" specs/check70/enumerate_lp.py
 "$py" scripts/check_vipr.py specs/review69/probes/integer.lp specs/check70/integer.json specs/check70/integer.vipr.txt --checker tmp/viprchk
 "$py" specs/milp70/replay.py
 "$py" specs/milp70/bounds.py

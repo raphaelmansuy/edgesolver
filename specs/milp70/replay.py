@@ -41,7 +41,7 @@ def main(pack):
     rows.extend(dict(r, label="final") for r in read("v10.csv"))
     rows.extend(dict(r, label="run") for r in read("results.csv"))
     rows += read("steps.csv")
-    assert len(rows) == 449
+    assert len(rows) == 451
     assert all(
         r["instance"] in refs and r["budget"] in {"2", "10"} and r["seed"] == "0"
         for r in rows
