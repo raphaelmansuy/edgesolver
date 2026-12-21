@@ -1963,3 +1963,107 @@ fn minimax_reconstructs_signed_residuals_and_declines_fractional_weights() {
     lp.row_val[0] = 1.5;
     assert!(minimax::Residuals::detect(&lp).is_none());
 }
+
+#[test]
+fn priced_groups_respect_every_two_bin_partition() {
+    let n = 6;
+    let mut terms = vec![];
+    let mut lower = vec![-8.; 2 * n];
+    let mut upper = vec![INF; 2 * n];
+    let weight = |i: usize, j: usize| {
+        if i == j {
+            8.
+        } else {
+            ((i * 7 + j * 3) % 4 + 1) as f64
+        }
+    };
+    for i in 0..n {
+        for g in 0..2 {
+            let r = 2 * i + g;
+            terms.push((r, i, 1.));
+            terms.push((2 * n + i, n + r, 1.));
+            terms.push((3 * n + g, n + r, 1.));
+            for j in 0..n {
+                terms.push((r, n + 2 * j + g, -weight(i, j)));
+            }
+        }
+    }
+    for q in [&mut lower, &mut upper] {
+        q.extend(vec![1.; n]);
+        q.extend([3., 3.]);
+    }
+    let mut lp = LinearProgram::from_triplets(
+        3 * n,
+        3 * n + 2,
+        0.,
+        [vec![1.; n], vec![0.; 2 * n]].concat(),
+        vec![0.; 3 * n],
+        [vec![INF; n], vec![1.; 2 * n]].concat(),
+        lower,
+        upper,
+        [vec![false; n], vec![true; 2 * n]].concat(),
+        vec![],
+        terms,
+    );
+    let mut opt = INF;
+    for mask in 0usize..1 << n {
+        if mask.count_ones() != 3 {
+            continue;
+        }
+        let mut x = vec![0.; 3 * n];
+        for i in 0..n {
+            x[n + 2 * i + ((mask >> i) & 1)] = 1.;
+        }
+        for r in 0..2 * n {
+            let cost = lp.lc[r]
+                - (lp.row_ptr[r] + 1..lp.row_ptr[r + 1])
+                    .map(|k| lp.row_val[k] * x[lp.col_idx[k]])
+                    .sum::<f64>();
+            x[r / 2] = x[r / 2].max(cost);
+        }
+        let (err, z) = eval_primal(&lp, &x);
+        assert_eq!(err, 0.);
+        opt = opt.min(z);
+    }
+    let plan = groups::Groups::detect(&lp).unwrap();
+    let mut found = MipResult::unknown(lp.num_vars);
+    plan.exchange(&lp, &mut found, None);
+    assert_eq!(eval_primal(&lp, &found.x), (0., opt));
+    let bound = groups::bound(&plan, opt, None).unwrap();
+    assert!(bound > 0. && bound <= opt);
+    lp.lc[0] += 1.;
+    assert!(groups::Groups::detect(&lp).is_none());
+}
+
+#[test]
+fn one_sided_slacks_keep_fixed_columns_and_reject_excess() {
+    let mut terms = vec![];
+    for i in 0..2 {
+        terms.extend([
+            (i, i * 2, 1.),
+            (i, i * 2 + 1, 1.),
+            (i, 4 + i * 2, 1.),
+            (i, 5 + i * 2, 2.),
+        ]);
+    }
+    let mut lp = LinearProgram::from_triplets(
+        8,
+        2,
+        0.,
+        vec![1., -1., 1., -1., 0., 0., 0., 0.],
+        vec![0.; 8],
+        vec![INF, 0., INF, 0., 1., 1., 1., 1.],
+        vec![2.; 2],
+        vec![2.; 2],
+        vec![false, false, false, false, true, true, true, true],
+        vec![],
+        terms,
+    );
+    let mut r = MipResult::unknown(8);
+    minimax::Residuals::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 0.));
+    lp.ux[1] = 1.;
+    assert!(minimax::Residuals::detect(&lp).is_none());
+}
