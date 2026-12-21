@@ -27,7 +27,17 @@ struct Recourse<'a> {
     y: usize,
     columns: Vec<f64>,
 }
-impl Recourse<'_> {
+impl<'a> Recourse<'a> {
+    fn new(lp: &'a LinearProgram, y: usize) -> Self {
+        let mut columns = vec![0.; (lp.num_vars + 1) * lp.num_cons];
+        for j in 0..lp.num_vars {
+            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                columns[j * lp.num_cons + lp.row_idx[k]] += lp.col_val[k];
+            }
+        }
+        Self { lp, y, columns }
+    }
+
     fn col(&self, j: usize) -> &[f64] {
         let m = self.lp.num_cons;
         &self.columns[j * m..(j + 1) * m]
@@ -88,16 +98,7 @@ pub(super) fn polish(
     let n = lp.num_vars;
     let m = lp.num_cons;
     // The final all-zero column means a single insertion or removal.
-    let mut model = Recourse {
-        lp,
-        y,
-        columns: vec![0.; (n + 1) * m],
-    };
-    for j in 0..n {
-        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
-            model.columns[j * m + lp.row_idx[k]] = lp.col_val[k];
-        }
-    }
+    let model = Recourse::new(lp, y);
     let mut x: Vec<_> = result.x.iter().map(|v| v.round()).collect();
     let mut tabu = vec![0usize; n + 1];
     let mut ax = vec![0.; m];
@@ -154,5 +155,98 @@ pub(super) fn polish(
         if best < result.primal_obj - 1e-8 {
             model.accept(result, &x);
         }
+    }
+}
+
+// For a tight cardinality budget, try all exchanges within the uncut LP
+// support. This is primal rounding only. Even a value of one in the LP
+// is allowed to leave the support. Keep partial sums on the recursion stack.
+pub(super) fn round_support(
+    lp: &LinearProgram,
+    root: &[f64],
+    deadline: Option<Instant>,
+) -> Option<MipResult> {
+    let y = column(lp)?;
+    let budget = (0..lp.num_cons).find(|&i| {
+        let range = lp.row_ptr[i]..lp.row_ptr[i + 1];
+        range.len() == lp.num_vars - 1
+            && lp.uc[i].fract() == 0.
+            && range
+                .into_iter()
+                .all(|k| lp.row_val[k] == 1. && lp.col_idx[k] != y)
+    })?;
+    let k = lp.uc[budget] as usize;
+    let support: Vec<_> = (0..lp.num_vars)
+        .filter(|&j| j != y && root[j] > 1e-7)
+        .collect();
+    let n = support.len();
+    if k == 0
+        || k >= n
+        || n > 64
+        || (support.iter().map(|&j| root[j]).sum::<f64>() - k as f64).abs() > 1e-5
+    {
+        return None;
+    }
+    let mut size = 1;
+    for i in 1..=k.min(n - k) {
+        size = size * (n + 1 - i) / i;
+        if size * lp.num_cons > 5_000_000 {
+            return None;
+        }
+    }
+    let model = Recourse::new(lp, y);
+    let mut best = MipResult::unknown(lp.num_vars);
+    let mut x = vec![0.; lp.num_vars];
+    let mut probes = 0usize;
+    let mut visit = |x: &mut [f64], ax: &[f64], cost: f64| {
+        probes += 1;
+        if probes.is_multiple_of(256) && deadline.is_some_and(|d| Instant::now() >= d) {
+            return false;
+        }
+        if let Some(v) = model.price(ax, lp.num_vars)
+            && cost + lp.c[y] * v < best.primal_obj
+        {
+            x[y] = v;
+            model.accept(&mut best, x);
+        }
+        true
+    };
+    model.subsets(&support, k, &mut x, &[0.; 128], lp.c0, &mut visit);
+    best.primal_obj.is_finite().then_some(best)
+}
+
+impl Recourse<'_> {
+    fn subsets(
+        &self,
+        support: &[usize],
+        k: usize,
+        x: &mut [f64],
+        ax: &[f64; 128],
+        cost: f64,
+        visit: &mut impl FnMut(&mut [f64], &[f64], f64) -> bool,
+    ) -> bool {
+        if k == 0 {
+            return visit(x, ax, cost);
+        }
+        let mut next = [0.; 128];
+        for pos in 0..=support.len() - k {
+            let j = support[pos];
+            for (i, &a) in self.col(j).iter().enumerate() {
+                next[i] = ax[i] + a;
+            }
+            x[j] = 1.;
+            if !self.subsets(
+                &support[pos + 1..],
+                k - 1,
+                x,
+                &next,
+                cost + self.lp.c[j],
+                visit,
+            ) {
+                return false;
+            }
+            x[j] = 0.;
+        }
+        true
     }
 }

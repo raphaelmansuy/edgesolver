@@ -13,6 +13,7 @@
 [Capacity and routing bounds](59-milp-capacity-and-routing.md) derives the network relaxations and compares their bounds and feasible solutions with HiGHS and SCIP.
 
 [Integer inventory and assignments](60-milp-inventory-and-assignment.md) derives the Loue bound, verifies the assignment optimum and compares the integrated solver against HiGHS and SCIP.
+[Structured MILP bounds](61-milp-structured-bounds.md) compares seven new reductions with HiGHS and SCIP and replays the previous regression endpoints.
 
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 

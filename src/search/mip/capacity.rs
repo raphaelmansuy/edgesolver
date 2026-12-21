@@ -409,19 +409,37 @@ fn rounding(gates: &[(usize, i64)], d: i64, rows: &mut Vec<LinearRow>) {
     // For sum C_j y_j >= d, write C_j = q_j u + s_j. If
     // sum q_j y_j <= floor(d/u), the remaining capacity
     // must cover r plus u for every additional missing unit.
+    for cut in scales(gates, d) {
+        let terms = gates
+            .iter()
+            .map(|&(j, c)| (j, cut.coefficient(c)))
+            .collect();
+        rows.push((terms, cut.rhs as f64, f64::INFINITY));
+    }
+}
+struct Round {
+    u: i64,
+    r: i64,
+    rhs: i64,
+}
+impl Round {
+    fn coefficient(&self, c: i64) -> f64 {
+        (c / self.u * self.r + (c % self.u).min(self.r)).min(self.rhs) as f64
+    }
+}
+fn scales(gates: &[(usize, i64)], d: i64) -> impl Iterator<Item = Round> {
     let mut scales = vec![d];
     scales.extend(gates.iter().map(|&(_, u)| u));
     scales.sort_unstable();
     scales.dedup();
-    for u in scales {
+    scales.into_iter().map(move |u| {
         let r = (d - 1) % u + 1;
-        let rhs = ((d - 1) / u + 1) * r;
-        let terms = gates
-            .iter()
-            .map(|&(j, c)| (j, (c / u * r + (c % u).min(r)).min(rhs) as f64))
-            .collect();
-        rows.push((terms, rhs as f64, f64::INFINITY));
-    }
+        Round {
+            u,
+            r,
+            rhs: ((d - 1) / u + 1) * r,
+        }
+    })
 }
 
 fn violated(pool: &[LinearRow], x: &[f64]) -> Vec<LinearRow> {
@@ -538,12 +556,21 @@ impl Shared {
         self.reroute(lp, result, end);
         let mut active = lp.clone();
         active.ux.clone_from(&self.upper);
+        super::cut_pool::optimize_compact((12, 40), active, result, end, |x| self.separate(x, end));
+    }
+
+    fn separate(&self, x: &[f64], end: Option<Instant>) -> Vec<LinearRow> {
+        // Grow connected shores on the current flow support. All links
+        // crossing each selected shore still contribute to its inequality.
         let mut pool = vec![];
+        let mut count = 0;
+        let mut visits = 0;
         let mut sets: Vec<_> = (0..self.rhs.len()).map(|i| 1u64 << i).collect();
-        for _ in 0..3 {
+        for _ in 0..10 {
             let mut next = vec![];
             for &set in &sets {
-                if pool.len() >= 16000 || end.is_some_and(|d| Instant::now() >= d) {
+                visits += 1;
+                if visits > 5000 || count >= 8000 || end.is_some_and(|d| Instant::now() >= d) {
                     break;
                 }
                 let d = self
@@ -552,24 +579,81 @@ impl Shared {
                     .enumerate()
                     .filter(|&(i, _)| set & (1 << i) != 0)
                     .map(|(_, b)| b)
-                    .sum::<i64>()
-                    .abs();
+                    .sum::<i64>();
                 let mut gates = vec![];
-                for &(u, v, ref units) in &self.edges {
+                let mut crossing = vec![];
+                for (e, &(u, v, ref units)) in self.edges.iter().enumerate() {
                     let pair = (1 << u) | (1 << v);
                     if (set & pair).count_ones() == 1 {
-                        next.push(set | pair);
+                        // Positive balance requires inflow. flow[0] travels u -> v.
+                        let rev = (set >> u & 1 != 0) == (d > 0);
+                        crossing.push((e, self.flows[e][usize::from(rev)]));
+                        if x[self.flows[e][0]] + x[self.flows[e][1]] > 0.001 {
+                            next.push(set | pair);
+                        }
                         gates.extend_from_slice(units);
                     }
                 }
-                if d > 0 && !gates.is_empty() {
-                    rounding(&gates, d, &mut pool);
+                if d != 0 && !gates.is_empty() {
+                    let cuts: Vec<_> = scales(&gates, d.abs()).collect();
+                    count += cuts.len();
+                    pool.push((crossing, cuts));
                 }
             }
             next.sort_unstable();
             next.dedup();
             sets = next;
         }
-        super::cut_pool::optimize((32, 40), active, result, end, |x| violated(&pool, x));
+        let mut out = vec![];
+        let mut chosen = vec![];
+        // For each crossing independently use the inbound flow or its
+        // installed capacity as an upper bound on net inflow. Mixed
+        // rounding leaves continuous flow at coefficient one. Taking
+        // the cheaper term separates all 2^k substitutions at once.
+        for (idx, (crossing, cuts)) in pool.iter().enumerate() {
+            if idx.is_multiple_of(64) && end.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+            for cut in cuts {
+                let mut lhs = 0.;
+                chosen.clear();
+                for &(e, f) in crossing {
+                    let units = &self.edges[e].2;
+                    let mut cost = 0.;
+                    for &(j, c) in units {
+                        if x[j] != 0. {
+                            cost += x[j] * cut.coefficient(c);
+                        }
+                    }
+                    if x[f] < cost {
+                        chosen.push(true);
+                        lhs += x[f];
+                    } else {
+                        chosen.push(false);
+                        lhs += cost;
+                    }
+                    if lhs >= cut.rhs as f64 - 1e-6 {
+                        break;
+                    }
+                }
+                if lhs < cut.rhs as f64 - 1e-6 {
+                    let mut terms = vec![];
+                    for (&(e, f), &use_flow) in crossing.iter().zip(&chosen) {
+                        if use_flow {
+                            terms.push((f, 1.));
+                        } else {
+                            terms.extend(
+                                self.edges[e]
+                                    .2
+                                    .iter()
+                                    .map(|&(j, c)| (j, cut.coefficient(c))),
+                            );
+                        }
+                    }
+                    out.push((terms, cut.rhs as f64, f64::INFINITY));
+                }
+            }
+        }
+        out
     }
 }
