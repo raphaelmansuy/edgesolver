@@ -87,14 +87,14 @@ impl League {
         // These penalties guide search only. The original rows decide
         // whether the candidate may be reported.
         let idle = plan.start(0, 0);
-        for i in 0..lp.num_cons {
-            if lp.uc[i] >= 0.
-                && lp.uc[i] < days as f64
+        for (i, &upper) in lp.uc.iter().enumerate() {
+            if upper >= 0.
+                && upper < days as f64
                 && row(i).all(|(j, v)| (idle..idle + days).contains(&j) && v == 1.)
             {
                 let mask = row(i).fold(0u32, |r, (j, _)| r | (1 << (j - idle)));
                 if mask.count_ones() > 2 {
-                    plan.idle_caps.push((mask, lp.uc[i] as u32));
+                    plan.idle_caps.push((mask, upper as u32));
                 }
             }
         }
