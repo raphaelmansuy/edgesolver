@@ -17,9 +17,17 @@ def main():
     p.add_argument("--seconds", type=int, default=2)
     p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--only", nargs="*")
+    p.add_argument(
+        "--directory", type=Path, help="Use an alternate directory of MPS inputs"
+    )
     args = p.parse_args()
+    models = (
+        linear_models()
+        if args.directory is None
+        else {f.stem: f for f in sorted(args.directory.glob("*.mps"))}
+    )
     items = []
-    for i, (name, path) in enumerate(linear_models().items()):
+    for i, (name, path) in enumerate(models.items()):
         if args.only and name not in args.only:
             continue
         binaries = [

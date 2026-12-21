@@ -82,3 +82,5 @@ The numbered requirements are scoped to this release. Research questions are exp
 [Priced production runs and setup branching](64-milp-pricing-and-setup-branches.md) checks the binkar10_1 and mad incumbents and the tr12-30 bound against HiGHS and SCIP.
 
 [Setup schedules and primal search](65-milp-setup-proof-and-primal-search.md) proves tr12-30 and rechecks the 17 previous primal losses against HiGHS and SCIP.
+
+[Unseen MIPLIB tests and periodic schedules](66-milp-unseen-and-timetables.md) checks four new instances and explains the numerical optimum and exact decimal contradiction on ns1208400.

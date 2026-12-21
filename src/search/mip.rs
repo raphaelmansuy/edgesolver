@@ -7,6 +7,7 @@
 mod activation;
 mod capacity;
 mod common_resource;
+mod congruence;
 mod cut_pool;
 mod cyclic;
 mod deviation;
@@ -14,8 +15,10 @@ mod disjunction;
 mod dispatch;
 mod exchange;
 mod flow_mir;
+mod groups;
 mod incidence;
 mod inventory;
+mod league;
 mod lifted;
 mod lots;
 mod minimax;
@@ -2262,10 +2265,12 @@ enum Refinement {
     Network(flow_mir::Network),
     Inventory(inventory::Inventory),
     Repair(neighborhood::Repair, Option<swaps::Totals>),
+    Groups(groups::Groups),
     Balance(deviation::Balance),
     Minimax(minimax::Residuals),
     Dispatch(dispatch::Dispatch),
     Clocks(periodic::Clocks),
+    Modular(congruence::System),
     Neighborhood,
     Recourse(usize),
     None,
@@ -2276,11 +2281,17 @@ impl Refinement {
         if max_nodes == 0 || !lp.is_int.contains(&true) {
             return Self::None;
         }
+        if let Some(g) = groups::Groups::detect(lp) {
+            return Self::Groups(g);
+        }
         if let Some(d) = dispatch::Dispatch::detect(lp) {
             return Self::Dispatch(d);
         }
         if let Some(c) = periodic::Clocks::detect(lp) {
             return Self::Clocks(c);
+        }
+        if let Some(sys) = congruence::System::detect(lp) {
+            return Self::Modular(sys);
         }
         if let Some(plan) = minimax::Residuals::detect(lp) {
             return Self::Minimax(plan);
@@ -2363,7 +2374,16 @@ impl Refinement {
             Self::Repair(_, None) => (8, 210),
             Self::Dispatch(_) => (5, 160),
             Self::Clocks(_) => (5, 320),
-            Self::Minimax(_) => (6, 200),
+            // Leave time for the generic root even on short calls.
+            Self::Modular(_) => {
+                return end
+                    - end
+                        .saturating_duration_since(Instant::now())
+                        .mul_f64(0.90)
+                        .min(std::time::Duration::from_millis(1800));
+            }
+            Self::Groups(_) => (6, 220),
+            Self::Minimax(v) => v.reserve(),
             Self::Balance(_) => (8, 150),
             Self::Neighborhood => (5, 420),
             Self::Recourse(_) => (30, 60),
@@ -2406,8 +2426,15 @@ impl Refinement {
                 }
             }
             Self::Dispatch(plan) => plan.improve(lp, result, end),
+            Self::Modular(sys) => sys.improve(lp, result, end),
             Self::Clocks(plan) => plan.improve(lp, result, end),
             Self::Minimax(plan) => plan.improve(lp, result, end),
+            Self::Groups(g) => {
+                g.exchange(lp, result, end);
+                if let Some(lb) = groups::bound(&g, result.primal_obj, end) {
+                    result.retain_bound(lb);
+                }
+            }
             Self::Balance(plan) => plan.improve(lp, result, end),
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
             Self::Recourse(y) => recourse::polish(lp, y, result, end),
@@ -2430,6 +2457,9 @@ pub(crate) fn solve_profiled(
         );
     }
     if deadline.is_none_or(|d| Instant::now() < d) {
+        if let Some(result) = league::solve(orig_lp, deadline) {
+            return (result, "league-matching");
+        }
         if let Some(result) = terminal_tree::solve(orig_lp, deadline) {
             return (result, "directed-terminal-tree");
         }

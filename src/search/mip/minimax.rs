@@ -1,5 +1,5 @@
-//! Minimize the largest absolute residual of binary equations. A
-//! quadratic energy distinguishes ties on the infinity-norm plateau.
+//! Minimize the largest absolute residual or the sum of nonnegative
+//! slacks. Quadratic energy distinguishes ties on the objective plateau.
 use super::{LinearProgram, MipResult};
 use crate::Rng;
 use std::time::Instant;
@@ -9,7 +9,7 @@ pub(super) struct Residuals {
     cols: Vec<[i32; 16]>,
     base: [i32; 16],
     slacks: Vec<[usize; 2]>,
-    obj: usize,
+    obj: Option<usize>,
 }
 impl Residuals {
     pub(super) fn detect(lp: &LinearProgram) -> Option<Self> {
@@ -17,7 +17,8 @@ impl Residuals {
             return None;
         }
         let obj = lp.c.iter().position(|&v| v > 0.)?;
-        if lp.is_int[obj] || lp.c.iter().filter(|&&v| v != 0.).count() != 1 {
+        let one_sided = lp.uc.iter().zip(&lp.lc).all(|(u, l)| u == l);
+        if lp.is_int[obj] || (!one_sided && lp.c.iter().filter(|&&v| v != 0.).count() != 1) {
             return None;
         }
         let bits: Vec<_> = (0..lp.num_vars).filter(|&j| lp.is_int[j]).collect();
@@ -48,10 +49,18 @@ impl Residuals {
                     }
                     cols[bits.binary_search(&j).ok()?][a] = v as i32;
                 } else {
+                    let second = if one_sided {
+                        if v != 1. || lp.lx[j] != 0. || !(lp.c[j] == 1. || lp.ux[j] == 0.) {
+                            return None;
+                        }
+                        lp.ux[j] == 0.
+                    } else {
+                        v < 0.
+                    };
                     if std::mem::replace(&mut used[j], true)
-                        || j == obj
+                        || (!one_sided && j == obj)
                         || v.abs() != 1.
-                        || pair[usize::from(v < 0.)].replace(j).is_some()
+                        || pair[usize::from(second)].replace(j).is_some()
                     {
                         return None;
                     }
@@ -59,7 +68,9 @@ impl Residuals {
             }
             slacks.push([pair[0]?, pair[1]?]);
         }
-        if slacks.len() < 2 || bits.len() + 2 * slacks.len() + 1 != lp.num_vars {
+        if slacks.len() < 2
+            || bits.len() + 2 * slacks.len() + usize::from(!one_sided) != lp.num_vars
+        {
             return None;
         }
         Some(Self {
@@ -67,8 +78,15 @@ impl Residuals {
             cols,
             base,
             slacks,
-            obj,
+            obj: (!one_sided).then_some(obj),
         })
+    }
+    pub(super) fn reserve(&self) -> (u32, u64) {
+        if self.obj.is_none() {
+            (3, 500)
+        } else {
+            (6, 200)
+        }
     }
     pub(super) fn improve(self, lp: &LinearProgram, r: &mut MipResult, end: Option<Instant>) {
         let Self {
@@ -79,9 +97,10 @@ impl Residuals {
             obj,
         } = self;
         let mut rng = Rng(307);
-        let mut best = (r.primal_obj - lp.c0) / lp.c[obj];
+        let scale = obj.map_or(1., |j| lp.c[j]);
+        let mut best = (r.primal_obj - lp.c0) / scale;
         let mut x = r.x.clone();
-        if !best.is_finite() {
+        if obj.is_none() || !best.is_finite() {
             x.fill(0.);
         }
         let mut d = base;
@@ -95,8 +114,11 @@ impl Residuals {
         }
         // 16 * (3000 + 80 * 100)^2 fits i32. All proposals
         // toggle one bit or exchange a zero and a one.
-        let energy = |d: &[i32; 16]| d.iter().map(|x| x * x).sum::<i32>();
-        for _ in 0..500 {
+        // For one-sided residuals bias the target slightly into the
+        // feasible orthant. Zero is on the boundary of every row.
+        let shift = if obj.is_some() { 0 } else { 5 };
+        let energy = |d: &[i32; 16]| d.iter().map(|x| (x + shift) * (x + shift)).sum::<i32>();
+        for _ in 0..if obj.is_some() { 500 } else { 2000 } {
             if best <= 0. {
                 break;
             }
@@ -127,15 +149,24 @@ impl Residuals {
                 if !single {
                     x[bits[j]] = 1. - x[bits[j]];
                 }
-                let peak = d.iter().map(|x| x.abs()).max().unwrap() as f64;
+                let peak = if obj.is_some() {
+                    d.iter().map(|x| x.abs()).max().unwrap() as f64
+                } else {
+                    if d.iter().any(|&v| v > 0) {
+                        continue;
+                    }
+                    -d.iter().sum::<i32>() as f64
+                };
                 if peak < best {
-                    x[obj] = peak;
+                    if let Some(j) = obj {
+                        x[j] = peak;
+                    }
                     for (p, &v) in slacks.iter().zip(&d) {
                         x[p[0]] = (-v).max(0) as f64;
                         x[p[1]] = v.max(0) as f64;
                     }
                     r.offer(lp, x.clone());
-                    best = (r.primal_obj - lp.c0) / lp.c[obj];
+                    best = (r.primal_obj - lp.c0) / scale;
                 }
             }
         }
