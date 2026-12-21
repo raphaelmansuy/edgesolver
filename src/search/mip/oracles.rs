@@ -465,7 +465,7 @@ fn activation_price_respects_integer_optima_and_continuous_gates() {
         );
         let mut r = incumbent(&lp, vec![0.; 3]);
         let p = activation::Pricing::detect(&lp).unwrap();
-        p.improve(&lp, &mut r, None);
+        p.improve(&lp, &mut r, None, 100);
         let optimum = 0f64.min(c as f64 - 4.);
         assert!(r.dual_bound <= optimum + 1e-9 && r.dual_bound >= optimum - 1e-7);
         lp.is_int[0] = false;
@@ -1109,4 +1109,174 @@ fn fixed_charge_forest_matches_all_bounded_flows() {
         let r = terminal_tree::solve(&lp, None).unwrap();
         assert_eq!((r.primal_obj, r.dual_bound), (best, best));
     }
+}
+
+#[test]
+fn repeated_weight_cuts_preserve_all_feasible_class_counts() {
+    let mut checked = 0;
+    for b in 11..46 {
+        let weights = [3.1, 5.25, 8.];
+        let mut lp = LinearProgram::from_triplets(
+            24,
+            1,
+            0.,
+            vec![0.; 24],
+            vec![0.; 24],
+            vec![20.; 24],
+            vec![-INF],
+            vec![b as f64],
+            vec![true; 24],
+            vec![],
+            (0..24).map(|j| (0, j, weights[j % 3])).collect(),
+        );
+        let mut x = vec![0.; 24];
+        x[0] = b as f64 / weights[0];
+        let mut cuts = vec![];
+        repeated_weights::separate(&lp, &x, &mut cuts);
+        for (row, _, rhs) in &cuts {
+            checked += 1;
+            assert!(row.iter().map(|&(j, a)| x[j] * a).sum::<f64>() > *rhs);
+            for a in 0..=15 {
+                for b1 in 0..=9 {
+                    for c in 0..=6 {
+                        let t = [a as f64, b1 as f64, c as f64];
+                        if (0..3).map(|j| t[j] * weights[j]).sum::<f64>() <= b as f64 {
+                            assert!(
+                                row.iter()
+                                    .filter(|&&(j, _)| j < 3)
+                                    .map(|&(j, w)| w * t[j])
+                                    .sum::<f64>()
+                                    <= *rhs
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        cuts.clear();
+        lp.is_int[19] = false;
+        repeated_weights::separate(&lp, &x, &mut cuts);
+        assert!(cuts.is_empty());
+    }
+    assert!(checked > 20);
+}
+
+#[test]
+fn transport_prices_allow_continuous_flows_and_ignore_side_constraints_safely() {
+    for seed in 0..12 {
+        let mut rows = vec![];
+        for j in 0..4 {
+            rows.extend([
+                (j / 2, j, 1.),
+                (2 + j % 2, j, 1.),
+                (4 + j, j, 1.),
+                (4 + j, j + 4, -4.),
+            ]);
+        }
+        // An extra constraint can force a fractional flow even though
+        // the priced relaxation admits an integral optimum.
+        rows.push((8, 0, 1.));
+        let mut lp = LinearProgram::from_triplets(
+            8,
+            9,
+            0.25,
+            (0..8)
+                .map(|j| ((j * 7 + seed * (j + 3)) % 19 + 1) as f64)
+                .collect(),
+            vec![0.; 8],
+            vec![4., 4., 4., 4., 1., 1., 1., 1.],
+            vec![4., 4., 4., 4., -INF, -INF, -INF, -INF, 0.5],
+            vec![4., 4., 4., 4., 0., 0., 0., 0., 4.],
+            vec![false, false, false, false, true, true, true, true],
+            vec![],
+            rows,
+        );
+        let witness = |v: f64| {
+            vec![
+                v,
+                4. - v,
+                4. - v,
+                v,
+                1.,
+                if v == 4. { 0. } else { 1. },
+                if v == 4. { 0. } else { 1. },
+                1.,
+            ]
+        };
+        let opt = eval_primal(&lp, &witness(0.5))
+            .1
+            .min(eval_primal(&lp, &witness(4.)).1);
+        let mut r = incumbent(&lp, witness(2.));
+        let net = flow_mir::Network::detect(&lp).unwrap();
+        flow_mir::bound(&lp, &net, &mut r, None);
+        assert!(r.dual_bound > 0. && r.dual_bound <= opt);
+        assert_eq!(eval_primal(&lp, &r.x), (0., r.primal_obj));
+        lp.is_int[4..].fill(false);
+        assert!(flow_mir::Network::detect(&lp).is_none());
+    }
+}
+
+#[test]
+fn activation_split_covers_both_children_with_a_node_limit() {
+    // The LP opens 3/2 identical groups. At most one can open integrally.
+    let mut rows = vec![];
+    for j in 0..2 {
+        for i in [2 * j, 2 * j + 1] {
+            rows.extend([(i, j, -2.), (i, 2 + 2 * j, 1.), (i, 3 + 2 * j, 1.)]);
+        }
+    }
+    rows.extend((2..6).map(|j| (4, j, 1.)));
+    let lp = LinearProgram::from_triplets(
+        6,
+        5,
+        0.,
+        vec![-1., -1., 0., 0., 0., 0.],
+        vec![0.; 6],
+        vec![1.; 6],
+        vec![0., -INF, 0., -INF, -INF],
+        vec![INF, 0., INF, 0., 3.],
+        vec![true, true, false, false, false, false],
+        vec![],
+        rows,
+    );
+    for budget in [1, 2, 4, 6] {
+        let mut r = incumbent(&lp, vec![0.; 6]);
+        activation::Pricing::detect(&lp)
+            .unwrap()
+            .improve(&lp, &mut r, None, budget);
+        assert!(r.nodes <= budget && r.dual_bound <= -1. + 1e-8);
+        assert_eq!(eval_primal(&lp, &r.x), (0., r.primal_obj));
+        if budget >= 4 {
+            assert!(r.nodes >= 2);
+        }
+    }
+}
+
+#[test]
+fn total_prices_are_invariant_to_equation_scaling() {
+    let mut costs = vec![-1.; 20];
+    costs[18..].fill(0.);
+    let mut integers = vec![true; 20];
+    integers[18..].fill(false);
+    let mut a: Vec<_> = (0..18)
+        .map(|j| (j / 9, j, if j < 9 { 1. } else { 4. }))
+        .collect();
+    a.extend([(0, 18, -1.), (1, 19, -4.)]);
+    let mut lp = LinearProgram::from_triplets(
+        20,
+        2,
+        0.,
+        costs,
+        vec![0.; 20],
+        vec![1.; 20],
+        vec![0.; 2],
+        vec![0.; 2],
+        integers,
+        vec![],
+        a,
+    );
+    let p = total_priority(&lp, &[-8., 2.]).unwrap();
+    assert!(p[..18].iter().all(|&v| v == 8.));
+    lp.uc[1] = 1.;
+    assert!(total_priority(&lp, &[-8., 2.]).is_none());
 }

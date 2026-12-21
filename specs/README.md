@@ -15,6 +15,8 @@
 [Integer inventory and assignments](60-milp-inventory-and-assignment.md) derives the Loue bound, verifies the assignment optimum and compares the integrated solver against HiGHS and SCIP.
 [Structured MILP bounds](61-milp-structured-bounds.md) compares seven new reductions with HiGHS and SCIP and replays the previous regression endpoints.
 
+[Dual pricing and branching](62-milp-dual-pricing.md) measures four remaining MILP cases and checks their lower bounds independently.
+
 **Question.** Can one small Rust engine turn familiar mathematical models into useful solutions while keeping the assumptions behind each result inspectable?
 
 | Read in order | Decision | Evidence |

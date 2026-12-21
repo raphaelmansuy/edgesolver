@@ -1,0 +1,23 @@
+{
+  "ran14x18-disj-8": {
+    "numerator": 3767130,
+    "denominator": 1024,
+    "lower": 3679,
+    "sha256": "42c8804fa44742cf94b09238f1f03781ae89b25f6c31902c15ce25c2ba22f1cd"
+  },
+  "gmu-35-40": {
+    "lp_solves": 3001,
+    "lower": -2406864.53907529,
+    "sha256": "c0ae69e1cddf62318987abb2f4fdab189b3c84374e168c532ab4d917d0753895"
+  },
+  "pg5_34": {
+    "lp_solves": 49,
+    "lower": -14363.59968200241,
+    "sha256": "308af9b3ba0703bdd29725574ea91da2fc9a84b356481086552135435c852d43"
+  },
+  "neos-3083819-nubu": {
+    "nodes": 660,
+    "lower": 6305405.0,
+    "sha256": "3ef375d725612b2b385a22e62a8d4de9eb998c71af7ca0119910ba0bacab27d3"
+  }
+}
