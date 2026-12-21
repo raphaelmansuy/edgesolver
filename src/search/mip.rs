@@ -9,6 +9,8 @@ mod capacity;
 mod cut_pool;
 mod exchange;
 mod flow_mir;
+mod inventory;
+mod lifted;
 mod lots;
 mod neighborhood;
 #[cfg(test)]
@@ -991,8 +993,13 @@ fn fbbt(lp: &LinearProgram, lx: &mut [f64], ux: &mut [f64]) -> bool {
                         }
                     }
                 }
-                if lx[j] > ux[j] + 1e-9 {
-                    return false;
+                if lx[j] > ux[j] {
+                    if lx[j] > ux[j] + 1e-9 {
+                        return false;
+                    }
+                    // Roundoff near a fixed continuous variable can cross
+                    // the endpoints by an ulp. Keep the enclosing interval.
+                    std::mem::swap(&mut lx[j], &mut ux[j]);
                 }
             }
         }
@@ -2177,6 +2184,8 @@ enum Refinement {
     Design(Box<capacity::Design>),
     Pricing(activation::Pricing),
     Network(flow_mir::Network),
+    Inventory(inventory::Inventory),
+    Repair(neighborhood::Repair),
     Neighborhood,
     Recourse(usize),
     None,
@@ -2201,6 +2210,12 @@ impl Refinement {
         }
         if let Some(routes) = ordered_routes::Routes::detect(lp) {
             return Self::Routes(Box::new(routes));
+        }
+        if let Some(plan) = inventory::Inventory::detect(lp) {
+            return Self::Inventory(plan);
+        }
+        if let Some(repair) = neighborhood::Repair::detect(lp) {
+            return Self::Repair(repair);
         }
         if neighborhood::eligible(lp) {
             return Self::Neighborhood;
@@ -2238,7 +2253,9 @@ impl Refinement {
             Self::Shared(_) => (6, 315),
             Self::Design(_) => (10, 180),
             Self::Pricing(_) => (20, 60),
+            Self::Inventory(_) => (6, 320),
             Self::Network(_) => (8, 240),
+            Self::Repair(_) => (8, 210),
             Self::Neighborhood => (5, 420),
             Self::Recourse(_) => (30, 60),
             Self::None => return end,
@@ -2262,7 +2279,9 @@ impl Refinement {
             Self::Shared(s) => s.improve(lp, result, end),
             Self::Design(d) => d.improve(lp, result, end),
             Self::Pricing(p) => p.improve(lp, result, end),
+            Self::Inventory(plan) => plan.improve(lp, result, end),
             Self::Network(net) => flow_mir::bound(lp, &net, result, end),
+            Self::Repair(repair) => repair.improve(lp, result, end, max_nodes),
             Self::Neighborhood => neighborhood::improve(lp, result, end, max_nodes),
             Self::Recourse(y) => recourse::polish(lp, y, result, end),
             Self::None => {}
@@ -2294,17 +2313,30 @@ pub(crate) fn solve_profiled(
             return (result, "binary-packing-mitm");
         }
     }
+    let mut remaining = max_nodes;
+    if let Some(result) = lifted::solve(orig_lp, deadline, &mut remaining) {
+        return (result, "lifted-assignment");
+    }
+    let spent_lifted = max_nodes - remaining;
+    let max_nodes = remaining;
     let independent = lots::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let local = refinement.start_neighborhood(orig_lp, deadline, max_nodes);
     let spent = local.as_ref().map_or(0, |r| r.nodes);
+    // The post-search repair needs both time and nodes. Unused
+    // reservations are never charged to the reported node count.
+    let reserved = if matches!(refinement, Refinement::Repair(_)) {
+        neighborhood::Repair::reserve(max_nodes)
+    } else {
+        0
+    };
     let search_deadline = deadline.map(|d| refinement.search_deadline(d));
     let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
         seed,
         search_deadline,
-        max_nodes - spent,
+        max_nodes - spent - reserved,
         f64::INFINITY,
         12,
     );
@@ -2322,6 +2354,7 @@ pub(crate) fn solve_profiled(
         }
     }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
+    result.nodes += spent_lifted;
     exchange::sweep(orig_lp, &mut result);
     if let Some(plan) = independent {
         if let Some((obj, x)) = plan.incumbent
@@ -2930,6 +2963,18 @@ fn solve_mip_core(
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
+        // In wide equality systems a cold basis needs many degenerate
+        // pivots. Spend the root budget on matrix products immediately,
+        // retaining the best box-certified bound even if interrupted.
+        if wb.is_none()
+            && wx.is_none()
+            && cur_lp.num_cons > 1500
+            && cur_lp.num_vars >= 2 * cur_lp.num_cons
+            && cur_lp.lc == cur_lp.uc
+        {
+            let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), None, 1e-5, rpdhg_iters, dl);
+            return (sol, None, vec![], None);
+        }
         // For large cold-start relaxations (m > 1,500), Sparse LDL^T Mehrotra IPM + Megiddo-Bixby
         // Simplex Crossover beats cold-start Dual Simplex while recovering an EXACT vertex BasisState
         // + Sparse BTRAN GMI cuts for O(1)-pivot child warm-starts in deep MILP trees!
@@ -3072,6 +3117,7 @@ fn solve_mip_core(
     };
     let max_cut_rounds = if is_restart { 3 } else { 26 };
 
+    let mut before_tail = None;
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
             || active_lp.num_cons >= lp.num_cons + max_total_cuts
@@ -3155,8 +3201,18 @@ fn solve_mip_core(
             };
         }
         let next_lb = tighten_lb(next_sol.safe_dual_bound);
-        let improved = next_sol.safe_dual_bound
-            > root_lp.safe_dual_bound + 2e-4 * (1.0 + root_lp.safe_dual_bound.abs());
+        // On sparse balance systems a cheap reoptimization can expose
+        // new fractional rows even after a small first gain.
+        let gain = next_sol.safe_dual_bound - root_lp.safe_dual_bound;
+        let scale = 1. + root_lp.safe_dual_bound.abs();
+        let significant = gain > 2e-4 * scale;
+        let improved = significant
+            || (gain > 1e-5 * scale
+                && next_basis.is_some()
+                && lp.num_cons >= 512
+                && lp.row_val.len() <= 6 * lp.num_cons
+                && lp.lc.iter().zip(&lp.uc).filter(|(l, u)| l == u).count() * 10
+                    >= 9 * lp.num_cons);
         if let Some(start) = cut_start {
             let nnz: usize = cuts.iter().map(|c| c.0.len()).sum();
             eprintln!(
@@ -3166,6 +3222,11 @@ fn solve_mip_core(
             );
         }
         if improved {
+            // Keep the original branching point when probing past a
+            // marginal gain. Only safe bounds escape the extra rounds.
+            if before_tail.is_none() && !significant {
+                before_tail = Some((active_lp, root_lp, root_basis, root_lb));
+            }
             root_lb = root_lb.max(next_lb);
             active_lp = next_lp;
             root_lp = next_sol;
@@ -3212,6 +3273,10 @@ fn solve_mip_core(
         }
     }
 
+    if let Some(saved) = before_tail {
+        discarded_cut_lb = discarded_cut_lb.max(root_lb);
+        (active_lp, root_lp, root_basis, root_lb) = saved;
+    }
     // Root Cut-Pool Cleanup (DRY helper): purge inactive non-binding root cuts before B&C!
     if active_lp.num_cons > lp.num_cons + 8
         && let Some(active_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)

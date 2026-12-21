@@ -150,3 +150,137 @@ pub(super) fn improve(
         heap.push(up);
     }
 }
+
+/// Keep only the primal from a restricted search around the LP point.
+pub(super) enum Repair {
+    Packing,
+    Differences,
+}
+impl Repair {
+    const NODE_CAP: u64 = 300;
+    pub(super) fn reserve(limit: u64) -> u64 {
+        Self::NODE_CAP.min(limit / 3)
+    }
+
+    fn packing(lp: &LinearProgram, i: usize) -> bool {
+        lp.uc[i] == 1.
+            && (lp.row_ptr[i]..lp.row_ptr[i + 1])
+                .all(|k| lp.row_val[k] == 1. && lp.is_int[lp.col_idx[k]])
+    }
+    pub(super) fn detect(lp: &LinearProgram) -> Option<Self> {
+        if !(128..=3000).contains(&lp.num_vars)
+            || !(128..=2000).contains(&lp.num_cons)
+            || !lp.is_int.contains(&false)
+            || (0..lp.num_vars)
+                .any(|j| lp.is_int[j] && (lp.lx[j] != 0. || !(1.0..=2.0).contains(&lp.ux[j])))
+        {
+            return None;
+        }
+        if (0..lp.num_cons).filter(|&i| Self::packing(lp, i)).count() * 2 > lp.num_cons {
+            Some(Self::Packing)
+        } else if (0..lp.num_cons).all(|i| {
+            let mut a = vec![];
+            let mut count = 0;
+            for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
+                if lp.is_int[lp.col_idx[k]] {
+                    count += 1;
+                } else {
+                    a.push(lp.row_val[k]);
+                }
+            }
+            count == 1 && (a == [1., -1.] || a == [-1., 1.])
+        }) {
+            Some(Self::Differences)
+        } else {
+            None
+        }
+    }
+    pub(super) fn improve(
+        &self,
+        lp: &LinearProgram,
+        r: &mut MipResult,
+        end: Option<Instant>,
+        limit: u64,
+    ) {
+        let budget = limit.saturating_sub(r.nodes).min(Self::NODE_CAP);
+        if r.status != Status::Feasible || budget == 0 {
+            return;
+        }
+        let solver = match self {
+            Self::Packing => super::solve_sparse_primal_simplex,
+            Self::Differences => solve_sparse_dual_simplex,
+        };
+        let Some(sr) = solver(lp, None, None, None, 5000, false, end) else {
+            return;
+        };
+        r.lp_iters += sr.sol.iterations as u64;
+        if sr.sol.status != LpStatus::Optimal {
+            return;
+        }
+        let mut sub = lp.clone();
+        let root = &sr.sol.x;
+        let mut free: Vec<_> = root.iter().map(|v| (v - v.round()).abs() > 1e-5).collect();
+        if matches!(self, Self::Packing) {
+            // Free fractional packs together, then allow exchanges in
+            // cheap occupied packs to absorb the rounding residuals.
+            let mut cheap = vec![];
+            for i in 0..lp.num_cons {
+                if !Self::packing(lp, i) {
+                    continue;
+                }
+                let cols = &lp.col_idx[lp.row_ptr[i]..lp.row_ptr[i + 1]];
+                if cols
+                    .iter()
+                    .any(|&j| (root[j] - root[j].round()).abs() > 1e-5)
+                {
+                    for &j in cols {
+                        free[j] = true;
+                    }
+                } else if cols.iter().any(|&j| root[j] > 0.5) {
+                    let cost = cols
+                        .iter()
+                        .map(|&j| lp.c[j].abs())
+                        .fold(f64::INFINITY, f64::min);
+                    cheap.push((cost, i));
+                }
+            }
+            cheap.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut count = free
+                .iter()
+                .enumerate()
+                .filter(|&(j, &open)| open && lp.is_int[j])
+                .count();
+            for (_, i) in cheap {
+                if count >= lp.num_vars / 5 {
+                    break;
+                }
+                for &j in &lp.col_idx[lp.row_ptr[i]..lp.row_ptr[i + 1]] {
+                    if !free[j] {
+                        count += 1;
+                        free[j] = true;
+                    }
+                }
+            }
+        } else {
+            for (j, open) in free.iter_mut().enumerate() {
+                *open |= (r.x[j] - root[j]).abs() > 1e-5;
+            }
+        }
+        for (j, open) in free.into_iter().enumerate() {
+            if !open && lp.is_int[j] {
+                sub.lx[j] = root[j].round().clamp(lp.lx[j], lp.ux[j]);
+                sub.ux[j] = sub.lx[j];
+            }
+        }
+        let candidate = super::solve_mip_with_ub(&sub, false, 0, end, budget, f64::INFINITY, 0);
+        r.nodes += candidate.nodes;
+        r.lp_iters += candidate.lp_iters;
+        r.fj_moves += candidate.fj_moves;
+        let (err, z) = eval_primal(lp, &candidate.x);
+        if err <= 1e-7 && z < r.primal_obj && z >= r.dual_bound {
+            r.x = candidate.x;
+            r.primal_obj = z;
+            r.violation = err;
+        }
+    }
+}

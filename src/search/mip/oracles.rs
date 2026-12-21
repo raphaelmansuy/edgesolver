@@ -746,3 +746,192 @@ fn exhausted_callback_never_returns_a_rejected_incumbent() {
         }
     }
 }
+
+#[test]
+fn inventory_mir_and_reconstruction_survive_signed_balances() {
+    for d in 1..=6 {
+        // x,r pairs with weights two and one. The last two columns
+        // are surplus supply. Derive those independently in enumeration.
+        let mut coo = vec![];
+        let mut lo = vec![];
+        let mut hi = vec![];
+        let mut row = |l, u, terms: &[(usize, f64)]| {
+            coo.extend(terms.iter().map(|&(j, a)| (lo.len(), j, a)));
+            lo.push(l);
+            hi.push(u);
+        };
+        for j in [0, 2, 4, 6] {
+            row(-INF, 2., &[(j, 1.)]);
+            row(0., INF, &[(j, 1.), (j + 1, -1.)]);
+        }
+        for j in [4, 6] {
+            row(0., INF, &[(j, 1.), (j - 3, -1.)]);
+        }
+        row(-3., -3., &[(0, -2.), (2, -1.), (8, 1.)]);
+        row(-1., -1., &[(1, 2.), (3, 1.), (4, -2.), (6, -1.), (9, 1.)]);
+        for (j, b, s) in [(0, 0., 8), (4, -(d as f64), 9)] {
+            let mut q = vec![(j, -2.), (j + 1, 2.), (j + 2, -1.), (j + 3, 1.)];
+            row(-INF, b, &q);
+            q.push((s, 1.));
+            row(b, INF, &q);
+        }
+        let mut lp = LinearProgram::from_triplets(
+            10,
+            lo.len(),
+            -2.,
+            vec![1., -1., 4., -4., 1., 0., 4., 0., 0., 0.],
+            vec![0.; 10],
+            vec![2., 2., 2., 2., 2., 2., 2., 2., 8., 8.],
+            lo,
+            hi,
+            vec![true; 10],
+            vec![],
+            coo,
+        );
+        let plan = inventory::Inventory::detect(&lp).unwrap();
+        let mut best = INF;
+        for mut code in 0..3usize.pow(8) {
+            let mut x = [0.; 10];
+            for v in &mut x[..8] {
+                *v = (code % 3) as f64;
+                code /= 3;
+            }
+            x[8] = 2. * x[0] + x[2] - 3.;
+            x[9] = 2. * (x[4] - x[1]) + x[6] - x[3] - 1.;
+            let (err, z) = eval_primal(&lp, &x);
+            if err == 0. {
+                best = best.min(z);
+            }
+        }
+        let mut r = MipResult::unknown(10);
+        plan.improve(&lp, &mut r, None);
+        assert!(best.is_finite() && r.dual_bound.is_finite() && r.dual_bound <= best + 1e-9);
+        if r.status == Status::Feasible {
+            assert_eq!(eval_primal(&lp, &r.x), (0., r.primal_obj));
+            assert!(r.primal_obj >= best);
+        }
+        lp.is_int[1] = false;
+        assert!(inventory::Inventory::detect(&lp).is_none());
+        lp.is_int[1] = true;
+        lp.lc[8] = -1e-12;
+        assert!(inventory::Inventory::detect(&lp).is_none());
+        lp.lc[8] = 0.;
+        *lp.lc.last_mut().unwrap() += 1e-12;
+        assert!(inventory::Inventory::detect(&lp).is_none());
+    }
+}
+
+#[test]
+fn lifted_choices_match_full_binary_enumeration() {
+    let mut coo = vec![(0, 0, 1.), (0, 1, 1.), (1, 2, 1.), (1, 3, 1.)];
+    for j in 0..4 {
+        coo.push((j + 2, j, -1.));
+    }
+    for k in 0..4 {
+        coo.push((2 + k / 2, k + 4, 1.));
+        coo.push((4 + k % 2, k + 4, 1.));
+    }
+    let mut lp = LinearProgram::from_triplets(
+        8,
+        6,
+        5.,
+        vec![0.; 8],
+        vec![0.; 8],
+        vec![1.; 8],
+        vec![1., 1., 0., 0., 0., 0.],
+        vec![1., 1., 0., 0., 0., 0.],
+        vec![true; 8],
+        vec![],
+        coo,
+    );
+    for seed in 0..30 {
+        for (j, c) in lp.c.iter_mut().enumerate() {
+            *c = ((seed + 7 * j) * (j + 3) % 17) as f64;
+        }
+        let mut best = INF;
+        for code in 0..256 {
+            let x = (0..8).map(|j| ((code >> j) & 1) as f64).collect::<Vec<_>>();
+            let (err, z) = eval_primal(&lp, &x);
+            if err == 0. {
+                best = best.min(z);
+            }
+        }
+        let (r, method) = solve_profiled(&lp, true, 0, None, 32);
+        assert_eq!(method, "lifted-assignment");
+        assert_eq!((r.primal_obj, r.dual_bound), (best, best));
+        assert!(r.nodes <= 32);
+    }
+    let mut budget = 2;
+    assert!(lifted::solve(&lp, None, &mut budget).is_none());
+    assert_eq!(budget, 1);
+    lp.c[4] = -1.;
+    let mut budget = 32;
+    assert!(lifted::solve(&lp, None, &mut budget).is_none());
+    lp.c[4] = 0.;
+    lp.row_val[lp.row_ptr[2]] = 0.5;
+    assert!(lifted::solve(&lp, None, &mut budget).is_none());
+}
+
+#[test]
+fn continuous_fixed_point_roundoff_keeps_an_ordered_interval() {
+    let lp = LinearProgram::from_triplets(
+        1,
+        1,
+        0.,
+        vec![1.],
+        vec![0.],
+        vec![29.],
+        vec![29f64.next_up()],
+        vec![INF],
+        vec![false],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let mut l = lp.lx.clone();
+    let mut u = lp.ux.clone();
+    assert!(fbbt(&lp, &mut l, &mut u));
+    assert!(l[0] <= u[0] && l[0] <= 29. && u[0] >= 29.);
+    let _ = solve_sparse_dual_simplex(&lp, Some(&l), Some(&u), None, 20, false, None);
+    let mut bad = lp;
+    bad.lc[0] = 30.;
+    assert!(!fbbt(&bad, &mut l, &mut u));
+}
+
+#[test]
+fn shared_link_detour_reprices_bounded_equipment() {
+    // Sending five units directly costs 30. Via the third vertex each
+    // link needs both the two-unit and three-unit bundle.
+    let mut rows = vec![];
+    for (i, (a, b)) in [(0, 1), (0, 2), (2, 1)].into_iter().enumerate() {
+        let j = 4 * i;
+        rows.extend([
+            (a, j, -1.),
+            (a, j + 1, 1.),
+            (b, j, 1.),
+            (b, j + 1, -1.),
+            (3 + i, j, 1.),
+            (3 + i, j + 1, 1.),
+            (3 + i, j + 2, -2.),
+            (3 + i, j + 3, -3.),
+        ]);
+    }
+    let lp = LinearProgram::from_triplets(
+        12,
+        6,
+        0.,
+        vec![0., 0., 15., 15., 0., 0., 2., 5., 0., 0., 2., 5.],
+        vec![0.; 12],
+        [10., 10., 1., 1.].repeat(3),
+        vec![-5., 5., 0., -INF, -INF, -INF],
+        vec![-5., 5., 0., 0., 0., 0.],
+        vec![true; 12],
+        vec![],
+        rows,
+    );
+    let mut r = incumbent(&lp, vec![5., 0., 1., 1., 0., 0., 0., 0., 0., 0., 0., 0.]);
+    capacity::Shared::detect(&lp)
+        .unwrap()
+        .improve(&lp, &mut r, None);
+    assert_eq!(eval_primal(&lp, &r.x), (0., 14.));
+    assert!(r.dual_bound <= 14.);
+}
