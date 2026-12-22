@@ -10,6 +10,7 @@ pub(super) mod channel;
 mod controls;
 mod cover;
 mod elastic;
+mod penalty;
 mod placement;
 mod routes;
 pub(super) mod segments;
@@ -27,6 +28,20 @@ fn positive(x: f64) -> Option<i32> {
 
 fn row(lp: &LinearProgram, i: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
     (lp.row_ptr[i]..lp.row_ptr[i + 1]).map(|k| (lp.col_idx[k], lp.row_val[k]))
+}
+
+fn incident(lp: &LinearProgram, j: usize) -> impl Iterator<Item = usize> + '_ {
+    lp.row_idx[lp.col_ptr[j]..lp.col_ptr[j + 1]].iter().copied()
+}
+
+// Reject repeated terms before treating rows as sets.
+fn unique_columns(lp: &LinearProgram) -> bool {
+    let mut seen = vec![usize::MAX; lp.num_vars];
+    (0..lp.num_cons).all(|i| row(lp, i).all(|(j, _)| std::mem::replace(&mut seen[j], i) != i))
+}
+
+fn matches_row(lp: &LinearProgram, i: usize, terms: &[(usize, f64)]) -> bool {
+    lp.row_ptr[i + 1] - lp.row_ptr[i] == terms.len() && row(lp, i).all(|t| terms.contains(&t))
 }
 
 pub(super) struct Proposal {
@@ -51,7 +66,9 @@ pub(super) fn propose(
             })
             .min(Duration::from_secs(2));
     let mut rng = Rng(seed ^ 0xaffe);
-    if let Some(proposal) = cover::build(lp, &mut rng, end) {
+    if let Some(proposal) =
+        cover::build(lp, &mut rng, end).or_else(|| penalty::build(lp, &mut rng, end))
+    {
         return Some(proposal);
     }
     // On short runs, leave time for the first global relaxation

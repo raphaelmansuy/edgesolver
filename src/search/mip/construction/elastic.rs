@@ -1,7 +1,7 @@
 //! Recover a discrete elastic network from product linearizations.
 //! At fixed area A, compatibility and equilibrium reduce to
 //! B diag(A * stiffness) B^T d = load. This is a primal heuristic only.
-use super::{Instant, LinearProgram, Rng, row};
+use super::{Instant, LinearProgram, Rng, incident, row};
 use crate::search::ipm::{cholesky_factor, cholesky_solve};
 
 struct Bar {
@@ -15,10 +15,6 @@ struct Bar {
     direction: Vec<(usize, f64)>,
     limit: f64,
     buckling: f64,
-}
-
-fn incident(lp: &LinearProgram, j: usize) -> impl Iterator<Item = usize> + '_ {
-    lp.row_idx[lp.col_ptr[j]..lp.col_ptr[j + 1]].iter().copied()
 }
 
 fn member(lp: &LinearProgram, j: usize) -> Option<Bar> {

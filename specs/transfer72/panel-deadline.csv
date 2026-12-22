@@ -1,0 +1,3 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail
+trento1,9540f011efd2c51173fd26145378c4319be33abe885f49cc85365e0eee236e9e,0,2,deadline,Unknown,1.021727,,659740.7169431077,,1,rpdhg-mip
+trento1,9540f011efd2c51173fd26145378c4319be33abe885f49cc85365e0eee236e9e,0,10,deadline,Unknown,10.096016,,5174661.83072677,,3,rpdhg-mip

@@ -5326,6 +5326,10 @@ fn feasibility_pump_2(
     let mut alpha = 0.5f64;
     let mut plx = vec![0.0; n];
     let mut pux = vec![0.0; n];
+    // Propagation can change many other domains before finding a conflict.
+    // Commit a trial only on success, including when trying opposite rounding.
+    let mut trial_lx = vec![0.; n];
+    let mut trial_ux = vec![0.; n];
     let mut x_tilde = vec![0.0; n];
 
     let dense_nnz_cap = if m <= 64 { 150_000 } else { 20_000 };
@@ -5348,28 +5352,24 @@ fn feasibility_pump_2(
 
         x_tilde.copy_from_slice(&cur_x);
         for &(_, j) in &order {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return best;
+            }
             let v = cur_x[j].clamp(plx[j], pux[j]);
             let mut r = v.round().clamp(plx[j], pux[j]);
-            let old_l = plx[j];
-            let old_u = pux[j];
-            plx[j] = r;
-            pux[j] = r;
-            if !fbbt(active_lp, &mut plx, &mut pux) {
-                plx[j] = old_l;
-                pux[j] = old_u;
-                // Try opposite integer rounding!
-                let alt = if r > v {
-                    (r - 1.0).clamp(old_l, old_u)
-                } else {
-                    (r + 1.0).clamp(old_l, old_u)
-                };
-                plx[j] = alt;
-                pux[j] = alt;
-                if fbbt(active_lp, &mut plx, &mut pux) {
-                    r = alt;
-                } else {
-                    plx[j] = old_l;
-                    pux[j] = old_u;
+            if plx[j] != pux[j] {
+                let alt = (r + if r > v { -1. } else { 1. }).clamp(plx[j], pux[j]);
+                for value in [r, alt] {
+                    trial_lx.copy_from_slice(&plx);
+                    trial_ux.copy_from_slice(&pux);
+                    trial_lx[j] = value;
+                    trial_ux[j] = value;
+                    if fbbt(active_lp, &mut trial_lx, &mut trial_ux) {
+                        std::mem::swap(&mut plx, &mut trial_lx);
+                        std::mem::swap(&mut pux, &mut trial_ux);
+                        r = value;
+                        break;
+                    }
                 }
             }
             x_tilde[j] = r;

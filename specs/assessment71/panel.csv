@@ -1,0 +1,13 @@
+instance,columns,rows,nnz,class,reference
+beasleyC3,2500,1750,5000,easy,754
+uct-subprob,2256,1973,10147,easy,314
+fastxgemm-n2r6s0t2,784,5998,19376,easy,230
+rococoC11-011100,6491,2367,30472,easy,20889
+seymour,1372,4944,33549,easy,423
+comp21-2idx,10863,14038,57301,hard,74
+trento1,7687,1265,93571,easy,5189487
+istanbul-no-cutoff,5282,20346,71477,easy,204.08170701
+mzzv11,10240,9499,134603,easy,-21718
+lectsched-5-obj,21805,38884,239608,easy,24
+tbfp-network,72747,2436,215837,easy,24.16319444
+academictimetablesmall,28926,23294,268350,easy,0
