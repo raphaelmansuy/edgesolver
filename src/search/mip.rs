@@ -40,6 +40,7 @@ mod repeated_weights;
 mod runs;
 mod swaps;
 mod terminal_tree;
+mod trail;
 use super::{
     clauses::WatchedClauseDb,
     crossover::ipm_crossover_to_basis,
@@ -927,114 +928,129 @@ fn fbbt(lp: &LinearProgram, lx: &mut [f64], ux: &mut [f64]) -> bool {
     for _pass in 0..4 {
         let mut changed = false;
         for i in 0..lp.num_cons {
-            let s = lp.row_ptr[i];
-            let e = lp.row_ptr[i + 1];
-            let mut min_act = 0.0;
-            let mut max_act = 0.0;
-            let mut min_inf = 0usize;
-            let mut max_inf = 0usize;
-            for k in s..e {
-                let j = lp.col_idx[k];
-                let a = lp.row_val[k];
-                let (lo_t, hi_t) = if a > 0.0 {
-                    (a * lx[j], a * ux[j])
-                } else {
-                    (a * ux[j], a * lx[j])
-                };
-                if lo_t.is_finite() {
-                    min_act += lo_t;
-                } else {
-                    min_inf += 1;
-                }
-                if hi_t.is_finite() {
-                    max_act += hi_t;
-                } else {
-                    max_inf += 1;
-                }
-            }
-            if min_inf == 0 && min_act > lp.uc[i] + 1e-7 {
+            if !propagate_row(lp, i, lx, ux, |_, _, _| changed = true) {
                 return false;
-            }
-            if max_inf == 0 && max_act < lp.lc[i] - 1e-7 {
-                return false;
-            }
-            // Tighten individual variables when at most 1 infinite contributor exists.
-            for k in s..e {
-                let j = lp.col_idx[k];
-                let a = lp.row_val[k];
-                if a.abs() < 1e-12 {
-                    continue;
-                }
-                if lp.uc[i].is_finite() {
-                    let contrib = if a > 0.0 { a * lx[j] } else { a * ux[j] };
-                    let rest_inf = min_inf - usize::from(!contrib.is_finite());
-                    if rest_inf == 0 {
-                        let rest_min = min_act - if contrib.is_finite() { contrib } else { 0.0 };
-                        let rhs = lp.uc[i] - rest_min;
-                        if a > 0.0 {
-                            let new_hi = if lp.is_int[j] {
-                                (rhs / a + 1e-8).floor()
-                            } else {
-                                rhs / a
-                            };
-                            if new_hi < ux[j] - 1e-9 {
-                                ux[j] = new_hi;
-                                changed = true;
-                            }
-                        } else {
-                            let new_lo = if lp.is_int[j] {
-                                (rhs / a - 1e-8).ceil()
-                            } else {
-                                rhs / a
-                            };
-                            if new_lo > lx[j] + 1e-9 {
-                                lx[j] = new_lo;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if lp.lc[i].is_finite() {
-                    let contrib = if a > 0.0 { a * ux[j] } else { a * lx[j] };
-                    let rest_inf = max_inf - usize::from(!contrib.is_finite());
-                    if rest_inf == 0 {
-                        let rest_max = max_act - if contrib.is_finite() { contrib } else { 0.0 };
-                        let rhs = lp.lc[i] - rest_max;
-                        if a > 0.0 {
-                            let new_lo = if lp.is_int[j] {
-                                (rhs / a - 1e-8).ceil()
-                            } else {
-                                rhs / a
-                            };
-                            if new_lo > lx[j] + 1e-9 {
-                                lx[j] = new_lo;
-                                changed = true;
-                            }
-                        } else {
-                            let new_hi = if lp.is_int[j] {
-                                (rhs / a + 1e-8).floor()
-                            } else {
-                                rhs / a
-                            };
-                            if new_hi < ux[j] - 1e-9 {
-                                ux[j] = new_hi;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if lx[j] > ux[j] {
-                    if lx[j] > ux[j] + 1e-9 {
-                        return false;
-                    }
-                    // Roundoff near a fixed continuous variable can cross
-                    // the endpoints by an ulp. Keep the enclosing interval.
-                    std::mem::swap(&mut lx[j], &mut ux[j]);
-                }
             }
         }
         if !changed {
             break;
+        }
+    }
+    true
+}
+
+// Share the row arithmetic between full passes and reversible propagation.
+// Notify the caller before returning a conflict so even a partial update can unwind.
+fn propagate_row(
+    lp: &LinearProgram,
+    i: usize,
+    lx: &mut [f64],
+    ux: &mut [f64],
+    mut changed: impl FnMut(usize, f64, f64),
+) -> bool {
+    let s = lp.row_ptr[i];
+    let e = lp.row_ptr[i + 1];
+    let mut min_act = 0.0;
+    let mut max_act = 0.0;
+    let mut min_inf = 0usize;
+    let mut max_inf = 0usize;
+    for k in s..e {
+        let j = lp.col_idx[k];
+        let a = lp.row_val[k];
+        let (lo_t, hi_t) = if a > 0.0 {
+            (a * lx[j], a * ux[j])
+        } else {
+            (a * ux[j], a * lx[j])
+        };
+        if lo_t.is_finite() {
+            min_act += lo_t;
+        } else {
+            min_inf += 1;
+        }
+        if hi_t.is_finite() {
+            max_act += hi_t;
+        } else {
+            max_inf += 1;
+        }
+    }
+    if min_inf == 0 && min_act > lp.uc[i] + 1e-7 {
+        return false;
+    }
+    if max_inf == 0 && max_act < lp.lc[i] - 1e-7 {
+        return false;
+    }
+    // Tighten individual variables when at most 1 infinite contributor exists.
+    for k in s..e {
+        let j = lp.col_idx[k];
+        let a = lp.row_val[k];
+        if a.abs() < 1e-12 {
+            continue;
+        }
+        let old = (lx[j], ux[j]);
+        if lp.uc[i].is_finite() {
+            let contrib = if a > 0.0 { a * lx[j] } else { a * ux[j] };
+            let rest_inf = min_inf - usize::from(!contrib.is_finite());
+            if rest_inf == 0 {
+                let rest_min = min_act - if contrib.is_finite() { contrib } else { 0.0 };
+                let rhs = lp.uc[i] - rest_min;
+                if a > 0.0 {
+                    let new_hi = if lp.is_int[j] {
+                        (rhs / a + 1e-8).floor()
+                    } else {
+                        rhs / a
+                    };
+                    if new_hi < ux[j] - 1e-9 {
+                        ux[j] = new_hi;
+                    }
+                } else {
+                    let new_lo = if lp.is_int[j] {
+                        (rhs / a - 1e-8).ceil()
+                    } else {
+                        rhs / a
+                    };
+                    if new_lo > lx[j] + 1e-9 {
+                        lx[j] = new_lo;
+                    }
+                }
+            }
+        }
+        if lp.lc[i].is_finite() {
+            let contrib = if a > 0.0 { a * ux[j] } else { a * lx[j] };
+            let rest_inf = max_inf - usize::from(!contrib.is_finite());
+            if rest_inf == 0 {
+                let rest_max = max_act - if contrib.is_finite() { contrib } else { 0.0 };
+                let rhs = lp.lc[i] - rest_max;
+                if a > 0.0 {
+                    let new_lo = if lp.is_int[j] {
+                        (rhs / a - 1e-8).ceil()
+                    } else {
+                        rhs / a
+                    };
+                    if new_lo > lx[j] + 1e-9 {
+                        lx[j] = new_lo;
+                    }
+                } else {
+                    let new_hi = if lp.is_int[j] {
+                        (rhs / a + 1e-8).floor()
+                    } else {
+                        rhs / a
+                    };
+                    if new_hi < ux[j] - 1e-9 {
+                        ux[j] = new_hi;
+                    }
+                }
+            }
+        }
+        if old != (lx[j], ux[j]) {
+            changed(j, old.0, old.1);
+        }
+        if lx[j] > ux[j] {
+            if lx[j] > ux[j] + 1e-9 {
+                return false;
+            }
+            // Roundoff near a fixed continuous variable can cross
+            // the endpoints by an ulp. Keep the enclosing interval.
+            std::mem::swap(&mut lx[j], &mut ux[j]);
         }
     }
     true
@@ -3931,6 +3947,28 @@ fn solve_tree(
                 }
             }
         }
+    }
+
+    if allow_rins
+        && !is_restart
+        && original.is_some()
+        && best_viol > 1e-7
+        && let Some((x, obj)) = trail::search(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            seed,
+            deadline,
+            &mut total_lp_iters,
+        )
+    {
+        if trace {
+            eprintln!("mip trail incumbent={obj}");
+        }
+        best_x = x;
+        best_viol = 0.;
+        best_obj = obj;
     }
 
     // 2c. Objective Feasibility Pump 2.0 (Fischetti–Glover–Lodi / Achterberg–Berthold):

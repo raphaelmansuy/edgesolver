@@ -17,9 +17,15 @@ def compile_probe():
     rust = PROBE.with_suffix(".rs")
     rust.write_text(
         (HERE / "probe.rs").read_text()
-        + "fn fbbt("
-        + mip.split("fn fbbt(")[1].split("\n}\n")[0]
-        + "\n}\nmod conflict {\n"
+        + "".join(
+            "fn "
+            + name
+            + "("
+            + mip.split("fn " + name + "(")[1].split("\n}\n")[0]
+            + "\n}\n"
+            for name in ("fbbt", "propagate_row")
+        )
+        + "mod conflict {\n"
         + cover.split("pub(super) fn bound(")[0]
         + "\n}"
     )
