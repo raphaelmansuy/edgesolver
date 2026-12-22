@@ -1,0 +1,16 @@
+edge points, optimal, finite dual, >110% time 6 4 11 2
+primal 1%,5%,10%,mean clipped 4 4 4 0.6364
+dual 1%,5%,10%,mean clipped 5 5 5 0.3627
+base points, optimal, finite dual, >110% time 3 1 11 4
+primal 1%,5%,10%,mean clipped 1 1 1 0.9091
+dual 1%,5%,10%,mean clipped 2 3 3 0.5314
+highs points, optimal, finite dual, >110% time 5 1 6 2
+primal 1%,5%,10%,mean clipped 1 1 2 0.7858
+dual 1%,5%,10%,mean clipped 2 3 3 0.6518
+scip points, optimal, finite dual, >110% time 4 1 7 2
+primal 1%,5%,10%,mean clipped 1 1 1 0.8714
+dual 1%,5%,10%,mean clipped 1 1 2 0.7498
+edge vs base 1/2/0/3/0/5 5/5/1/0/0/0
+edge vs highs 1/0/1/4/3/2 3/1/2/5/0/0
+edge vs scip 2/1/1/2/0/5 4/1/2/4/0/0
+6 verified points

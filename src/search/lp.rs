@@ -115,6 +115,79 @@ fn product_down(a: f64, b: f64) -> f64 {
     }
 }
 
+type Entry = (usize, usize, f64);
+
+/// Scatter column-ordered input into consecutive row buckets. Within each
+/// bucket columns are already sorted. Preserve the old reduction order on
+/// repeated coordinates because floating-point addition is not associative.
+fn ordered_columns(rows: usize, entries: &[Entry]) -> Option<Vec<Entry>> {
+    let mut next = vec![0usize; rows];
+    for &(r, _, _) in entries {
+        next[r] += 1;
+    }
+    let mut offset = 0;
+    for count in &mut next {
+        let size = *count;
+        *count = offset;
+        offset += size;
+    }
+    let mut out = vec![(usize::MAX, 0, 0.0); entries.len()];
+    for &(r, j, v) in entries {
+        let pos = next[r];
+        if pos != 0 && out[pos - 1].0 == r && out[pos - 1].1 == j {
+            return None;
+        }
+        out[pos] = (r, j, v);
+        next[r] += 1;
+    }
+    Some(out)
+}
+
+fn canonical_entries(rows: usize, mut triplets: Vec<Entry>) -> Vec<Entry> {
+    if triplets
+        .windows(2)
+        .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+    {
+        triplets.retain(|&(_, _, v)| v != 0.0 && v.is_finite());
+        return triplets;
+    }
+    if triplets.windows(2).all(|w| w[0].1 <= w[1].1)
+        && let Some(mut ordered) = ordered_columns(rows, &triplets)
+    {
+        ordered.retain(|&(_, _, v)| v != 0.0 && v.is_finite());
+        return ordered;
+    }
+    triplets.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut merged: Vec<(usize, usize, f64)> = Vec::with_capacity(triplets.len());
+    for (r, col, v) in triplets {
+        if v == 0.0 || !v.is_finite() {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.0 == r
+            && last.1 == col
+        {
+            last.2 += v;
+            continue;
+        }
+        merged.push((r, col, v));
+    }
+    merged.retain(|&(_, _, v)| v != 0.0);
+
+    merged
+}
+
+/// A sign flip per row (or per column) makes the operator nonnegative.
+fn uniform_signs(ptr: &[usize], vals: &[f64]) -> bool {
+    ptr.windows(2).all(|w| {
+        let group = &vals[w[0]..w[1]];
+        group.is_empty()
+            || group
+                .iter()
+                .all(|x| x.is_sign_negative() == group[0].is_sign_negative())
+    })
+}
+
 impl LinearProgram {
     /// Build a sparse LP from COO triplets `(row, col, val)`, merging duplicate entries.
     #[allow(clippy::too_many_arguments)]
@@ -129,24 +202,9 @@ impl LinearProgram {
         uc: Vec<f64>,
         is_int: Vec<bool>,
         var_names: Vec<String>,
-        mut triplets: Vec<(usize, usize, f64)>,
+        triplets: Vec<(usize, usize, f64)>,
     ) -> Self {
-        triplets.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut merged: Vec<(usize, usize, f64)> = Vec::with_capacity(triplets.len());
-        for (r, col, v) in triplets {
-            if v == 0.0 || !v.is_finite() {
-                continue;
-            }
-            if let Some(last) = merged.last_mut()
-                && last.0 == r
-                && last.1 == col
-            {
-                last.2 += v;
-                continue;
-            }
-            merged.push((r, col, v));
-        }
-        merged.retain(|&(_, _, v)| v != 0.0);
+        let merged = canonical_entries(num_cons, triplets);
 
         let mut row_ptr = vec![0usize; num_cons + 1];
         let mut col_ptr = vec![0usize; num_vars + 1];
@@ -592,9 +650,16 @@ impl LinearProgram {
         let slc: Vec<f64> = (0..m).map(|i| self.lc[i] / dr[i]).collect();
         let suc: Vec<f64> = (0..m).map(|i| self.uc[i] / dr[i]).collect();
 
-        // Estimate spectral norm ||A_s||_2 via 20 power iterations.
+        // For row/column absolute sums r,c, weighted Cauchy-Schwarz
+        // gives ||diag(r)^(-1/2) A diag(c)^(-1/2)|| <= 1. Ignoring
+        // tiny sums in the scaling above only decreases this bound.
+        // With consistent signs and full scaling, sqrt(c) (possibly
+        // sign-flipped) attains it. Save 40 sparse products on large LPs.
         let mut norm_est = 1.0f64;
-        {
+        let unit_bound = self.row_val.len() >= 80_000
+            && (uniform_signs(&self.row_ptr, &self.row_val)
+                || uniform_signs(&self.col_ptr, &self.col_val));
+        if !unit_bound {
             let mut v: Vec<f64> = (0..n)
                 .map(|j| ((j.wrapping_mul(2654435761) & 1023) as f64 + 1.0) / 1024.0)
                 .collect();
@@ -1211,6 +1276,35 @@ pub fn make_deadline(limit: Option<Duration>) -> Option<Instant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_scatter_matches_canonical_order_and_falls_back_for_duplicates() {
+        let mut entries = Vec::new();
+        for j in (0..43).step_by(2) {
+            for k in 0..17 {
+                let i = (11 * k + j) % 19;
+                entries.push((i, j, (i * j) as f64));
+            }
+        }
+        entries.push((21, 43, f64::NAN));
+        let mut expected = entries.clone();
+        expected.retain(|&(_, _, v)| v.is_finite() && v != 0.);
+        expected.sort_by_key(|e| (e.0, e.1));
+        assert_eq!(canonical_entries(25, entries.clone()), expected);
+        assert_eq!(canonical_entries(25, expected.clone()), expected);
+        entries.reverse();
+        assert_eq!(canonical_entries(25, entries), expected);
+        let repeats = vec![(1, 0, 3.), (2, 0, 1.), (1, 0, -3.)];
+        assert!(ordered_columns(3, &repeats).is_none());
+        assert_eq!(canonical_entries(3, repeats), vec![(2, 0, 1.)]);
+    }
+
+    #[test]
+    fn consistent_signs_allow_empty_groups_and_sign_reversals() {
+        let ptr = [0, 0, 2, 3, 3];
+        assert!(uniform_signs(&ptr, &[-2., -1., 1.]));
+        assert!(!uniform_signs(&ptr, &[-2., 1., 1.]));
+    }
 
     #[test]
     fn stale_warm_start_falls_back_to_cold_after_adding_a_cut() {

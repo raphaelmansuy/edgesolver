@@ -12,6 +12,7 @@ pub(super) mod channel;
 mod choices;
 pub(super) mod circuit;
 mod circulation;
+mod closure;
 mod coloring;
 mod controls;
 mod cover;
@@ -71,6 +72,7 @@ pub(super) fn propose(
     lp: &LinearProgram,
     seed: u64,
     deadline: Option<Instant>,
+    remaining: &mut u64,
 ) -> Option<Proposal> {
     if lp.num_vars < 40 || deadline.is_some_and(|d| Instant::now() >= d) {
         return None;
@@ -92,6 +94,7 @@ pub(super) fn propose(
     if let Some(proposal) = choices::build(lp, extended)
         .or_else(|| circulation::build(lp, end))
         .or_else(|| cut_packing::build(lp, extended))
+        .or_else(|| closure::build(lp, end, remaining))
         .or_else(|| logic::build(lp, extended))
         .or_else(|| intervals::build(lp, &mut rng, extended))
         .or_else(|| coloring::build(lp, extended))

@@ -1,0 +1,13 @@
+graphdraw-domain base 24670.0 12793.182081141176
+graphdraw-domain edge 24670.0 12793.182081141176
+graphdraw-domain edge 24670.0 12794.160457253915
+graphdraw-domain base 24670.0 12793.182081141176
+nursesched-sprint02 base 96.0 43.0
+nursesched-sprint02 edge 96.0 43.0
+nursesched-sprint02 edge 96.0 43.0
+nursesched-sprint02 base 96.0 43.0
+toll-like base 651.0 41.0
+toll-like edge 651.0 41.0
+toll-like edge 651.0 41.0
+toll-like base 651.0 41.0
+12 witnesses

@@ -1,0 +1,10 @@
+edge points, optimal, finite dual, >110% time 60 17 86 11
+primal 1%,5%,10%,mean clipped 21 26 28 0.5351
+dual 1%,5%,10%,mean clipped 23 31 37 0.3896
+base points, optimal, finite dual, >110% time 60 16 86 26
+primal 1%,5%,10%,mean clipped 20 26 28 0.544
+dual 1%,5%,10%,mean clipped 23 31 37 0.3667
+edge vs base 7/48/5/0/0/27 8/68/10/0/0/1
+primal 19 5 lost twice ['irish-electricity', 'opm2-z10-s4', 'sing44', 'trento1']
+dual 32 10 lost twice ['bab6', 'cost266-UUE', 'germanrr', 'h80x6320d', 'momentum1', 'nursesched-sprint02', 'opm2-z10-s4', 'rail507', 'sing44', 'var-smallemery-m6j6']
+120 assignments from 174 paired calls

@@ -1,0 +1,3 @@
+nw04 ['Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal']
+eilA101-2 ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+12 points verified

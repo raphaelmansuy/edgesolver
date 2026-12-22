@@ -1,0 +1,42 @@
+edge points, optimal, finite dual, >110% time 63 19 86 28
+primal 1%,5%,10%,mean clipped 22 29 31 0.493
+dual 1%,5%,10%,mean clipped 25 32 37 0.3736
+base points, optimal, finite dual, >110% time 61 16 86 33
+primal 1%,5%,10%,mean clipped 19 26 28 0.5271
+dual 1%,5%,10%,mean clipped 22 30 35 0.3874
+edge vs base 4/55/1/3/1/23 5/79/2/0/0/1
+panel 5
+edge points, optimal, finite dual, >110% time 2 2 5 3
+primal 1%,5%,10%,mean clipped 2 2 2 0.6
+dual 1%,5%,10%,mean clipped 3 3 3 0.3982
+base points, optimal, finite dual, >110% time 0 0 5 5
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.6541
+highs points, optimal, finite dual, >110% time 0 0 0 4
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+scip points, optimal, finite dual, >110% time 0 0 0 1
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+edge vs base 0/0/0/2/0/3 2/3/0/0/0/0
+edge vs highs 0/0/0/2/0/3 0/0/0/5/0/0
+edge vs scip 0/0/0/2/0/3 0/0/0/5/0/0
+panel 23
+edge points, optimal, finite dual, >110% time 11 4 22 19
+primal 1%,5%,10%,mean clipped 4 4 4 0.7408
+dual 1%,5%,10%,mean clipped 6 7 8 0.4757
+base points, optimal, finite dual, >110% time 8 1 22 21
+primal 1%,5%,10%,mean clipped 1 1 1 0.8714
+dual 1%,5%,10%,mean clipped 3 5 6 0.5329
+highs points, optimal, finite dual, >110% time 3 0 3 10
+primal 1%,5%,10%,mean clipped 0 0 0 0.9271
+dual 1%,5%,10%,mean clipped 0 1 1 0.9266
+scip points, optimal, finite dual, >110% time 4 0 4 2
+primal 1%,5%,10%,mean clipped 0 0 0 0.9533
+dual 1%,5%,10%,mean clipped 0 0 0 0.996
+edge vs base 1/7/0/3/0/12 3/19/0/0/0/1
+edge vs highs 1/0/1/9/1/11 1/1/1/19/0/1
+edge vs scip 2/1/1/7/0/12 2/1/1/18/0/1
+primal 5 2 lost twice []
+dual 10 2 lost twice ['nursesched-sprint02']
+124 assignments from 174 paired calls

@@ -1,0 +1,6 @@
+k1mushroom ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+splice1k1 ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+hypothyroid-k1 ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+nw04 ['Optimal', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+eilA101-2 ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+30 points verified

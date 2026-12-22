@@ -1,0 +1,13 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+nursesched-sprint02,070c64c6dc23284fc5e85db1f8470aab4d0a6c826eff9bfc1ba4016ffbfded21,0,2,edge,Feasible,2.087979,96.0,43.0,0.0,2,rpdhg-mip,base,loss0base
+nursesched-sprint02,070c64c6dc23284fc5e85db1f8470aab4d0a6c826eff9bfc1ba4016ffbfded21,0,2,edge,Feasible,2.094589,96.0,43.0,0.0,2,rpdhg-mip,edge,loss1edge
+nursesched-sprint02,070c64c6dc23284fc5e85db1f8470aab4d0a6c826eff9bfc1ba4016ffbfded21,0,2,edge,Feasible,2.087625,96.0,43.0,0.0,2,rpdhg-mip,edge,loss2edge
+nursesched-sprint02,070c64c6dc23284fc5e85db1f8470aab4d0a6c826eff9bfc1ba4016ffbfded21,0,2,edge,Feasible,2.109721,96.0,43.0,0.0,2,rpdhg-mip,base,loss3base
+graphdraw-domain,4e24709cf43956e4aba937f9fd8e574266ef7049fa1dc007b427cfed00bfcfd1,0,2,edge,Feasible,2.011359,24670.0,12793.182081141176,0.0,579,rpdhg-mip,base,loss0base
+graphdraw-domain,4e24709cf43956e4aba937f9fd8e574266ef7049fa1dc007b427cfed00bfcfd1,0,2,edge,Feasible,2.010339,24670.0,12793.182081141176,0.0,579,rpdhg-mip,edge,loss1edge
+graphdraw-domain,4e24709cf43956e4aba937f9fd8e574266ef7049fa1dc007b427cfed00bfcfd1,0,2,edge,Feasible,2.00726,24670.0,12794.160457253915,0.0,599,rpdhg-mip,edge,loss2edge
+graphdraw-domain,4e24709cf43956e4aba937f9fd8e574266ef7049fa1dc007b427cfed00bfcfd1,0,2,edge,Feasible,2.007957,24670.0,12793.182081141176,0.0,579,rpdhg-mip,base,loss3base
+toll-like,6ec89761d1d13edf0247f443198e6b97ad8464294f6eff7451b081ea858177b4,0,2,edge,Feasible,2.013105,651.0,41.0,0.0,387,rpdhg-mip,base,loss0base
+toll-like,6ec89761d1d13edf0247f443198e6b97ad8464294f6eff7451b081ea858177b4,0,2,edge,Feasible,2.010708,651.0,41.0,0.0,451,rpdhg-mip,edge,loss1edge
+toll-like,6ec89761d1d13edf0247f443198e6b97ad8464294f6eff7451b081ea858177b4,0,2,edge,Feasible,2.011641,651.0,41.0,0.0,451,rpdhg-mip,edge,loss2edge
+toll-like,6ec89761d1d13edf0247f443198e6b97ad8464294f6eff7451b081ea858177b4,0,2,edge,Feasible,2.014131,651.0,41.0,0.0,451,rpdhg-mip,base,loss3base

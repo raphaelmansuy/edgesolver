@@ -1,0 +1,51 @@
+--- a/src/search/lp.rs
++++ b/src/search/lp.rs
+@@ -573,0 +574,12 @@
++        let expired = || deadline.is_some_and(|dl| Instant::now() >= dl);
++        let no_iterations = || LpSolution {
++            status: LpStatus::TimeLimit,
++            x: (0..n).map(|j| 0.0f64.max(lx[j]).min(ux[j])).collect(),
++            y: vec![0.; m],
++            primal_obj: f64::INFINITY,
++            dual_obj: f64::NEG_INFINITY,
++            safe_dual_bound: self.zero_dual_bound(lx, ux),
++            primal_res: f64::INFINITY,
++            dual_res: f64::INFINITY,
++            iterations: 0,
++        };
+@@ -579,0 +592,3 @@
++            if expired() {
++                return no_iterations();
++            }
+@@ -673,0 +689,3 @@
++                if expired() {
++                    return no_iterations();
++                }
+@@ -880,8 +897,0 @@
+-            if iter & 127 == 0
+-                && let Some(dl) = deadline
+-                && Instant::now() >= dl
+-            {
+-                status = LpStatus::TimeLimit;
+-                break;
+-            }
+-
+@@ -946 +956,3 @@
+-            if iter % 40 == 0 || iter == max_iters {
++            // Price the last completed iterate even on a partial block.
++            let stop = (iter.is_multiple_of(8) || iter == max_iters) && expired();
++            if iter % 40 == 0 || iter == max_iters || stop {
+@@ -1040,0 +1053,5 @@
++                    break;
++                }
++
++                if stop {
++                    status = LpStatus::TimeLimit;
+@@ -1323,0 +1341,7 @@
++        let expired = lp.solve_rpdhg(None, None, None, 1e-7, 20000, Some(Instant::now()));
++        assert_eq!(expired.status, LpStatus::TimeLimit);
++        assert_eq!(expired.iterations, 0);
++        assert_eq!(
++            expired.safe_dual_bound,
++            lp.safe_dual_bound(&expired.y, &lp.lx, &lp.ux)
++        );

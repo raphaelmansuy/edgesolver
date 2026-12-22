@@ -1,0 +1,32 @@
+87 sum median parse ms 12152.45 11537.18 7176.78
+old matrix median ratio 1.121 faster 79
+matrix new median ratio 1.498 faster 87
+old new median ratio 1.666 faster 87
+23 sum median parse ms 9402.49 9030.51 5467.77
+old matrix median ratio 1.143 faster 20
+matrix new median ratio 1.498 faster 23
+old new median ratio 1.667 faster 23
+5 sum median parse ms 2984.22 2833.71 1741.6
+old matrix median ratio 1.122 faster 4
+matrix new median ratio 1.498 faster 5
+old new median ratio 1.778 faster 5
+nw04 fixed microseconds 117310.5 84564.5 change in bound -2.908109308918938e-10
+proteindesign121hz512p9 fixed microseconds 187560.0 168228.0 change in bound 0.0
+rail507 fixed microseconds 111828.0 83694.0 change in bound -6.907829686042533e-08
+eilA101-2 fixed microseconds 200040.5 134184.5 change in bound 0.0
+shortcut median ratio 1.362
+old 100 ms request, median ms 543.086 zero iterations 0
+new 100 ms request, median ms 118.745 zero iterations 8
+base strict calls 46 returned 25 points 14
+edge strict calls 46 returned 37 points 15
+edge points, optimal, finite dual, >110% time 60 16 83 28
+primal 1%,5%,10%,mean clipped 19 26 28 0.5106
+dual 1%,5%,10%,mean clipped 22 29 34 0.3869
+base points, optimal, finite dual, >110% time 61 16 83 31
+primal 1%,5%,10%,mean clipped 19 26 28 0.5102
+dual 1%,5%,10%,mean clipped 22 29 34 0.3856
+edge vs base 4/55/1/0/1/23 2/79/2/0/0/1
+loss primal nursesched-sprint02 101.0 missing
+loss primal toll-like 652.0 655.0
+loss dual nursesched-sprint02 40.0 33.0
+loss dual graphdraw-domain 12752.542622388082 12747.738983931647

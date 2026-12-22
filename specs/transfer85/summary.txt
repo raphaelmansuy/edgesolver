@@ -1,0 +1,78 @@
+panel 87 2 seconds
+edge points, optimal, finite dual, >110% time 59 17 86 18
+primal 1%,5%,10%,mean clipped 19 23 25 0.5588
+dual 1%,5%,10%,mean clipped 22 30 35 0.429
+base points, optimal, finite dual, >110% time 63 16 86 27
+primal 1%,5%,10%,mean clipped 22 28 30 0.51
+dual 1%,5%,10%,mean clipped 23 31 37 0.3663
+edge vs base 10/34/15/0/4/24 1/53/32/0/0/1
+wall within budget [('edge', 35), ('base', 17)]
+panel 5 2 seconds
+edge points, optimal, finite dual, >110% time 0 0 5 4
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.6102
+base points, optimal, finite dual, >110% time 0 0 5 5
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.6102
+highs points, optimal, finite dual, >110% time 0 0 0 4
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+scip points, optimal, finite dual, >110% time 0 0 0 1
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+edge vs base 0/0/0/0/0/5 1/4/0/0/0/0
+edge vs highs 0/0/0/0/0/5 0/0/0/5/0/0
+edge vs scip 0/0/0/0/0/5 0/0/0/5/0/0
+wall within budget [('edge', 0), ('base', 0), ('highs', 0), ('scip', 0)]
+panel 5 10 seconds
+edge points, optimal, finite dual, >110% time 0 0 5 0
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.5732
+base points, optimal, finite dual, >110% time 0 0 5 3
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.586
+highs points, optimal, finite dual, >110% time 2 0 2 0
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.7963
+scip points, optimal, finite dual, >110% time 0 0 1 1
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+edge vs base 0/0/0/0/0/5 1/3/1/0/0/0
+edge vs highs 0/0/0/0/2/3 1/1/0/3/0/0
+edge vs scip 0/0/0/0/0/5 1/0/0/4/0/0
+wall within budget [('edge', 0), ('base', 0), ('highs', 0), ('scip', 0)]
+panel 11 10 seconds
+edge points, optimal, finite dual, >110% time 4 1 11 0
+primal 1%,5%,10%,mean clipped 2 2 2 0.8182
+dual 1%,5%,10%,mean clipped 2 3 3 0.5241
+base points, optimal, finite dual, >110% time 3 1 11 4
+primal 1%,5%,10%,mean clipped 1 1 1 0.9091
+dual 1%,5%,10%,mean clipped 2 3 3 0.5314
+highs points, optimal, finite dual, >110% time 5 1 6 2
+primal 1%,5%,10%,mean clipped 1 1 2 0.7858
+dual 1%,5%,10%,mean clipped 2 3 3 0.6518
+scip points, optimal, finite dual, >110% time 4 1 7 2
+primal 1%,5%,10%,mean clipped 1 1 1 0.8714
+dual 1%,5%,10%,mean clipped 1 1 2 0.7498
+edge vs base 1/2/0/1/0/7 2/8/1/0/0/0
+edge vs highs 1/0/1/2/3/4 2/1/3/5/0/0
+edge vs scip 2/1/1/0/0/7 4/0/3/4/0/0
+wall within budget [('edge', 2), ('base', 1), ('highs', 1), ('scip', 1)]
+panel 18 2 seconds
+edge points, optimal, finite dual, >110% time 8 1 17 9
+primal 1%,5%,10%,mean clipped 1 1 1 0.836
+dual 1%,5%,10%,mean clipped 2 4 5 0.5397
+base points, optimal, finite dual, >110% time 9 1 17 16
+primal 1%,5%,10%,mean clipped 2 2 2 0.7796
+dual 1%,5%,10%,mean clipped 2 4 5 0.4985
+highs points, optimal, finite dual, >110% time 3 0 3 6
+primal 1%,5%,10%,mean clipped 0 0 0 0.9069
+dual 1%,5%,10%,mean clipped 0 1 1 0.9062
+scip points, optimal, finite dual, >110% time 4 0 4 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.9403
+dual 1%,5%,10%,mean clipped 0 0 0 0.9949
+edge vs base 0/4/4/0/1/9 0/10/7/0/0/1
+edge vs highs 0/0/1/7/2/8 1/1/1/14/0/1
+edge vs scip 2/1/1/4/0/10 2/1/1/13/0/1
+wall within budget [('edge', 2), ('base', 1), ('highs', 0), ('scip', 0)]
+145 assignments from 264 calls

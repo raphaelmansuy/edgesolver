@@ -2602,14 +2602,15 @@ pub(crate) fn solve_profiled(
         result.nodes = spent_before_tree;
         return (result, "lot-calendar");
     }
-    let max_nodes = remaining;
     let proposal = channel
         .map(|r| construction::Proposal {
             point: (r.status == Status::Feasible).then_some(r.x),
             bound: r.dual_bound,
             iters: 0,
         })
-        .or_else(|| construction::propose(orig_lp, seed, deadline));
+        .or_else(|| construction::propose(orig_lp, seed, deadline, &mut remaining));
+    let spent_before_tree = max_nodes - remaining;
+    let max_nodes = remaining;
     // A nonnegative linear objective over nonnegative variables has
     // the exact floor zero. A matching checked point needs no root LP.
     if let Some(candidate) = &proposal

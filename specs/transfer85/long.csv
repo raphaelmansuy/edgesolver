@@ -1,0 +1,12 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+k1mushroom,e0450b3bcbf62dda7e8278b134dab84d5ac830a21e0a7b7591c963fcac8500da,0,10,edge,Optimal,0.269987,-3288.0,-3288.0,0.0,347,priced-construction,edge,long
+splice1k1,42a7581d18dcc275bc1f967428a55a5c66d28563dc5be65ff5331728d4b74488,0,10,edge,Optimal,0.329584,-394.0,-394.0,0.0,44357,priced-construction,edge,long
+savsched1,e6cf7122f40e4423a83cf90fb881a9f521554d800e5c03bf2b19abd9ddc01ee7,0,10,edge,Unknown,11.664359,,219.39945547492817,,3,rpdhg-mip,edge,long
+highschool1-aigio,cb82897df1cfa89faa1150683ebc051e44161f8cc9db4701851fde0a99b3f16d,0,10,edge,Unknown,11.24877,,-0.0,,3,rpdhg-mip,edge,long
+co-100,dcdab949ada2b16b525907a96b806c88433f601e91c446385925befcabb0478b,0,10,edge,Unknown,10.531352,,913577.4090584565,,2,rpdhg-mip,edge,long
+eilA101-2,349f1164ef8bda7c32cfeac4572e1db090458a4f6f1277ce3cd505add1809965,0,10,edge,Feasible,10.548739,1860.851676,735.85693359375,0.0,56969,rpdhg-mip,edge,long
+physiciansched6-2,994d8ab8a54d0c4f5353fbd404801d0979252a3e35da1a34681bd996a62a122c,0,10,edge,Unknown,10.221175,,13070.5,,4,rpdhg-mip,edge,long
+map10,7348389b6b5c18b04733be754f3c58556f55be1d6bec6915d65014de3b62df22,0,10,edge,Feasible,10.372758,0.0,-1675.0,0.0,3,rpdhg-mip,edge,long
+irish-electricity,ec1bf535e24f73822b188138432d474abf2851eaa627deb24348d4534e19e3b7,0,10,edge,Unknown,10.183327,,1847634.838420143,,3,rpdhg-mip,edge,long
+nw04,45d11d3c719d94e8c6c4958d0a5d4095a0efc46cc6de36258f384a3d98e51a16,0,10,edge,Optimal,0.415864,16862.0,16862.0,0.0,61159,priced-columns,edge,long
+hypothyroid-k1,f1e02ce5876f6424ab26a13af41c55bae6bc1cc65d4164087dc981865e407107,0,10,edge,Optimal,0.078253,-2851.0,-2851.0,0.0,217,priced-construction,edge,long
