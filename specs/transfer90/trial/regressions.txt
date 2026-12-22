@@ -1,0 +1,19 @@
+runs.csv new 24 pairs
+primal {'tie': 18, 'both missing': 6}
+parent on time 9 error 0.875
+current on time 9 error 0.875
+dual {'win': 3, 'tie': 21}
+parent on time 12 error 0.621296
+current on time 12 error 0.587886
+runs.csv development 33 pairs
+primal {'only current': 3, 'win': 8, 'both missing': 3, 'tie': 15, 'loss': 4}
+loss Test3 1 2673882.7317724237 2674716.063492581
+loss ger50_17_trans 1 9447.3376 9593.5538
+loss ger50_17_trans 2 9788.360200000001 12852.010400000001
+loss dolom1 2 47093961.0 77155934.0
+dual {'win': 14, 'loss': 5, 'tie': 14}
+loss Test3 0 2672669.0240060803 2671927.7508158726
+loss ab69-40-100 0 -13479694141.0 -13483870840.0
+loss ab69-40-100 1 -13479694141.0 -13483870840.0
+loss Test3 2 2672748.5551203536 2672714.1234744485
+loss ab69-40-100 2 -13479694141.0 -13483870840.0

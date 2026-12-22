@@ -1,0 +1,4 @@
+transfer85-provededge-opm2-z10-s4-2-0-edge -10034 -10693.0 -14882.0
+transfer85-provededge-reblock115-2-0-edge -32195663.111607965 -32998204.873898797 -32998204.873898797
+transfer85-provededge-nu25-pr12-2-0-edge 54415 54410.0 54410.0
+all starts 63 {'tie': 62, 'win': 1}

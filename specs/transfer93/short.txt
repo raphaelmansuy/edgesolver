@@ -1,0 +1,15 @@
+neos-820879 base plans 0 over budget 6 over 110% 2 max ratio 1.158
+neos-820879 edge plans 6 over budget 0 over 110% 0 max ratio 0.957
+manna81 base plans 6 over budget 1 over 110% 0 max ratio 1.01
+manna81 edge plans 6 over budget 0 over 110% 0 max ratio 0.469
+neos-4760493-puerua base plans 6 over budget 5 over 110% 3 max ratio 1.187
+neos-4760493-puerua edge plans 6 over budget 0 over 110% 0 max ratio 0.892
+uccase8 base plans 2 over budget 5 over 110% 2 max ratio 1.981
+uccase8 edge plans 4 over budget 0 over 110% 0 max ratio 0.916
+triptim2 base plans 0 over budget 5 over 110% 4 max ratio 3.879
+triptim2 edge plans 0 over budget 0 over 110% 0 max ratio 0.906
+bmoipr2 base plans 6 over budget 0 over 110% 0 max ratio 0.984
+bmoipr2 edge plans 6 over budget 0 over 110% 0 max ratio 0.901
+nursesched-sprint-hidden09 base plans 6 over budget 0 over 110% 0 max ratio 0.961
+nursesched-sprint-hidden09 edge plans 6 over budget 0 over 110% 0 max ratio 0.901
+60 points verified in 84 calls

@@ -1,0 +1,5 @@
+instance,sha256,edge,highs,scip_vars,scip_rows,scip_indicators
+amaze22012-03-15i,2202dca9a8974ab16f13a3a029db198bd3d7e8377944d37539df5cb79991c93b,edgesolver: tmp/86/amaze22012-03-15i.mps: MPS line 206804: unknown section INDICATORS,HighsStatus.kError,94351,126975,60893
+ghoulomb4-9-10i,8a0639082fd3773609943c7a3fa4d92a1ad832d5b89abd56256c4170ff1c6f5e,edgesolver: tmp/86/ghoulomb4-9-10i.mps: MPS line 209125: unknown section INDICATORS,HighsStatus.kError,43424,56330,12248
+oocsp-racks030e6cci,62b7fbbd590ccc575193cd07d5cd82a1bbdc88f915d65f9c00b8042c701a9cab,edgesolver: tmp/86/oocsp-racks030e6cci.mps: MPS line 390280: unknown section INDICATORS,HighsStatus.kError,50862,92737,11460
+shipschedule3shipsi,d05c33058954952d6f7580a993332ea0bb55ae5a4a2b4a8b7b16a5e4511c31bc,edgesolver: tmp/86/shipschedule3shipsi.mps: MPS line 55561: unknown section INDICATORS,HighsStatus.kError,10513,16727,3148

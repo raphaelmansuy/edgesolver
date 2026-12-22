@@ -1,0 +1,262 @@
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -2686,6 +2686,7 @@
+         Refinement::Pricing(_) => activation::Pricing::reserve(max_nodes),
+         _ => 0,
+     };
++    let cardinality_point = exchange::walk(orig_lp, deadline);
+     let cone_bound = dual_sweep::cone_bound(orig_lp, deadline);
+     let search_deadline = deadline.map(|d| refinement.search_deadline(d));
+     let mut result = solve_mip_with_ub(
+@@ -2744,6 +2745,9 @@
+         result.retain_bound(lb);
+     }
+     result.nodes += spent_before_tree;
++    if let Some(x) = cardinality_point {
++        result.offer(orig_lp, x);
++    }
+     exchange::sweep(orig_lp, &mut result);
+     if let Some(plan) = independent {
+         if let Some((obj, x)) = plan.incumbent
+@@ -3373,6 +3377,8 @@
+         }
+     };
+ 
++    let gated_root = !cutoff_ub.is_finite() && original.is_some_and(|(p, _)| trail::all_gates(p));
++
+     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
+     // returning `(LpSolution, Option<BasisState>, gmi_cuts, Option<farkas_y>)`!
+     let solve_node_lp = |cur_lp: &LinearProgram,
+@@ -3425,7 +3431,18 @@
+             && cur_lp.num_cons > 1_500
+             && cur_lp.num_cons <= 80_000
+             && cur_lp.num_vars <= 200_000
+-            && let Some(mut ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
++            && let Some(mut ipm_sol) = solve_ipm(
++                cur_lp,
++                Some(lx),
++                Some(ux),
++                1e-6,
++                if gated_root && want_gmi && wy.is_none() {
++                    64
++                } else {
++                    45
++                },
++                dl,
++            )
+             && history.finished(&mut ipm_sol)
+         {
+             if matches!(ipm_sol.status, LpStatus::Optimal)
+@@ -3481,7 +3498,9 @@
+         if d <= now {
+             now
+         } else {
+-            now + if lp.num_cons > 2 * n
++            now + if gated_root {
++                d.duration_since(now) * 2 / 5
++            } else if lp.num_cons > 2 * n
+                 && n >= 5000
+                 && lp.row_val.len() >= 100_000
+                 && d.duration_since(now).as_secs() >= 4
+--- a/src/search/mip/exchange.rs
++++ b/src/search/mip/exchange.rs
+@@ -288,3 +288,89 @@
+         }
+     }
+ }
++
++// Maintain the change in total integer violation for each binary flip.
++// Only crossing the boundary of a unit-coefficient row changes the
++// marginal costs of the other flips on that row.
++pub(super) fn walk(p: &LinearProgram, deadline: Option<Instant>) -> Option<Vec<f64>> {
++    if p.num_vars == 0
++        || p.num_vars > 2000
++        || p.row_val.len() > 500000
++        || !p.is_int.iter().all(|&i| i)
++        || p.lx.iter().any(|&v| v != 0.)
++        || p.ux.iter().any(|&v| v != 1.)
++        || p.c.iter().any(|&c| c >= 0. || c != p.c[0])
++        || p.lc.iter().any(|&l| l != f64::NEG_INFINITY)
++        || p.uc.iter().any(|&u| u < 0. || u.fract() != 0.)
++        || p.row_val.iter().any(|&a| a.abs() != 1.)
++    {
++        return None;
++    }
++    let now = Instant::now();
++    let limit = std::time::Duration::from_millis(100);
++    let end = now
++        + deadline.map_or(limit, |d| {
++            (d.saturating_duration_since(now) / 20).min(limit)
++        });
++    if now >= end {
++        return None;
++    }
++    let n = p.num_vars;
++    let mut x = vec![0.0_f64; n];
++    let mut r = vec![0.; p.num_cons];
++    p.mul_a(&x, &mut r);
++    let mut delta = vec![0i32; n];
++    let mut total = 0.;
++    for (i, v) in r.iter_mut().enumerate() {
++        *v -= p.uc[i];
++        total += v.max(0.);
++        for k in p.row_ptr[i]..p.row_ptr[i + 1] {
++            let j = p.col_idx[k];
++            let dx = p.row_val[k] * (1. - 2. * x[j]);
++            delta[j] += ((*v + dx).max(0.) - v.max(0.)) as i32;
++        }
++    }
++    let mut best = None;
++    let mut age = vec![0; n];
++    let mut improving = true;
++    for step in 1..=30000 {
++        if step % 16 == 1 && Instant::now() >= end {
++            break;
++        }
++        if improving && total == 0. && step > 1 {
++            best = Some(x.clone());
++        }
++        let old = if improving { 0. } else { 1. };
++        let Some(j) = (0..n)
++            .filter(|&j| x[j] == old)
++            .min_by_key(|&j| (age[j] != 0 && age[j] + 7 >= step, delta[j], age[j]))
++        else {
++            break;
++        };
++        total += delta[j] as f64;
++        age[j] = step;
++        let d = 1. - 2. * x[j];
++        x[j] = 1. - x[j];
++        delta[j] = -delta[j];
++        for k in p.col_ptr[j]..p.col_ptr[j + 1] {
++            let i = p.row_idx[k];
++            let before = r[i];
++            let after = before + d * p.col_val[k];
++            r[i] = after;
++            if before != 0. && after != 0. {
++                continue;
++            }
++            for q in p.row_ptr[i]..p.row_ptr[i + 1] {
++                let v = p.col_idx[q];
++                if v == j {
++                    continue;
++                }
++                let a = p.row_val[q] * (1. - 2. * x[v]);
++                delta[v] += ((after + a).max(0.) - after.max(0.) - (before + a).max(0.)
++                    + before.max(0.)) as i32;
++            }
++        }
++        improving = !improving || total == 0.;
++    }
++    best.filter(|x| eval_primal(p, x).0 <= 1e-7)
++}
+--- a/src/search/mip/trail.rs
++++ b/src/search/mip/trail.rs
+@@ -357,6 +357,42 @@
+     best
+ }
+ 
++fn gate(p: &LinearProgram, j: usize) -> Option<(usize, usize)> {
++    if p.lx[j] != 0. || p.ux[j] != 1. || p.col_ptr[j + 1] - p.col_ptr[j] != 2 {
++        return None;
++    }
++    let mut sides = [None; 2];
++    for k in p.col_ptr[j]..p.col_ptr[j + 1] {
++        let i = p.row_idx[k];
++        if p.row_ptr[i + 1] - p.row_ptr[i] != 2 {
++            continue;
++        }
++        let a = p.col_val[k];
++        if p.uc[i] != a.max(0.) {
++            continue;
++        }
++        let t = p.row_ptr[i] + usize::from(p.col_idx[p.row_ptr[i]] == j);
++        let v = p.col_idx[t];
++        if p.row_val[t] > 0. && p.lx[v] == 0. && !p.is_int[v] {
++            sides[usize::from(a > 0.)] = Some(v);
++        }
++    }
++    match sides {
++        [Some(v), Some(w)] if v != w => Some((v, w)),
++        _ => None,
++    }
++}
++
++/// When every discrete choice is a zero-cost switch, an accurate
++/// relaxation may supply the entire discrete assignment in one pass.
++pub(super) fn all_gates(p: &LinearProgram) -> bool {
++    p.is_int.contains(&true)
++        && p.is_int
++            .iter()
++            .enumerate()
++            .all(|(j, &integer)| !integer || (p.c[j] == 0. && gate(p, j).is_some()))
++}
++
+ /// Complementary gates v <= M b, w <= N (1-b) admit a common-mode
+ /// cancellation when v and w have opposite columns in the other rows.
+ /// The difference determines the active gate. Other rows can break this
+@@ -372,28 +408,7 @@
+             continue;
+         }
+         x[j] = guide[j].round();
+-        if p.lx[j] != 0. || p.ux[j] != 1. || p.col_ptr[j + 1] - p.col_ptr[j] != 2 {
+-            continue;
+-        }
+-        let mut sides = [None; 2];
+-        for k in p.col_ptr[j]..p.col_ptr[j + 1] {
+-            let i = p.row_idx[k];
+-            if p.row_ptr[i + 1] - p.row_ptr[i] != 2 {
+-                continue;
+-            }
+-            let a = p.col_val[k];
+-            if p.uc[i] != a.max(0.) {
+-                continue;
+-            }
+-            let t = p.row_ptr[i] + usize::from(p.col_idx[p.row_ptr[i]] == j);
+-            let v = p.col_idx[t];
+-            if p.row_val[t] > 0. && p.lx[v] == 0. && !p.is_int[v] {
+-                sides[usize::from(a > 0.)] = Some(v);
+-            }
+-        }
+-        if let [Some(v), Some(w)] = sides
+-            && v != w
+-        {
++        if let Some((v, w)) = gate(p, j) {
+             let net = x[v] - x[w];
+             x[v] = net.max(0.);
+             x[w] = (-net).max(0.);
+--- a/src/search/mip/oracles.rs
++++ b/src/search/mip/oracles.rs
+@@ -2417,3 +2417,32 @@
+     assert_eq!(branch.unwrap().1, 20.);
+     assert_eq!(extra.unwrap().1, 0.);
+ }
++
++#[test]
++fn cardinality_walk_accepts_only_checked_improvements() {
++    let mut p = LinearProgram::from_triplets(
++        3,
++        2,
++        0.,
++        vec![-1.; 3],
++        vec![0.; 3],
++        vec![1.; 3],
++        vec![-INF; 2],
++        vec![1., 2.],
++        vec![true; 3],
++        vec![],
++        vec![
++            (0, 0, 1.),
++            (0, 1, 1.),
++            (0, 2, -1.),
++            (1, 0, 1.),
++            (1, 1, 1.),
++            (1, 2, 1.),
++        ],
++    );
++    assert!(exchange::walk(&p, Some(Instant::now())).is_none());
++    let x = exchange::walk(&p, None).unwrap();
++    assert_eq!(eval_primal(&p, &x), (0., -2.));
++    p.c[0] = -2.;
++    assert!(exchange::walk(&p, None).is_none());
++}

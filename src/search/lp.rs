@@ -55,6 +55,88 @@ pub struct LpSolution {
     pub iterations: usize,
 }
 
+/// Checkpoints are local to one matrix, objective and node box. A maximum
+/// survives interrupted factorization, but is never used with another
+/// iterate's reduced costs. Only the original model can certify a price.
+pub(super) struct DualRecord<'a> {
+    lp: &'a LinearProgram,
+    lx: &'a [f64],
+    ux: &'a [f64],
+    best: f64,
+    prices: Vec<f64>,
+    scratch: Vec<f64>,
+}
+
+impl<'a> DualRecord<'a> {
+    pub fn new(lp: &'a LinearProgram, lx: &'a [f64], ux: &'a [f64]) -> Self {
+        Self {
+            lp,
+            lx,
+            ux,
+            best: f64::NEG_INFINITY,
+            prices: vec![],
+            scratch: vec![],
+        }
+    }
+
+    pub fn observe(&mut self, y: &[f64], scale: Option<&[f64]>) {
+        if y.len() != self.lp.num_cons || scale.is_some_and(|v| v.len() != y.len()) {
+            return;
+        }
+        self.scratch.clear();
+        for (i, &yi) in y.iter().enumerate() {
+            let v = scale.map_or(yi, |s| yi / s[i]);
+            if !v.is_finite() {
+                return;
+            }
+            self.scratch
+                .push(clamp_dual(v, self.lp.lc[i], self.lp.uc[i]));
+        }
+        let mut value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
+        if value == f64::NEG_INFINITY {
+            // Outward rounding can straddle zero on an open column.
+            // Try one interior price and keep the actual witness with it.
+            for v in &mut self.scratch {
+                *v *= 1. - 1e-11;
+            }
+            value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
+        }
+        if value.is_finite() && value > self.best {
+            self.best = value;
+            std::mem::swap(&mut self.prices, &mut self.scratch);
+        }
+    }
+    pub fn retain(&self, terminal: f64) -> f64 {
+        if self.best > terminal && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            eprintln!("lp checkpoint terminal={terminal} retained={}", self.best);
+        }
+        self.best.max(terminal)
+    }
+    /// Numerical breakdown invalidates the basis, primal and cuts. Preserve
+    /// only independently repriced evidence for the next LP method.
+    pub fn interrupted(self, iterations: usize) -> Option<LpSolution> {
+        if !self.best.is_finite() {
+            return None;
+        }
+        Some(LpSolution {
+            status: LpStatus::IterationLimit,
+            x: self
+                .lx
+                .iter()
+                .zip(self.ux)
+                .map(|(&l, &u)| 0f64.max(l).min(u))
+                .collect(),
+            y: self.prices,
+            primal_obj: f64::INFINITY,
+            dual_obj: self.best,
+            safe_dual_bound: self.best,
+            primal_res: f64::INFINITY,
+            dual_res: f64::INFINITY,
+            iterations,
+        })
+    }
+}
+
 pub type LinearRow = (Vec<(usize, f64)>, f64, f64);
 
 /// Enclose a sum from below without a heuristic error margin. TwoSum
@@ -577,6 +659,9 @@ impl LinearProgram {
         let mut row_norm = vec![0.0f64; m];
         let mut col_norm = vec![0.0f64; n];
         for _ in 0..10 {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
             row_norm.fill(0.0);
             col_norm.fill(0.0);
             for i in 0..m {
@@ -671,6 +756,9 @@ impl LinearProgram {
                 }
             }
             for _ in 0..20 {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    break;
+                }
                 for (i, ui) in u.iter_mut().enumerate().take(m) {
                     let mut acc = 0.0;
                     for k in self.row_ptr[i]..self.row_ptr[i + 1] {
@@ -761,7 +849,20 @@ impl LinearProgram {
         let mut orig_x = vec![0.0; n];
         let mut orig_y = vec![0.0; m];
         let mut best_y = vec![0.0; m];
+        // Keep the first priced iterate on a tie with the box. Its
+        // multipliers can still guide a subsequent coordinate sweep.
         let mut best_safe_dual = f64::NEG_INFINITY;
+        if let Some((wx, wy)) = warm
+            && wx.len() == n
+            && wy.len() == m
+            && wy.iter().all(|v| v.is_finite())
+        {
+            let initial = self.safe_dual_bound_raw(wy, lx, ux);
+            if initial.is_finite() && initial > self.zero_dual_bound(lx, ux) {
+                best_safe_dual = initial;
+                best_y.copy_from_slice(wy);
+            }
+        }
         let mut best_x = vec![0.0; n];
         let mut best_pres = f64::INFINITY;
         let mut best_pobj = f64::INFINITY;
@@ -875,12 +976,29 @@ impl LinearProgram {
         let reflection = 0.8;
         let mut x_bar = vec![0.0; n];
 
+        let poll_interval = (500_000 / self.row_val.len().max(1)).clamp(1, 32);
         for iter in 1..=max_iters {
             iters_done = iter;
-            if iter & 127 == 0
+            // A fixed 128-step batch can exceed a short deadline on
+            // large sparse matrices. Bound the work between clock reads.
+            if (iter == 1 || iter.is_multiple_of(poll_interval))
                 && let Some(dl) = deadline
                 && Instant::now() >= dl
             {
+                // The clock and KKT tests run on different periods. Check both
+                // live iterates before abandoning the last partial epoch.
+                for live in [&y, &y_avg] {
+                    for i in 0..m {
+                        orig_y[i] = clamp_dual(live[i] / dr[i], self.lc[i], self.uc[i]);
+                    }
+                    let bound = self.safe_dual_bound(&orig_y, lx, ux);
+                    if bound.is_finite() {
+                        // An interrupted epoch contributes a scalar only.
+                        // Keep the last full KKT checkpoint as the starting
+                        // price for crossover and coordinate refinement.
+                        best_safe_dual = best_safe_dual.max(bound);
+                    }
+                }
                 status = LpStatus::TimeLimit;
                 break;
             }
@@ -1161,6 +1279,9 @@ impl LinearProgram {
             }
         }
 
+        if best_safe_dual == f64::NEG_INFINITY {
+            best_safe_dual = self.zero_dual_bound(lx, ux);
+        }
         LpSolution {
             status,
             x: best_x,

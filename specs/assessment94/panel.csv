@@ -1,0 +1,13 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+opt1217,769,64,1542,–,easy,-16.0000000000001,0
+gsvm2rl3,241,180,4020,supportvectormachine,easy,0.33652753,0
+haprp,1828,1048,3628,–,easy,3673280.6808,0
+dale-cta,37951,20097,105440,cta,easy,0,1
+drayage-25-27,11090,4630,41550,drayage,easy,102183.505325,1
+ab51-40-100,12675,11893,72745,ab,easy,-10420305975,1
+sp97ic,12497,1033,316629,sp9,easy,427684487.68,1
+neos-827015,79347,7688,166239,neos-pseudoapplication-95,easy,2.31958979,1
+piperout-d27,13104,17470,224457,piperout,easy,8124,1
+proteindesign121pgb11p9,132672,254,524690,proteindesign,easy,1209,1
+map14860-20,164547,328818,549920,map,easy,-922,1
+satellites4-25,95637,51712,821192,satellites,hard,-25,1

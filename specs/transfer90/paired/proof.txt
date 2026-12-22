@@ -1,0 +1,20 @@
+rentacar 18 LP leaves lower 30231092.037381977 covers 3 of 3
+dg012142 1 LP leaves lower 757818.3587731164 covers 3 of 3
+loopha13 1 LP leaves lower 6.27541730445906 covers 3 of 3
+Test3 1 LP leaves lower 2669532.58906751 covers 0 of 3
+blend2 1 LP leaves lower 6.89537757175793 covers 0 of 3
+nsrand-ipx 1 LP leaves lower 48879.99999999866 covers 3 of 3
+ger50_17_trans fixed point lower 6850.628623323859 covers 3 of 3
+dolom1 1 LP leaves lower 6556066.068315238 covers 3 of 3
+ab69-40-100 1 LP leaves lower -11558979156.0 covers 3 of 3
+biella1 1 LP leaves lower 3060037.4307631054 covers 3 of 3
+maxgasflow gates lower -53404233.9003616 covers 3 of 3
+shiftreg2-7 1 LP leaves lower 206.73209031766297 covers 3 of 3
+gt2 1 LP leaves lower 13461.0 covers 0 of 3
+30_70_45_05_100 no independent certificate for 3 bounds
+l2p12 1 LP leaves lower 2.0 covers 3 of 3
+neos-4760493-puerua 1 LP leaves lower 1908.2426333249796 covers 3 of 3
+tanglegram4 1 LP leaves lower 0.0 covers 0 of 3
+vpphard2 1 LP leaves lower 0.0 covers 3 of 3
+ns1111636 no independent certificate for 3 bounds
+39 covered of 57 bounds in 57 calls

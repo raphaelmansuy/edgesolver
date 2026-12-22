@@ -1,0 +1,17 @@
+runs.csv new 24 pairs
+primal {'tie': 16, 'both missing': 6, 'loss': 1, 'win': 1}
+loss neos-4760493-puerua 0 36641.790106480315 36916.55298575706
+parent on time 9 error 0.875
+current on time 9 error 0.875
+dual {'win': 3, 'tie': 21}
+parent on time 12 error 0.621296
+current on time 12 error 0.587886
+runs.csv development 33 pairs
+primal {'only current': 3, 'win': 6, 'both missing': 3, 'tie': 19, 'loss': 2}
+loss Test3 1 2674716.063492581 2674797.1011683135
+loss blend2 1 7.598985 7.964074999999999
+dual {'win': 10, 'tie': 19, 'loss': 4}
+loss Test3 1 2672714.1234744485 2672402.853687982
+loss blend2 1 7.487503211901548 7.484293551797459
+loss Test3 2 2672669.0240060803 2672535.0593908424
+loss blend2 2 7.5333789821451695 7.508718557955684

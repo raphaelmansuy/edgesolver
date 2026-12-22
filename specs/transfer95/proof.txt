@@ -1,0 +1,3 @@
+opt1217 available 48 required to improve 49 integer points 12
+opt1217-rows available 48 required to improve 49 integer points 12
+opt1217-columns available 48 required to improve 49 integer points 12

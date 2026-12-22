@@ -1,0 +1,30 @@
+2 seconds
+edge within 110% driver wall
+late [('ger50_17_trans', 2.248921)] on-time points 5
+capped errors, late = missing 0.4083 0.3487
+highs within 110% driver wall
+late [('queens-30', 2.228399), ('ger50_17_trans', 2.207173)] on-time points 5
+capped errors, late = missing 0.4087 0.3694
+scip within 110% driver wall
+late [('queens-30', 2.249213), ('ger50_17_trans', 2.247226)] on-time points 3
+capped errors, late = missing 0.6408 0.3747
+Edge improves on both peers primal ['nh97_potential', 'ger50_17_trans']
+Edge improves on both peers dual ['nh97_potential', 'queens-30']
+5 seconds
+edge within 110% driver wall
+late [] on-time points 6
+capped errors, late = missing 0.3292 0.3485
+highs within 110% driver wall
+late [('queens-30', 7.791502), ('ger50_17_trans', 8.821933)] on-time points 6
+capped errors, late = missing 0.2777 0.3063
+scip within 110% driver wall
+late [] on-time points 6
+capped errors, late = missing 0.3674 0.2535
+Edge improves on both peers primal ['nh97_potential', 'ger50_17_trans']
+Edge improves on both peers dual ['nh97_potential']
+after rounding 37 violate at 1e-6 [('beavma', '2', 'edge'), ('beavma', '5', 'edge')]
+all integer patterns admit a feasible continuous completion
+largest LP wins [(0.4746355515694311, 'flugpl', 9.3958e-05, 0.00019795820116996765), (0.5063450036079135, 'mas74', 0.000497041, 0.0009816251695156097), (0.6125487171650995, 'mas76', 0.000547542, 0.0008938750252127647)]
+largest LP losses [(6.217626250163053, 'p200x1188c', 0.025344083, 0.00407616700977087), (10.351976459056518, 'neos-3083819-nubu', 0.248520333, 0.024007041938602924), (30.14677547509109, 'neos-1456979', 0.919171416, 0.030489875003695488)]
+historical shop W/T/L 216 26 0 mean, median % reduction 9.064 8.961 late 0 0
+historical route W/T/L 73 1 26 mean, median % reduction 0.132 0.413 late 73 3

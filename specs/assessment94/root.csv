@@ -1,0 +1,6 @@
+mode,status,primal,lower,iterations,cuts_applied,nodes
+HiGHS continuous,Optimal,,-20.021390374331553,177,,
+standard,optimal,-16.0,-16.0,1305,104,1
+no separation,nodelimit,-16.0,-20.0,869,0,1
+no presolve,nodelimit,-16.00000000000002,-16.963999181577357,4237,934,1
+neither,nodelimit,-16.0,-20.02139037433155,946,0,1

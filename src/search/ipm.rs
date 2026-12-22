@@ -38,6 +38,24 @@ pub fn solve_ipm(
         }
     }
 
+    // A column with k entries contributes k(k-1)/2 pairs before
+    // deduplication. Avoid a long non-interruptible sort/ordering when
+    // little time would remain for the first numerical factorization.
+    if m > 320
+        && let Some(end) = deadline
+    {
+        let pairs: usize = orig_lp
+            .col_ptr
+            .windows(2)
+            .map(|p| {
+                let k = p[1] - p[0];
+                k * k.saturating_sub(1) / 2
+            })
+            .sum();
+        if end.saturating_duration_since(Instant::now()).as_nanos() < pairs as u128 * 300 {
+            return None;
+        }
+    }
     // Ruiz equilibration handles 1e-6 .. 1e+8 badly scaled MIPLIB matrices cleanly!
     let eq = Equilibration::build(orig_lp, lx_orig, ux_orig);
     let lp = &eq.scaled_lp;
@@ -266,7 +284,23 @@ pub fn solve_ipm(
     let mut iters = 0usize;
     let mut status = LpStatus::IterationLimit;
 
+    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
+    let mut y_s = vec![0.; m];
+    let map_prices = |y: &[f64], y_s: &mut [f64]| {
+        for (i, &(r_lo, r_hi)) in orig_con_rows.iter().enumerate() {
+            y_s[i] = match (r_lo, r_hi) {
+                (Some(rl), Some(rh)) if rl == rh => y[rl],
+                (Some(rl), None) => y[rl].max(0.0),
+                (None, Some(rh)) => y[rh].min(0.0),
+                _ => 0.0,
+            };
+        }
+    };
     for iter in 1..=max_iters {
+        if iter > 1 {
+            map_prices(&y, &mut y_s);
+            record.observe(&y_s, Some(&eq.row_scale));
+        }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             status = LpStatus::TimeLimit;
             break;
@@ -584,16 +618,7 @@ pub fn solve_ipm(
             VarMap::Free { pos, neg } => z[pos] - z[neg],
         };
     }
-    let mut y_s = vec![0.0; m];
-    for (i, &(r_lo, r_hi)) in orig_con_rows.iter().enumerate() {
-        y_s[i] = match (r_lo, r_hi) {
-            (Some(rl), Some(rh)) if rl == rh => y[rl],
-            (Some(rl), None) => y[rl].max(0.0),
-            (None, Some(rh)) => y[rh].min(0.0),
-            _ => 0.0,
-        };
-    }
-
+    map_prices(&y, &mut y_s);
     let mut x_orig = eq.unscale_x(&x_s);
     let mut y_orig = eq.unscale_y(&y_s);
     for j in 0..n {
@@ -645,7 +670,7 @@ pub fn solve_ipm(
         y: y_orig,
         primal_obj,
         dual_obj: safe_dual,
-        safe_dual_bound: safe_dual,
+        safe_dual_bound: record.retain(safe_dual),
         primal_res,
         dual_res: 0.0,
         iterations: iters,

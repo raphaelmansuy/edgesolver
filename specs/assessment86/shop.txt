@@ -1,0 +1,19 @@
+independent-12x12 988 988
+cluster-12x12 1219 1245
+bottleneck-12x12 3310 3310
+flow-12x12 1321 1362
+independent-20x15 1424 1528
+cluster-20x15 1925 2003
+bottleneck-20x15 4873 4873
+flow-20x15 2118 2323
+independent-25x25 1948 2166
+cluster-25x25 3149 3461
+bottleneck-25x25 6220 6220
+flow-25x25 3263 3341
+independent-60x12 3222 3352
+cluster-60x12 4416 4461
+bottleneck-60x12 15460 15460
+flow-60x12 4059 4524
+Edge wins/ties/losses 11 5 0 mean/median reduction % 3.83 2.67
+edge optimal 6 over 1.1s 0
+cp optimal 5 over 1.1s 0

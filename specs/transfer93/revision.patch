@@ -1,0 +1,90 @@
+diff --git a/src/search/mip.rs b/src/search/mip.rs
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -3552,6 +3552,23 @@
+             )
+             && (history.finished(&mut sr.sol) || expired())
+         {
++            // An unfinished basis may be a poor rounding guide. For a
++            // small mixed root, buy three complete first-order checkpoints
++            // from the remaining primal budget. Retain the simplex bound.
++            if sr.sol.status == LpStatus::TimeLimit
++                && want_gmi
++                && wx.is_none()
++                && cur_lp.row_val.len() <= 20_000
++                && cur_lp.is_int.contains(&false)
++                && deadline.is_some_and(|d| {
++                    d.saturating_duration_since(Instant::now())
++                        > std::time::Duration::from_millis(80)
++                })
++            {
++                let end = Instant::now() + std::time::Duration::from_millis(30);
++                let guide = cur_lp.solve_rpdhg(Some(lx), Some(ux), None, 1e-5, 120, Some(end));
++                return (history.fallback(guide), None, vec![], None);
++            }
+             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+         }
+         // Primal Simplex with EXPAND fallback for cold-start degenerate LPs (e.g. set-partitioning roots)
+@@ -4975,7 +4992,13 @@
+             farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
+             dive_feedback: Option<(usize, f64)>,
+         }
+-        while !heap.is_empty() && nodes < max_nodes && deadline.is_none_or(|d| Instant::now() < d) {
++        // Leave time to join all workers and merge the remaining frontier.
++        while !heap.is_empty()
++            && nodes < max_nodes
++            && deadline.is_none_or(|d| {
++                d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(15)
++            })
++        {
+             let cur_ub = if best_viol <= 1e-7 {
+                 best_obj.min(cutoff_ub)
+             } else {
+@@ -5475,8 +5498,14 @@
+     }
+     fracs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+ 
+-    let can_sb =
+-        lp.num_cons <= 1_800 && basis.is_some() && deadline.is_none_or(|d| Instant::now() < d);
++    // Recheck before each direction. The time left before the first
++    // candidate cannot authorize a whole batch of factorizations.
++    let probe_time = || {
++        deadline.is_none_or(|d| {
++            d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(8)
++        })
++    };
++    let can_sb = lp.num_cons <= 1_800 && basis.is_some();
+     let tighten = |lb: f64| -> f64 {
+         if integer_obj && lb.is_finite() {
+             (lb - 1e-9).ceil()
+@@ -5552,7 +5581,7 @@
+             continue;
+         }
+         let v = v.clamp(lx[j], ux[j]);
+-        if can_sb && !pseudocosts.is_reliable(j) && probed < 4 {
++        if can_sb && !pseudocosts.is_reliable(j) && probed < 4 && probe_time() {
+             probed += 1;
+             let fl = v.floor();
+             let cl = (fl + 1.0).max(v.ceil());
+@@ -5560,6 +5589,9 @@
+                 continue;
+             }
+             let mut probe_lp = |tlx: &[f64], tux: &[f64]| -> f64 {
++                if !probe_time() {
++                    return node_lb;
++                }
+                 let sr = if lp.num_cons <= 128 {
+                     solve_dual_simplex(lp, Some(tlx), Some(tux), basis, 30, false, deadline)
+                 } else {
+diff --git a/src/search/simplex.rs b/src/search/simplex.rs
+--- a/src/search/simplex.rs
++++ b/src/search/simplex.rs
+@@ -328,7 +328,7 @@
+             prices(&cost_orig, &basis, &b_inv, &mut y);
+             record.observe(&y, None);
+         }
+-        if iter & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
++        if iter & 7 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+             lp_status = LpStatus::TimeLimit;
+             break;
+         }

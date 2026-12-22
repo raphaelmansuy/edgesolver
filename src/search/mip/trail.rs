@@ -32,6 +32,23 @@ impl<'a> Trail<'a> {
         }
     }
 
+    fn fixed(p: &'a LinearProgram, x: &[f64], end: Instant) -> Option<Self> {
+        if x.len() != p.num_vars {
+            return None;
+        }
+        let mut tr = Trail::new(p, &p.lx, &p.ux, end);
+        for (j, &v) in x.iter().enumerate() {
+            if p.is_int[j] {
+                let fixed = v.round();
+                if fixed < p.lx[j] || fixed > p.ux[j] {
+                    return None;
+                }
+                tr.l[j] = fixed;
+                tr.u[j] = fixed;
+            }
+        }
+        Some(tr)
+    }
     fn undo(&mut self, mark: usize) {
         for (j, l, u) in self.log.drain(mark..).rev() {
             self.l[j] = l;
@@ -87,12 +104,17 @@ impl<'a> Trail<'a> {
 
     fn finish(&self, guide: &[f64], iters: &mut u64) -> Option<Vec<f64>> {
         let p = self.p;
-        let mut x: Vec<_> = (0..p.num_vars)
+        let x: Vec<_> = (0..p.num_vars)
             .map(|j| guide[j].max(self.l[j]).min(self.u[j]))
             .collect();
         if eval_primal(p, &x).0 <= 1e-7 {
             return Some(x);
         }
+        self.recourse(iters)
+    }
+
+    fn recourse(&self, iters: &mut u64) -> Option<Vec<f64>> {
+        let p = self.p;
         if p.is_int.iter().all(|&b| b) || Instant::now() >= self.end {
             return None;
         }
@@ -105,16 +127,16 @@ impl<'a> Trail<'a> {
         let PresolveOutcome::Reduced(pre) = presolve(&reduced) else {
             return None;
         };
-        if pre.lp.num_vars == 0 {
-            x = pre.unreduce_x(&[]);
+        let x = if pre.lp.num_vars == 0 {
+            pre.unreduce_x(&[])
         } else {
             if Instant::now() >= self.end {
                 return None;
             }
             let sol = solve_relaxation_lp_4tier(&pre.lp, None, None, 3000, Some(self.end));
             *iters += sol.iterations as u64;
-            x = pre.unreduce_x(&sol.x);
-        }
+            pre.unreduce_x(&sol.x)
+        };
         (eval_primal(p, &x).0 <= 1e-7).then_some(x)
     }
 
@@ -327,12 +349,164 @@ pub(super) fn search(
             if best.as_ref().is_none_or(|&(_, v)| cost < v) {
                 best = Some((x, cost));
             }
+            // On a mixed model a tiny change of the guide near a threshold
+            // can switch expensive capacity on or off. Rescore alternate
+            // thresholds using the same propagation and recourse checks.
+            if pass == 0 && mixed && p.row_val.len() > 100_000 {
+                for threshold in [0.5, 0.125, 0.75, 0.375] {
+                    if Instant::now() >= end {
+                        break;
+                    }
+                    tr.undo(0);
+                    let order: Vec<_> = indices
+                        .iter()
+                        .map(|&j| (j, (guide[j].clamp(l[j], u[j]) - threshold).ceil()))
+                        .collect();
+                    if let Some(x) = tr.dive(guide, &order, iters) {
+                        let (_, cost) = eval_primal(p, &x);
+                        if best.as_ref().is_none_or(|&(_, v)| cost < v) {
+                            best = Some((x, cost));
+                        }
+                    }
+                }
+            }
             if !mixed || p.row_val.len() > 100_000 {
                 break;
             }
         }
     }
     best
+}
+
+pub(super) fn gate(p: &LinearProgram, j: usize) -> Option<(usize, usize)> {
+    if p.lx[j] != 0. || p.ux[j] != 1. || p.col_ptr[j + 1] - p.col_ptr[j] != 2 {
+        return None;
+    }
+    let mut sides = [None; 2];
+    for k in p.col_ptr[j]..p.col_ptr[j + 1] {
+        let i = p.row_idx[k];
+        if p.row_ptr[i + 1] - p.row_ptr[i] != 2 {
+            continue;
+        }
+        let a = p.col_val[k];
+        if p.uc[i] != a.max(0.) {
+            continue;
+        }
+        let t = p.row_ptr[i] + usize::from(p.col_idx[p.row_ptr[i]] == j);
+        let v = p.col_idx[t];
+        if p.row_val[t] > 0. && p.lx[v] == 0. && !p.is_int[v] {
+            sides[usize::from(a > 0.)] = Some(v);
+        }
+    }
+    match sides {
+        [Some(v), Some(w)] if v != w => Some((v, w)),
+        _ => None,
+    }
+}
+
+/// When every discrete choice is a zero-cost switch, an accurate
+/// relaxation may supply the entire discrete assignment in one pass.
+pub(super) fn all_gates(p: &LinearProgram) -> bool {
+    p.is_int.contains(&true)
+        && p.is_int
+            .iter()
+            .enumerate()
+            .all(|(j, &integer)| !integer || (p.c[j] == 0. && gate(p, j).is_some()))
+}
+
+/// Complementary gates v <= M b, w <= N (1-b) admit a common-mode
+/// cancellation when v and w have opposite columns in the other rows.
+/// The difference determines the active gate. Other rows can break this
+/// symmetry, so this is strictly a proposal, verified on the entire LP.
+pub(super) fn cancel(p: &LinearProgram, guide: &[f64]) -> Option<Vec<f64>> {
+    if !p.is_int.contains(&false) {
+        return None;
+    }
+    let mut x = guide.to_vec();
+    let mut pairs = 0;
+    for j in 0..p.num_vars {
+        if !p.is_int[j] {
+            continue;
+        }
+        x[j] = guide[j].round();
+        if let Some((v, w)) = gate(p, j) {
+            let net = x[v] - x[w];
+            x[v] = net.max(0.);
+            x[w] = (-net).max(0.);
+            x[j] = f64::from(net > 0.);
+            pairs += 1;
+        }
+    }
+    if pairs == 0 {
+        return None;
+    }
+    let (viol, cost) = eval_primal(p, &x);
+    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        eprintln!("mip cancellation pairs={pairs} viol={viol} cost={cost}");
+    }
+    (viol <= 1e-7).then_some(x)
+}
+
+/// Fix a feasible discrete pattern. Cancellation preserves differences,
+/// but the remaining continuous variables can have a better arrangement.
+pub(super) fn refit(
+    p: &LinearProgram,
+    x: &[f64],
+    deadline: Option<Instant>,
+    iters: &mut u64,
+) -> Option<Vec<f64>> {
+    let now = Instant::now();
+    let limit = Duration::from_millis(65);
+    let budget = deadline.map_or(limit, |d| {
+        (d.saturating_duration_since(now) / 16).min(limit)
+    });
+    if budget.is_zero() {
+        return None;
+    }
+    Trail::fixed(p, x, now + budget)?.recourse(iters)
+}
+
+/// An accepted integer residual can become a large row residual after
+/// literal rounding. Fix the discrete point and solve its continuous
+/// recourse with the same reconstruction and checks as a dive.
+pub(super) fn snap(p: &LinearProgram, r: &mut super::MipResult, deadline: Option<Instant>) {
+    if !matches!(r.status, super::Status::Feasible | super::Status::Optimal)
+        || !p.is_int.contains(&false)
+        || !p
+            .is_int
+            .iter()
+            .zip(&r.x)
+            .any(|(&int, &v)| int && v.fract() != 0.)
+    {
+        return;
+    }
+    let now = Instant::now();
+    let end = now + Duration::from_millis(30);
+    let end = deadline.map_or(end, |d| d.min(end));
+    if now >= end {
+        return;
+    }
+    let Some(tr) = Trail::fixed(p, &r.x, end) else {
+        return;
+    };
+    if let Some(x) = tr.finish(&r.x, &mut r.lp_iters) {
+        let (violation, cost) = eval_primal(p, &x);
+        if violation <= 1e-7
+            && cost.is_finite()
+            && cost >= r.dual_bound - 1e-7
+            && cost <= r.primal_obj + 1e-7 * r.primal_obj.abs().max(1.)
+            && p.is_int
+                .iter()
+                .zip(&x)
+                .all(|(&int, &v)| !int || v.fract() == 0.)
+        {
+            r.x = x;
+            r.primal_obj = cost;
+            r.violation = violation;
+            // The caller tests closure again using the unchanged bound.
+            r.status = super::Status::Feasible;
+        }
+    }
 }
 
 #[cfg(test)]

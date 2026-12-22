@@ -1,0 +1,73 @@
+diff --git a/src/search/mip.rs b/src/search/mip.rs
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -2614,7 +2614,7 @@
+         .map(|r| construction::Proposal {
+             point: (r.status == Status::Feasible).then_some(r.x),
+             bound: r.dual_bound,
+-            iters: 0,
++            iters: r.lp_iters,
+         })
+         .or_else(|| construction::propose(orig_lp, seed, deadline, &mut remaining));
+     let spent_before_tree = max_nodes - remaining;
+@@ -3920,7 +3920,10 @@
+             gmi_pool = next_gmi;
+             // Mid-Loop Lean Cut-Aging (SCIP/HiGHS discipline): every 4 rounds, drop slack
+             // non-binding cuts so the LP basis stays compact (15–48 active cuts, not 500)!
+-            if (_cut_round & 3) == 3
++            // A cold solve after deleting rows can cost more than all
++            // remaining warm pivots. Keep the bounded balance cut pool.
++            if !balance_root
++                && (_cut_round & 3) == 3
+                 && active_lp.num_cons > lp.num_cons + 48
+                 && let Some(kept_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+             {
+@@ -3967,7 +3970,8 @@
+         (active_lp, root_lp, root_basis, root_lb) = saved;
+     }
+     // Root Cut-Pool Cleanup (DRY helper): purge inactive non-binding root cuts before B&C!
+-    if active_lp.num_cons > lp.num_cons + 8
++    if !balance_root
++        && active_lp.num_cons > lp.num_cons + 8
+         && let Some(active_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+     {
+         let pruned_lp = lp.with_extra_rows(&active_cuts);
+diff --git a/src/search/mip/batches.rs b/src/search/mip/batches.rs
+--- a/src/search/mip/batches.rs
++++ b/src/search/mip/batches.rs
+@@ -51,6 +51,8 @@
+         if amounts.next().is_some() || p.c[amount] != 0. || p.lx[amount] != 0. {
+             continue;
+         }
++        // At most four terms of size 64 * 10^9. All sums are
++        // exact integers in binary64. Keep one lifting plan per value.
+         let mut levels = vec![(0., Vec::new())];
+         for t in range.filter(|&t| t != k) {
+             let j = p.col_idx[t];
+@@ -132,6 +134,8 @@
+             continue;
+         }
+         let row = p.row_ptr[r]..p.row_ptr[r + 1];
++        // Dropping a private singleton only relaxes the lower bound.
++        // Every lifted incumbent is checked against all original rows.
+         if row.len() == 1 && idx[p.col_idx[row.start]] == usize::MAX {
+             continue;
+         }
+@@ -175,6 +179,8 @@
+     // Every objective term is nonnegative. Positive floating point bit
+     // patterns sort exactly like their values, including the zero root.
+     let mut queue = BinaryHeap::from([Reverse((0u64, ranges))]);
++    // Retain every terminal lower bound, including nodes where
++    // a numerical failure prevents further branching or lifting.
+     let mut closed = f64::INFINITY;
+     while result.nodes < limit.min(60000) && end.is_none_or(|d| Instant::now() < d) {
+         let Some(Reverse((bits, domain))) = queue.pop() else {
+@@ -262,7 +268,7 @@
+             let x = sr.sol.x[i];
+             let a = g.levels[l as usize].0;
+             let b = g.levels[u as usize].0;
+-            if x <= a + 1e-8 || x >= b - 1e-8 {
++            if !x.is_finite() || x <= a + 1e-8 || x >= b - 1e-8 {
+                 continue;
+             }
+             let mid = if l == 0 {

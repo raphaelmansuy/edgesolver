@@ -5,7 +5,9 @@
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
 mod activation;
+mod batches;
 mod capacity;
+mod cardinality;
 mod columns;
 mod common_resource;
 mod conflict_price;
@@ -18,9 +20,10 @@ mod disjunction;
 mod dispatch;
 mod dual_sweep;
 mod relaxation;
-use relaxation::History;
+pub(super) use relaxation::History;
 mod exchange;
 mod flow_mir;
+mod gate_bound;
 mod groups;
 mod incidence;
 mod inventory;
@@ -37,6 +40,7 @@ mod packing;
 mod parity;
 mod periodic;
 mod polar;
+mod prerequisites;
 mod recourse;
 mod repeated_weights;
 mod runs;
@@ -44,9 +48,11 @@ mod service;
 mod swaps;
 mod terminal_tree;
 mod trail;
+mod triangles;
+mod work;
 use super::{
     clauses::WatchedClauseDb,
-    crossover::ipm_crossover_to_basis,
+    crossover,
     cuts::{
         filter_cuts, separate_aggregated_cmir_cuts, separate_clique_cuts, separate_cmir_cuts,
         separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
@@ -56,7 +62,7 @@ use super::{
     ipm::solve_ipm,
     lp::{LinearProgram, LinearRow, LpStatus},
     policy::BanditSelector,
-    presolve::{Equilibration, PresolveOutcome, presolve},
+    presolve::{Equilibration, PresolveOutcome, PresolvedMip, presolve},
     simplex::{BasisState, solve_dual_simplex},
     sparse_simplex::{
         solve_sparse_dual_simplex, solve_sparse_dual_simplex_cached, solve_sparse_primal_simplex,
@@ -2503,7 +2509,7 @@ pub(crate) fn solve_profiled(
     deadline: Option<Instant>,
     max_nodes: u64,
 ) -> (MipResult, &'static str) {
-    if max_nodes == 0 {
+    if max_nodes == 0 || deadline.is_some_and(|d| Instant::now() >= d) {
         return (
             MipResult::unknown(orig_lp.num_vars),
             default_method(orig_lp),
@@ -2544,8 +2550,11 @@ pub(crate) fn solve_profiled(
     // point or bound. Debit every completed design against the caller's limit.
     let now = Instant::now();
     let until = deadline.map(|d| now + d.saturating_duration_since(now) * 2 / 3);
-    let special = construction::circuit::solve(orig_lp, until, remaining)
-        .map(|r| (r, "budgeted-circuit"))
+    let special = batches::solve(orig_lp, until, remaining)
+        .map(|r| (r, "batch-projection"))
+        .or_else(|| {
+            construction::circuit::solve(orig_lp, until, remaining).map(|r| (r, "budgeted-circuit"))
+        })
         .or_else(|| {
             construction::ternary::solve(orig_lp, until, remaining).map(|r| (r, "signed-products"))
         })
@@ -2602,11 +2611,12 @@ pub(crate) fn solve_profiled(
         result.nodes = spent_before_tree;
         return (result, "lot-calendar");
     }
+    let location = service::location::propose(orig_lp, deadline);
     let proposal = channel
         .map(|r| construction::Proposal {
             point: (r.status == Status::Feasible).then_some(r.x),
             bound: r.dual_bound,
-            iters: 0,
+            iters: r.lp_iters,
         })
         .or_else(|| construction::propose(orig_lp, seed, deadline, &mut remaining));
     let spent_before_tree = max_nodes - remaining;
@@ -2686,7 +2696,26 @@ pub(crate) fn solve_profiled(
         Refinement::Pricing(_) => activation::Pricing::reserve(max_nodes),
         _ => 0,
     };
-    let search_deadline = deadline.map(|d| refinement.search_deadline(d));
+    let packed = prerequisites::construct(orig_lp, deadline);
+    let cardinality_point = exchange::walk(orig_lp, deadline);
+    let gate_bound = gate_bound::bound(orig_lp, deadline);
+    let cone_bound = dual_sweep::cone_bound(orig_lp, deadline);
+    // Leave room for a bounded original-space repair after reconstruction.
+    let repair = exchange::has_recourse(orig_lp);
+    let search_deadline = deadline.map(|d| {
+        let end = refinement.search_deadline(d);
+        if repair {
+            end - (end.saturating_duration_since(Instant::now()) / 32)
+                .min(std::time::Duration::from_millis(55))
+        } else {
+            end
+        }
+    });
+    let have_plan = orig_lp.num_vars >= 5000
+        && proposal
+            .as_ref()
+            .and_then(|p| p.point.as_deref())
+            .is_some_and(|x| eval_primal(orig_lp, x).0 <= 1e-7);
     let mut result = solve_mip_with_ub(
         orig_lp,
         integer_obj,
@@ -2695,6 +2724,7 @@ pub(crate) fn solve_profiled(
         max_nodes - spent - reserved,
         f64::INFINITY,
         12,
+        have_plan,
     );
     if let Some(candidate) = local {
         if global_refinement && matches!(result.status, Status::Unknown | Status::Feasible) {
@@ -2712,7 +2742,11 @@ pub(crate) fn solve_profiled(
             result.x = candidate.x;
         }
     }
-    for candidate in proposal.into_iter().chain(priced_columns.map(|(p, _)| p)) {
+    for candidate in proposal
+        .into_iter()
+        .chain(location)
+        .chain(priced_columns.map(|(p, _)| p))
+    {
         if let Some(x) = candidate.point {
             result.offer(orig_lp, x);
         }
@@ -2724,6 +2758,8 @@ pub(crate) fn solve_profiled(
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
     for lb in packing_bound
         .into_iter()
+        .chain(cone_bound)
+        .chain(gate_bound)
         .chain(conflict_bound)
         .chain(service_bound)
     {
@@ -2742,7 +2778,16 @@ pub(crate) fn solve_profiled(
         result.retain_bound(lb);
     }
     result.nodes += spent_before_tree;
+    for x in cardinality_point.into_iter().chain(packed) {
+        result.offer(orig_lp, x);
+    }
     exchange::sweep(orig_lp, &mut result);
+    if repair
+        && result.status == Status::Feasible
+        && let Some((x, _)) = exchange::continuous(orig_lp, &result.x, result.primal_obj, deadline)
+    {
+        result.offer(orig_lp, x);
+    }
     if let Some(plan) = independent {
         if let Some((obj, x)) = plan.incumbent
             && (obj < result.primal_obj
@@ -2760,6 +2805,7 @@ pub(crate) fn solve_profiled(
         }
         return (result, "lot-relaxation-mip");
     }
+    trail::snap(orig_lp, &mut result, deadline);
     // Apply a scaled reporting tolerance only to the final original
     // model. Keep the actual dual bound, including any residual gap.
     if result.status == Status::Feasible && result.dual_bound.is_finite() {
@@ -3008,12 +3054,13 @@ fn polish_continuous(
     }
     if lp.num_cons <= 10_000
         && lp.row_val.len() <= 160_000
-        && let Some(cr) = ipm_crossover_to_basis(lp, Some(lx), Some(ux), sol, false, deadline)
-        && cr.sol.status == LpStatus::Optimal
-        && eval_primal(lp, &cr.sol.x).0 <= 1e-7
+        && let Some(cr) = crossover::attempt(lp, Some(lx), Some(ux), sol, false, deadline)
     {
-        *sol = History::after(sol).fallback(cr.sol);
-        return;
+        let accept = cr.sol.status == LpStatus::Optimal && eval_primal(lp, &cr.sol.x).0 <= 1e-7;
+        History::merge(sol, cr.sol, accept);
+        if accept {
+            return;
+        }
     }
     let mut x = sol.x.clone();
     for (j, v) in x.iter_mut().enumerate() {
@@ -3066,6 +3113,7 @@ fn polish_continuous(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn solve_mip_with_ub(
     orig_lp: &LinearProgram,
     integer_obj: bool,
@@ -3074,8 +3122,12 @@ fn solve_mip_with_ub(
     max_nodes: u64,
     cutoff_ub: f64,
     restarts_left: u8,
+    have_plan: bool,
 ) -> MipResult {
     let orig_n = orig_lp.num_vars;
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return MipResult::unknown(orig_n);
+    }
     // 0. Industrial Presolve (empty/singleton/redundant rows, FBBT, Big-M shrinking,
     //    fixed-var substitution, dual dominance fixing, binary clique extraction).
     let pre = match presolve(orig_lp) {
@@ -3134,10 +3186,21 @@ fn solve_mip_with_ub(
         };
     }
 
-    let lp_with_sym = if pre.sym_cuts.is_empty() {
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        let mut result = MipResult::unknown(orig_n);
+        result.retain_bound(pre.lp.safe_dual_bound(
+            &vec![0.; pre.lp.num_cons],
+            &pre.lp.lx,
+            &pre.lp.ux,
+        ));
+        return result;
+    }
+    let mut extra = pre.sym_cuts.clone();
+    extra.extend(triangles::cuts(&pre.lp, deadline));
+    let lp_with_sym = if extra.is_empty() {
         pre.lp.clone()
     } else {
-        pre.lp.with_extra_rows(&pre.sym_cuts)
+        pre.lp.with_extra_rows(&extra)
     };
     let mut res = solve_mip_core(
         &lp_with_sym,
@@ -3149,7 +3212,7 @@ fn solve_mip_with_ub(
         true,
         cutoff_ub,
         restarts_left,
-        Some((orig_lp, &pre.new_to_orig)),
+        Some((orig_lp, &pre, have_plan)),
     );
     let x_orig = pre.unreduce_x(&res.x);
     let (viol_orig, obj_orig) = eval_primal(orig_lp, &x_orig);
@@ -3183,9 +3246,10 @@ fn solve_mip_core(
     allow_rins: bool,
     cutoff_ub: f64,
     restarts_left: u8,
-    original: Option<(&LinearProgram, &[usize])>,
+    original: Option<(&LinearProgram, &PresolvedMip, bool)>,
 ) -> MipResult {
     let mut kernel = None;
+    let mut independent_lb = f64::NEG_INFINITY;
     let mut result = solve_tree(
         lp,
         cliques,
@@ -3197,6 +3261,7 @@ fn solve_mip_core(
         cutoff_ub,
         restarts_left,
         &mut kernel,
+        &mut independent_lb,
         original,
     );
     if let Some(k) = kernel {
@@ -3207,6 +3272,12 @@ fn solve_mip_core(
             result.offer(lp, k.x);
             result.retain_bound(k.dual_bound);
         }
+    }
+    // Early tree exits, including reduced-cost restarts, must not
+    // discard an independent root certificate. Never feed its scalar
+    // back into reduced-cost fixing with a different price vector.
+    if matches!(result.status, Status::Unknown | Status::Feasible) {
+        result.retain_bound(independent_lb);
     }
     result
 }
@@ -3223,7 +3294,8 @@ fn solve_tree(
     cutoff_ub: f64,
     restarts_left: u8,
     kernel: &mut Option<MipResult>,
-    original: Option<(&LinearProgram, &[usize])>,
+    independent_lb: &mut f64,
+    original: Option<(&LinearProgram, &PresolvedMip, bool)>,
 ) -> MipResult {
     let n = lp.num_vars;
     let has_int = lp.is_int.iter().any(|&b| b);
@@ -3361,6 +3433,21 @@ fn solve_tree(
         }
     };
 
+    // When the continuous block dominates, the root basis also provides
+    // a cheap fixed-integer completion. Keep it alive until that trial.
+    let few_integers = !cutoff_ub.is_finite()
+        && original.is_some()
+        && lp.num_cons > 128
+        && lp.num_cons <= 4000
+        && n <= 8000
+        && lp.is_int.iter().filter(|&&b| b).count() * 16 <= n;
+    let gated_root =
+        !cutoff_ub.is_finite() && original.is_some_and(|(p, _, _)| trail::all_gates(p));
+
+    let thin_integer = lp.num_cons <= 10_000
+        && lp.row_val.len() <= 3 * lp.num_cons
+        && lp.is_int.iter().all(|&b| b)
+        && lp.row_val.iter().all(|&v| v == 1.);
     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
     // returning `(LpSolution, Option<BasisState>, gmi_cuts, Option<farkas_y>)`!
     let solve_node_lp = |cur_lp: &LinearProgram,
@@ -3380,6 +3467,7 @@ fn solve_tree(
         Option<Vec<f64>>,
     ) {
         let mut history = History::default();
+        let expired = || dl.is_some_and(|d| Instant::now() >= d);
         let dense_nnz_cap = if cur_lp.num_cons <= 64 {
             150_000
         } else {
@@ -3389,7 +3477,7 @@ fn solve_tree(
             && cur_lp.row_val.len() <= dense_nnz_cap
             && let Some(mut sr) =
                 solve_dual_simplex(cur_lp, Some(lx), Some(ux), wb, 10_000, want_gmi, dl)
-            && history.finished(&mut sr.sol)
+            && (history.finished(&mut sr.sol) || expired())
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
@@ -3410,18 +3498,39 @@ fn solve_tree(
         // + Sparse BTRAN GMI cuts for O(1)-pivot child warm-starts in deep MILP trees!
         if wb.is_none()
             && wx.is_none()
+            && !thin_integer
             && cur_lp.num_cons > 1_500
+            // A sparse basis is cheaper than normal equations on thin
+            // matrices with open columns. Preserve time for dual pivots.
+            && !(cur_lp.num_cons <= 6_000 && cur_lp.row_val.len() <= 120_000
+                && cur_lp.row_val.len() <= 8 * cur_lp.num_vars
+                && cur_lp.ux.contains(&f64::INFINITY))
             && cur_lp.num_cons <= 80_000
             && cur_lp.num_vars <= 200_000
-            && let Some(mut ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
-            && history.finished(&mut ipm_sol)
+            && let Some(mut ipm_sol) = solve_ipm(
+                cur_lp,
+                Some(lx),
+                Some(ux),
+                1e-6,
+                if gated_root && want_gmi && wy.is_none() {
+                    64
+                } else {
+                    45
+                },
+                dl,
+            )
+            && (history.finished(&mut ipm_sol) || expired())
         {
             if matches!(ipm_sol.status, LpStatus::Optimal)
                 && cur_lp.num_cons <= 10_000
                 && cur_lp.row_val.len() <= 160_000
                 && let Some(mut cr) =
-                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
+                    crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
             {
+                if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
+                    History::merge(&mut ipm_sol, cr.sol, false);
+                    return (ipm_sol, None, vec![], None);
+                }
                 cr.sol = History::after(&ipm_sol).fallback(cr.sol);
                 return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
             }
@@ -3430,7 +3539,7 @@ fn solve_tree(
         // If dense simplex already failed on `wb` (m <= 128), pass `None` to sparse simplex so a singular
         // warm basis never cascades into cold rPDHG!
         let sparse_wb = if cur_lp.num_cons <= 128 { None } else { wb };
-        if cur_lp.num_cons <= 6_000
+        if (cur_lp.num_cons <= 6_000 || thin_integer)
             && cur_lp.row_val.len() <= 120_000
             && let Some(mut sr) = solve_sparse_dual_simplex_cached(
                 cur_lp,
@@ -3442,8 +3551,25 @@ fn solve_tree(
                 want_gmi,
                 dl,
             )
-            && history.finished(&mut sr.sol)
+            && (history.finished(&mut sr.sol) || expired())
         {
+            // An unfinished basis may be a poor rounding guide. For a
+            // small mixed root, buy three complete first-order checkpoints
+            // from the remaining primal budget. Retain the simplex bound.
+            if sr.sol.status == LpStatus::TimeLimit
+                && want_gmi
+                && wx.is_none()
+                && cur_lp.row_val.len() <= 20_000
+                && cur_lp.is_int.contains(&false)
+                && deadline.is_some_and(|d| {
+                    d.saturating_duration_since(Instant::now())
+                        > std::time::Duration::from_millis(80)
+                })
+            {
+                let end = Instant::now() + std::time::Duration::from_millis(30);
+                let guide = cur_lp.solve_rpdhg(Some(lx), Some(ux), None, 1e-5, 120, Some(end));
+                return (history.fallback(guide), None, vec![], None);
+            }
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
         // Primal Simplex with EXPAND fallback for cold-start degenerate LPs (e.g. set-partitioning roots)
@@ -3453,7 +3579,7 @@ fn solve_tree(
             && cur_lp.row_val.len() <= 80_000
             && let Some(mut sr) =
                 solve_sparse_primal_simplex(cur_lp, Some(lx), Some(ux), None, 8_000, want_gmi, dl)
-            && history.finished(&mut sr.sol)
+            && (history.finished(&mut sr.sol) || expired())
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
@@ -3463,13 +3589,49 @@ fn solve_tree(
     };
 
     // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
-    let root_lp_iters = if n <= 500 { 8_000 } else { 20_000 };
+    let work = work::Plan::new(lp);
+    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
+    if trace {
+        eprintln!("mip root work={work:?}");
+    }
+    // A single continuous objective defined by a wide balance row can
+    // hide useful cut gains behind a large additive offset.
+    let mut priced = lp.c.iter().enumerate().filter(|(_, c)| **c != 0.);
+    let balance_root = original.is_some()
+        && !cutoff_ub.is_finite()
+        && lp.num_cons <= 6000
+        && lp.row_val.len() <= 120_000
+        && priced.next().is_some_and(|(j, _)| {
+            !lp.is_int[j]
+                && (lp.col_ptr[j]..lp.col_ptr[j + 1]).any(|k| {
+                    let i = lp.row_idx[k];
+                    lp.lc[i] == lp.uc[i] && lp.row_ptr[i + 1] - lp.row_ptr[i] >= 128
+                })
+        })
+        && priced.next().is_none();
+    // A verified plan will be merged after postsolve. Price the relaxation
+    // before spending the remaining work on alternate repairs.
+    let have_plan = original.is_some_and(|(_, _, ready)| ready);
+    let wide_binary = lp.num_cons > 128
+        && n >= 8 * lp.num_cons
+        && lp.is_int.iter().all(|&v| v)
+        && lp.lx.iter().all(|&l| l >= 0.)
+        && lp.ux.iter().all(|&u| u <= 1.);
+    let root_lp_iters = work.root_iterations;
     let root_deadline = deadline.map(|d| {
         let now = Instant::now();
         if d <= now {
             now
         } else {
-            now + if lp.num_cons > 2 * n
+            now + if have_plan {
+                d.duration_since(now) * 15 / 16
+            } else if balance_root || wide_binary || thin_integer {
+                d.duration_since(now) * 3 / 5
+            } else if few_integers {
+                d.duration_since(now) / 2
+            } else if gated_root {
+                d.duration_since(now) * 2 / 5
+            } else if lp.num_cons > 2 * n
                 && n >= 5000
                 && lp.row_val.len() >= 100_000
                 && d.duration_since(now).as_secs() >= 4
@@ -3541,8 +3703,15 @@ fn solve_tree(
 
     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
     let mut discarded_cut_lb = f64::NEG_INFINITY;
+    if !cutoff_ub.is_finite()
+        && original.is_some()
+        && root_lp.status != LpStatus::Optimal
+        && let Some(bound) =
+            gate_bound::sublevel(lp, root_lp.primal_obj, deadline, &mut total_lp_iters)
+    {
+        discarded_cut_lb = tighten_lb(bound);
+    }
     let gap_tol = if integer_obj { 0.5 } else { 1e-7 };
-    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
     if trace {
         let fractional = root_lp
             .x
@@ -3562,6 +3731,49 @@ fn solve_tree(
     } else {
         None
     };
+    if few_integers
+        && root_lp.status == LpStatus::Optimal
+        && let Some(basis) = root_basis.as_ref()
+    {
+        let end = deadline.map(|d| {
+            let now = Instant::now();
+            now + d.saturating_duration_since(now) / 4
+        });
+        if let Some((x, _, z)) = lp_support_polish(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            Some(basis),
+            &mut total_lp_iters,
+            end,
+        ) {
+            if trace {
+                eprintln!("mip warm support={z}");
+            }
+            support
+                .get_or_insert_with(|| MipResult::unknown(n))
+                .offer(lp, x);
+        }
+    }
+    // Substitution can merge complementary columns. Cancel in original
+    // space and verify the projection again, including symmetry cuts.
+    if !is_restart
+        && let Some((orig, pre, _)) = original
+        && root_lp.status == LpStatus::Optimal
+        && orig.is_int.contains(&false)
+        && let Some(x) = trail::cancel(orig, &pre.unreduce_x(&root_lp.x))
+    {
+        let reduced: Vec<_> = pre.new_to_orig.iter().map(|&j| x[j]).collect();
+        if eval_primal(lp, &reduced).0 <= 1e-7 {
+            // Keep the refit private so it cannot redirect root fixing or restarts.
+            let incumbent = kernel.get_or_insert_with(|| MipResult::unknown(n));
+            incumbent.offer(lp, reduced);
+            if let Some(y) = trail::refit(lp, &incumbent.x, deadline, &mut total_lp_iters) {
+                incumbent.offer(lp, y);
+            }
+        }
+    }
     let max_cut_nnz = 96usize.max(n / 3);
     let max_total_cuts = if is_restart {
         (lp.num_cons / 4).clamp(24, 96)
@@ -3631,10 +3843,14 @@ fn solve_tree(
             }
             let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false);
             total_lp_iters += sol.iterations as u64;
+            // The auxiliary basis is disposable even on a time limit.
+            // The rows remain valid for the original integer problem.
+            if sol.safe_dual_bound.is_finite() {
+                discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
+            }
             if sol.status != LpStatus::Optimal {
                 break;
             }
-            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
             if trace {
                 eprintln!(
                     "mip auxiliary cuts rows={} lb={discarded_cut_lb}",
@@ -3644,9 +3860,9 @@ fn solve_tree(
             pool = Some((next, sol, basis));
         }
         if !hulls.is_empty()
-            && let Some((orig, map)) = original
+            && let Some((orig, pre, _)) = original
             && let Some((p, s, _)) = &pool
-            && let Some(x) = runs::priced(orig, map, p, &s.y, deadline)
+            && let Some(x) = runs::priced(orig, &pre.new_to_orig, p, &s.y, deadline)
         {
             support
                 .get_or_insert_with(|| MipResult::unknown(n))
@@ -3731,7 +3947,11 @@ fn solve_tree(
         // new fractional rows even after a small first gain.
         let gain = next_sol.safe_dual_bound - root_lp.safe_dual_bound;
         let scale = 1. + root_lp.safe_dual_bound.abs();
-        let significant = gain > 2e-4 * scale;
+        let significant = gain > 2e-4 * scale
+            || ((balance_root || wide_binary)
+                && next_basis.is_some()
+                && gain > 1e-6
+                && _cut_round < 8);
         let improved = significant
             || (bounded_dense && next_basis.is_some() && _cut_round < 9 && gain > 1e-6)
             || (gain > 1e-5 * scale
@@ -3761,7 +3981,11 @@ fn solve_tree(
             gmi_pool = next_gmi;
             // Mid-Loop Lean Cut-Aging (SCIP/HiGHS discipline): every 4 rounds, drop slack
             // non-binding cuts so the LP basis stays compact (15–48 active cuts, not 500)!
-            if (_cut_round & 3) == 3
+            // A cold solve after deleting rows can cost more than all
+            // remaining warm pivots. Keep the bounded balance cut pool.
+            if !balance_root
+                && !wide_binary
+                && (_cut_round & 3) == 3
                 && active_lp.num_cons > lp.num_cons + 48
                 && let Some(kept_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
             {
@@ -3779,6 +4003,9 @@ fn solve_tree(
                     root_deadline,
                 );
                 total_lp_iters += psol.iterations as u64;
+                if psol.safe_dual_bound.is_finite() {
+                    discarded_cut_lb = discarded_cut_lb.max(tighten_lb(psol.safe_dual_bound));
+                }
                 if psol.status == LpStatus::Optimal
                     && psol.safe_dual_bound
                         >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
@@ -3805,7 +4032,8 @@ fn solve_tree(
         (active_lp, root_lp, root_basis, root_lb) = saved;
     }
     // Root Cut-Pool Cleanup (DRY helper): purge inactive non-binding root cuts before B&C!
-    if active_lp.num_cons > lp.num_cons + 8
+    if !balance_root
+        && active_lp.num_cons > lp.num_cons + 8
         && let Some(active_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
     {
         let pruned_lp = lp.with_extra_rows(&active_cuts);
@@ -3821,6 +4049,10 @@ fn solve_tree(
             false,
             root_deadline,
         );
+        total_lp_iters += psol.iterations as u64;
+        if psol.safe_dual_bound.is_finite() {
+            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(psol.safe_dual_bound));
+        }
         if psol.status == LpStatus::Optimal
             && psol.safe_dual_bound
                 >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
@@ -3834,12 +4066,11 @@ fn solve_tree(
     // An unfinished relaxation can have an integral-looking iterate or
     // even the all-zero fallback. No fractional variable is not a proof.
     let mut unresolved = f64::INFINITY;
-    if n >= 5000
-        && (lp.num_cons >= 5000 || n >= 16 * lp.num_cons)
-        && lp.row_val.len() >= 100_000
-        && !is_restart
-    {
+    if n.max(lp.num_cons) >= 5000 && !is_restart {
         let polished = dual_sweep::bound(&active_lp, &root_lx, &root_ux, &root_lp.y, deadline);
+        if trace {
+            eprintln!("mip sweep bound={polished}");
+        }
         discarded_cut_lb = discarded_cut_lb.max(tighten_lb(polished));
     }
     if !is_restart
@@ -3847,6 +4078,15 @@ fn solve_tree(
     {
         discarded_cut_lb = discarded_cut_lb.max(tighten_lb(b));
     }
+    // Keep the unconstrained relaxation as the primal guide. Re-price
+    // only the objective box, without changing the basis or reduced costs.
+    if !is_restart
+        && original.is_some()
+        && let Some(lb) = cardinality::bound(lp, &root_lx, &root_ux, deadline)
+    {
+        root_lb = root_lb.max(tighten_lb(lb));
+    }
+    *independent_lb = discarded_cut_lb.max(root_lb);
     let mut global_lb = root_lb;
 
     let is_closed = |lb: f64, ub: f64, viol: f64| -> bool {
@@ -3861,6 +4101,19 @@ fn solve_tree(
         })
         .collect();
     let (mut rv, mut ro) = eval_primal(lp, &rounded);
+    if wide_binary && !is_restart && rv > 1e-7 {
+        let now = Instant::now();
+        let end = now + std::time::Duration::from_millis(150);
+        if let Some(x) =
+            construction::cycle_cover::build(lp, &root_lp.x, deadline.map_or(end, |d| d.min(end)))
+        {
+            (rv, ro) = eval_primal(lp, &x);
+            if trace {
+                eprintln!("mip cycle cover={ro}");
+            }
+            rounded = x;
+        }
+    }
     if allow_rins
         && !is_restart
         && original.is_some()
@@ -3888,6 +4141,17 @@ fn solve_tree(
         };
     }
 
+    if deadline.is_some_and(|d| {
+        d.saturating_duration_since(Instant::now())
+            <= std::time::Duration::from_millis(if have_plan { 350 } else { 5 })
+    }) {
+        let mut interrupted = MipResult::unknown(n);
+        interrupted.nodes = 1;
+        interrupted.lp_iters = total_lp_iters;
+        interrupted.offer(lp, rounded);
+        interrupted.retain_bound(*independent_lb);
+        return interrupted;
+    }
     let (mut best_x, mut best_viol, mut best_obj, mut fj_moves) = if is_restart {
         if rv <= 1e-7 {
             (rounded.clone(), 0.0, ro, 0)
@@ -3913,7 +4177,7 @@ fn solve_tree(
                 })
                 .collect(),
         );
-        let fj_steps = if n <= 1_000 { 2_500 } else { 15_000 };
+        let fj_steps = work.jumps;
         let fj_cap = if n <= 1_000 {
             std::time::Duration::from_millis(35)
         } else {
@@ -3930,6 +4194,9 @@ fn solve_tree(
         feasibility_jump(lp, &seeds, seed, fj_steps, fj_deadline)
     };
 
+    if trace {
+        eprintln!("mip primal jumps={fj_moves} incumbent={best_obj} violation={best_viol}");
+    }
     if let Some(candidate) = support
         && (best_viol > 1e-7 || candidate.primal_obj < best_obj)
     {
@@ -3953,8 +4220,15 @@ fn solve_tree(
             let now = Instant::now();
             now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(80))
         });
-        if let Some((sx, sv, sobj)) = lp_support_polish(lp, &root_lx, &root_ux, &root_lp.x, sup_dl)
-            && sv <= 1e-7
+        if let Some((sx, sv, sobj)) = lp_support_polish(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            None,
+            &mut total_lp_iters,
+            sup_dl,
+        ) && sv <= 1e-7
             && (best_viol > 1e-7 || sobj < best_obj - 1e-9)
         {
             best_x = sx;
@@ -4226,7 +4500,14 @@ fn solve_tree(
             let now = Instant::now();
             now + (d.saturating_duration_since(now) / 40).min(std::time::Duration::from_millis(20))
         });
-        if let Some((x, obj)) = exchange::polish(lp, &best_x, best_obj, until) {
+        let (primary, alternative) = exchange::portfolio(lp, &best_x, best_obj, until);
+        if let Some((x, _)) = alternative {
+            // The auxiliary result is merged on every exit from solve_tree.
+            kernel
+                .get_or_insert_with(|| MipResult::unknown(n))
+                .offer(lp, x);
+        }
+        if let Some((x, obj)) = primary {
             best_x = x;
             best_obj = obj;
         }
@@ -4248,6 +4529,17 @@ fn solve_tree(
     // 3. Reduced-cost fixing at root + Inprocessing Root Restart Cascade (Achterberg & Wunderling 2013)!
     //    Whenever root reduced-cost fixing (using either verified incumbent `best_obj` OR inherited
     //    parent `cutoff_ub`) fixes >= 8% of active integer variables, re-presolve and cascade restart!
+    // Do not start another propagation or symmetry pass on an expired
+    // root. Its checked point and bound are independent of the tree.
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        let mut stopped = MipResult::unknown(n);
+        stopped.nodes = 1;
+        stopped.lp_iters = total_lp_iters;
+        stopped.fj_moves = fj_moves;
+        stopped.offer(lp, best_x);
+        stopped.retain_bound(global_lb);
+        return stopped;
+    }
     let eff_ub = if best_viol <= 1e-7 {
         best_obj.min(cutoff_ub)
     } else {
@@ -4315,6 +4607,7 @@ fn solve_tree(
                     max_nodes - 1, // the current root counts as one node
                     eff_ub,
                     restarts_left - 1,
+                    false,
                 );
                 total_lp_iters += sub.lp_iters;
                 fj_moves += sub.fj_moves;
@@ -4545,6 +4838,10 @@ fn solve_tree(
             continue;
         }
         let mut node_lb = node.lb.max(tighten_lb(sol.safe_dual_bound));
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            unresolved = unresolved.min(node_lb);
+            break;
+        }
         // Depth-Limited Local Tree Cutting Planes (depth <= 3): separate local Lifted Cover +
         // Marchand–Wolsey Aggregated VUB c-MIR cuts on the node's tightened `[cur_lx, cur_ux]`
         // and lift `node_lb` / prune infeasible subtrees WITHOUT bloating global `active_lp`!
@@ -4704,7 +5001,13 @@ fn solve_tree(
             farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
             dive_feedback: Option<(usize, f64)>,
         }
-        while !heap.is_empty() && nodes < max_nodes && deadline.is_none_or(|d| Instant::now() < d) {
+        // Leave time to join all workers and merge the remaining frontier.
+        while !heap.is_empty()
+            && nodes < max_nodes
+            && deadline.is_none_or(|d| {
+                d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(15)
+            })
+        {
             let cur_ub = if best_viol <= 1e-7 {
                 best_obj.min(cutoff_ub)
             } else {
@@ -4803,6 +5106,10 @@ fn solve_tree(
                             return out;
                         }
                         let mut node_lb = node.lb.max(tighten_lb(sol.safe_dual_bound));
+                        if deadline.is_some_and(|d| Instant::now() >= d) {
+                            out.unresolved = node_lb;
+                            return out;
+                        }
                         if node.depth <= 2
                             && active_lp_ref.num_cons <= 800
                             && deadline.is_none_or(|d| Instant::now() < d)
@@ -5200,8 +5507,14 @@ fn pick_branch_var_strong(
     }
     fracs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
-    let can_sb =
-        lp.num_cons <= 1_800 && basis.is_some() && deadline.is_none_or(|d| Instant::now() < d);
+    // Recheck before each direction. The time left before the first
+    // candidate cannot authorize a whole batch of factorizations.
+    let probe_time = || {
+        deadline.is_none_or(|d| {
+            d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(8)
+        })
+    };
+    let can_sb = lp.num_cons <= 1_800 && basis.is_some();
     let tighten = |lb: f64| -> f64 {
         if integer_obj && lb.is_finite() {
             (lb - 1e-9).ceil()
@@ -5277,7 +5590,7 @@ fn pick_branch_var_strong(
             continue;
         }
         let v = v.clamp(lx[j], ux[j]);
-        if can_sb && !pseudocosts.is_reliable(j) && probed < 4 {
+        if can_sb && !pseudocosts.is_reliable(j) && probed < 4 && probe_time() {
             probed += 1;
             let fl = v.floor();
             let cl = (fl + 1.0).max(v.ceil());
@@ -5285,6 +5598,9 @@ fn pick_branch_var_strong(
                 continue;
             }
             let mut probe_lp = |tlx: &[f64], tux: &[f64]| -> f64 {
+                if !probe_time() {
+                    return node_lb;
+                }
                 let sr = if lp.num_cons <= 128 {
                     solve_dual_simplex(lp, Some(tlx), Some(tux), basis, 30, false, deadline)
                 } else {
@@ -5715,6 +6031,8 @@ fn lp_support_polish(
     root_lx: &[f64],
     root_ux: &[f64],
     root_x: &[f64],
+    warm: Option<&BasisState>,
+    iters: &mut u64,
     deadline: Option<Instant>,
 ) -> Option<(Vec<f64>, f64, f64)> {
     let n = lp.num_vars;
@@ -5727,7 +6045,14 @@ fn lp_support_polish(
     let mut best: Option<(Vec<f64>, f64, Option<BasisState>)> = None;
     let mut fix_lx = root_lx.to_vec();
     let mut fix_ux = root_ux.to_vec();
-    for &thresh in &[1e-6f64, 0.02, 0.15, 0.45] {
+    // Warm support repair changes integer bounds only. Avoid FBBT
+    // changing continuous bounds under a reusable dual-feasible basis.
+    let thresholds: &[f64] = if warm.is_some() {
+        &[0.02]
+    } else {
+        &[1e-6, 0.02, 0.15, 0.45]
+    };
+    for &thresh in thresholds {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             break;
         }
@@ -5743,17 +6068,17 @@ fn lp_support_polish(
                 fix_ux[j] = rounded;
             }
         }
-        if !fbbt(lp, &mut fix_lx, &mut fix_ux) {
+        if warm.is_none() && !fbbt(lp, &mut fix_lx, &mut fix_ux) {
             continue;
         }
-        let warm_b = best.as_ref().and_then(|b| b.2.as_ref());
+        let warm_b = warm.or_else(|| best.as_ref().and_then(|b| b.2.as_ref()));
         let sr = if lp.num_cons <= 128 {
             solve_dual_simplex(
                 lp,
                 Some(&fix_lx),
                 Some(&fix_ux),
                 warm_b,
-                4_000,
+                if warm.is_some() { 768 } else { 4000 },
                 false,
                 deadline,
             )
@@ -5764,11 +6089,12 @@ fn lp_support_polish(
                 Some(&fix_lx),
                 Some(&fix_ux),
                 warm_b,
-                4_000,
+                if warm.is_some() { 768 } else { 4000 },
                 false,
                 deadline,
             )
         };
+        *iters += sr.as_ref().map_or(0, |r| r.sol.iterations as u64);
         if let Some(res) = sr
             && res.sol.status == LpStatus::Optimal
         {
@@ -5780,6 +6106,9 @@ fn lp_support_polish(
     }
     // Warm-Started Greedy High-Cost Binary Drop (~3-8 dual pivots per binary!):
     if let Some((mut bx, mut bo, mut b_basis)) = best {
+        if warm.is_some() {
+            return Some((bx, 0., bo));
+        }
         let mut active_bins: Vec<(f64, usize)> = (0..n)
             .filter(|&j| {
                 lp.is_int[j]
@@ -5830,6 +6159,7 @@ fn lp_support_polish(
                     deadline,
                 )
             };
+            *iters += sr.as_ref().map_or(0, |r| r.sol.iterations as u64);
             if let Some(res) = sr
                 && res.sol.status == LpStatus::Optimal
             {

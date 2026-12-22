@@ -50,7 +50,7 @@ pub(super) fn bound(
     }
     let mut events = vec![];
     let mut best = f64::NEG_INFINITY;
-    for sweep in 0..5 {
+    for sweep in 0..super::work::Plan::new(lp).sweeps {
         for t in 0..lp.num_cons {
             if (t % 256 == 0 || lp.num_vars >= 16 * lp.num_cons)
                 && end.is_some_and(|d| Instant::now() >= d)
@@ -100,8 +100,88 @@ pub(super) fn bound(
             break;
         }
         best = value;
+        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            eprintln!("mip dual sweep={} bound={best}", sweep + 1);
+        }
     }
     best
+}
+
+/// On nonnegative-cost models with open upper bounds a single negative
+/// reduced cost can invalidate every positive scaling of an LP multiplier.
+/// Construct prices from the opposite direction. Each column can spend its
+/// cost plus the credit of its negative terms on its positive terms.
+/// A single positive term gives the usual shortest-path relaxation.
+/// With several, proportional sharing is heuristic. Only full outward
+/// repricing may publish a bound, including on cycles or early termination.
+pub(super) fn cone_bound(lp: &LinearProgram, end: Option<Instant>) -> Option<f64> {
+    if !lp.ux.contains(&f64::INFINITY)
+        || lp.lx.iter().any(|v| !v.is_finite())
+        || lp.c.iter().any(|&v| v < 0.)
+    {
+        return None;
+    }
+    let start = Instant::now();
+    let stop = start
+        + end.map_or(std::time::Duration::from_millis(20), |d| {
+            (d.saturating_duration_since(start) / 32).min(std::time::Duration::from_millis(20))
+        });
+    let cap = lp.c.iter().copied().fold(1., f64::max);
+    let mut best = f64::NEG_INFINITY;
+    // Try both orientations of balance equations. Anchor rows that
+    // would charge a negative contribution at zero.
+    for sign in [-1., 1.] {
+        let mut y: Vec<_> = lp
+            .lc
+            .iter()
+            .zip(&lp.uc)
+            .map(|(&l, &u)| {
+                if l == u {
+                    if sign * l >= 0. { sign * cap } else { 0. }
+                } else if l >= 0. {
+                    cap
+                } else if u <= 0. {
+                    -cap
+                } else {
+                    0.
+                }
+            })
+            .collect();
+        for _ in 0..24 {
+            let mut changed = false;
+            for j in 0..lp.num_vars {
+                if j % 512 == 0 && Instant::now() >= stop {
+                    return best.is_finite().then_some(best);
+                }
+                let column = lp.col_ptr[j]..lp.col_ptr[j + 1];
+                let mut credit = lp.c[j];
+                let mut debit = 0.;
+                for k in column.clone() {
+                    let term = lp.col_val[k] * y[lp.row_idx[k]];
+                    credit -= term.min(0.);
+                    debit += term.max(0.);
+                }
+                if debit > credit * (1. - 1e-10) {
+                    let scale = (1. - 1e-9) * credit / debit;
+                    for k in column {
+                        let v = &mut y[lp.row_idx[k]];
+                        if *v * lp.col_val[k] > 0. {
+                            *v *= scale;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        best = best.max(lp.safe_dual_bound_raw(&y, &lp.lx, &lp.ux));
+        if lp.lc.iter().zip(&lp.uc).all(|(l, u)| l != u) {
+            break;
+        }
+    }
+    best.is_finite().then_some(best)
 }
 
 #[cfg(test)]

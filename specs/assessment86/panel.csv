@@ -1,0 +1,13 @@
+instance,columns,rows,nnz,group,class,reference
+nh97_potential,1180,1916,5748,–,easy,1418
+beavma,390,372,975,–,easy,383285
+qnet1,1541,503,4622,–,easy,16029.692681
+umts,2947,4465,22872,–,easy,30090328
+shipschedule3shipsi,10513,16727,31243,shipschedule,easy,-265650
+arki001,1388,1048,20420,–,easy,7580813.0459
+queens-30,900,960,93440,–,hard,-40
+ghoulomb4-9-10i,43424,56330,118062,ghoulomb,easy,44
+ci-s4,745,26159,129124,–,easy,3336.23984845
+amaze22012-03-15i,94351,126975,251822,amaze,hard,0
+oocsp-racks030e6cci,50862,92737,232944,oocsp-racks,easy,0
+ger50_17_trans,22414,499,172035,ger50,hard,7393.2618

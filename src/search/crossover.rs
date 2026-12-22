@@ -34,6 +34,19 @@ pub fn ipm_crossover_to_basis(
     want_gmi: bool,
     deadline: Option<Instant>,
 ) -> Option<SimplexResult> {
+    attempt(lp, lx_override, ux_override, ipm_sol, want_gmi, deadline)
+        .filter(|sr| matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible))
+}
+
+// Internal callers can also salvage a certified bound without a basis.
+pub(super) fn attempt(
+    lp: &LinearProgram,
+    lx_override: Option<&[f64]>,
+    ux_override: Option<&[f64]>,
+    ipm_sol: &LpSolution,
+    want_gmi: bool,
+    deadline: Option<Instant>,
+) -> Option<SimplexResult> {
     let m = lp.num_cons;
     let n = lp.num_vars;
     if m == 0 || n == 0 || ipm_sol.x.len() < n || ipm_sol.y.len() < m {
@@ -400,7 +413,7 @@ pub fn ipm_crossover_to_basis(
     // 5. Hand the clean vertex `BasisState` straight into Sparse Dual Simplex for exact polish & GMI cuts!
     let warm_basis = BasisState { basis, status };
     let max_cleanup = (4 * m).clamp(4_000, 30_000);
-    let sr = solve_sparse_dual_simplex(
+    solve_sparse_dual_simplex(
         lp,
         lx_override,
         ux_override,
@@ -408,12 +421,7 @@ pub fn ipm_crossover_to_basis(
         max_cleanup,
         want_gmi,
         deadline,
-    )?;
-    if matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
-        Some(sr)
-    } else {
-        None
-    }
+    )
 }
 
 #[cfg(test)]

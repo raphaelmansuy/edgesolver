@@ -1,0 +1,21 @@
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -3547,18 +3547,6 @@
+                 d.duration_since(now) / 2
+             } else if gated_root {
+                 d.duration_since(now) * 2 / 5
+-            } else if n >= 16 * lp.num_cons
+-                && lp.row_val.len() > 120_000
+-                && lp.ux.contains(&f64::INFINITY)
+-                && lp
+-                    .c
+-                    .iter()
+-                    .zip(&lp.is_int)
+-                    .all(|(&c, &integer)| integer || c == 0.)
+-            {
+-                // Wide flow relaxations can have a flat box bound. Give
+-                // the matrix iteration time to separate fractional seeds.
+-                d.duration_since(now) / 3
+             } else if lp.num_cons > 2 * n
+                 && n >= 5000
+                 && lp.row_val.len() >= 100_000

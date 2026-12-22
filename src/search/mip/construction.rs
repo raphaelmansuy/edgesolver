@@ -18,6 +18,7 @@ mod controls;
 mod cover;
 mod cumulative;
 mod cut_packing;
+pub(super) mod cycle_cover;
 mod elastic;
 mod group_path;
 pub(super) mod guards;
@@ -30,10 +31,12 @@ mod penalty;
 mod placement;
 mod routes;
 pub(super) mod segments;
+mod supply;
 pub(super) mod survivable;
 pub(super) mod ternary;
 mod timetable;
 mod unit_cover;
+mod windows;
 
 fn valid(ok: bool) -> Option<()> {
     ok.then_some(())
@@ -68,6 +71,40 @@ pub(super) struct Proposal {
     pub iters: u64,
 }
 
+// Keep the last verified point across interrupted passes. Only the
+// outer solver may supply a dual bound or declare optimality.
+struct Incumbent {
+    start: Instant,
+    cost: f64,
+    point: Option<Vec<f64>>,
+}
+impl Incumbent {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            cost: f64::INFINITY,
+            point: None,
+        }
+    }
+    fn improve(&mut self, p: &LinearProgram, x: &[f64]) -> bool {
+        let (error, cost) = super::eval_primal(p, x);
+        if error > 1e-7 || !cost.is_finite() || cost >= self.cost {
+            return false;
+        }
+        if self.point.is_none() && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            eprintln!(
+                "mip first construction obj={cost} elapsed_us={}",
+                self.start.elapsed().as_micros()
+            );
+        }
+        self.cost = cost;
+        self.point
+            .get_or_insert_with(|| vec![0.; p.num_vars])
+            .copy_from_slice(x);
+        true
+    }
+}
+
 pub(super) fn propose(
     lp: &LinearProgram,
     seed: u64,
@@ -84,6 +121,24 @@ pub(super) fn propose(
                 d.saturating_duration_since(now) / 5
             })
             .min(Duration::from_secs(2));
+    if lp.num_vars <= 100_000
+        && lp.row_val.len() <= 800_000
+        && lp.is_int.contains(&true)
+        && let Some(x) = supply::build(lp, end).or_else(|| windows::build(lp, end))
+    {
+        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            eprintln!(
+                "mip constructed obj={} elapsed_us={}",
+                super::eval_primal(lp, &x).1,
+                now.elapsed().as_micros()
+            );
+        }
+        return Some(Proposal {
+            point: Some(x),
+            bound: f64::NEG_INFINITY,
+            iters: 0,
+        });
+    }
     let mut rng = Rng(seed ^ 0xaffe);
     let extended = now
         + deadline

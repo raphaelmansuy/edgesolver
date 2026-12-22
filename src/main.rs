@@ -97,6 +97,7 @@ fn run() -> Result<()> {
     {
         return Err("--proof requires an MPS or LP solve without --iis".into());
     }
+    let started = std::time::Instant::now();
     let source = read(&path)?;
     match cmd.as_str() {
         "pmedian" => json(Graph::parse(&source)?.solve(seed, starts.unwrap_or(12))?),
@@ -150,7 +151,18 @@ fn run() -> Result<()> {
                     vipr_columns: &parsed.lp.var_names,
                 });
             }
-            json(mps::solve(&parsed, mps_seed, mps_time))
+            // Charge input and parsing once. Keep a bounded allowance for
+            // postsolve and serializing the original-space decisions.
+            let budget = mps_time.map(|limit| {
+                let reserve = Duration::from_micros(
+                    32_000 + parsed.lp.num_vars as u64 + parsed.lp.row_val.len() as u64 / 6,
+                )
+                .min(limit / 5);
+                limit
+                    .saturating_sub(started.elapsed())
+                    .saturating_sub(reserve)
+            });
+            json(mps::solve(&parsed, mps_seed, budget))
         }
         _ if path.ends_with(".fzn") => {
             let parsed = fzn_fmt::parse(&source).map_err(|e| format!("{path}: {e}"))?;

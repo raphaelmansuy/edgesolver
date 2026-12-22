@@ -1,0 +1,54 @@
+HiGHS gap stop blend2 7.305142800099614e-05
+HiGHS gap stop cap6000 8.403776151143954e-05
+held out
+edge points, optimal, finite dual, >110% time 9 1 12 2
+primal 1%,5%,10%,mean clipped 5 5 5 0.5422
+dual 1%,5%,10%,mean clipped 4 4 4 0.3656
+base points, optimal, finite dual, >110% time 9 1 12 1
+primal 1%,5%,10%,mean clipped 5 5 5 0.5422
+dual 1%,5%,10%,mean clipped 4 4 4 0.3649
+highs points, optimal, finite dual, >110% time 7 1 8 3
+primal 1%,5%,10%,mean clipped 6 6 6 0.5
+dual 1%,5%,10%,mean clipped 3 5 5 0.4871
+scip points, optimal, finite dual, >110% time 8 4 10 2
+primal 1%,5%,10%,mean clipped 5 5 5 0.5422
+dual 1%,5%,10%,mean clipped 5 6 6 0.4733
+edge vs base 1/8/0/0/0/3 1/10/1/0/0/0
+edge vs highs 2/3/2/2/0/3 2/1/5/4/0/0
+edge vs scip 1/4/2/2/1/2 2/2/6/2/0/0
+three seeds held out
+primal edge 0.5421893 without Test3 0.5914459
+primal base 0.5421981 without Test3 0.5914459
+dual edge 0.4102932 without pigeon-08 0.4346056
+dual base 0.3660007 without pigeon-08 0.3862865
+edge plans 27 calls 36 wall over 110% 17
+base plans 27 calls 36 wall over 110% 17
+development
+edge points, optimal, finite dual, >110% time 16 1 25 1
+primal 1%,5%,10%,mean clipped 4 6 7 0.5363
+dual 1%,5%,10%,mean clipped 7 9 12 0.2697
+base points, optimal, finite dual, >110% time 16 1 25 0
+primal 1%,5%,10%,mean clipped 4 6 6 0.5386
+dual 1%,5%,10%,mean clipped 7 9 12 0.2785
+edge vs base 2/11/3/0/0/9 5/20/0/0/0/0
+three seeds regression subset
+primal edge 0.1641239 without ab69-40-100 0.1708503
+primal base 0.2065141 without ab69-40-100 0.176979
+dual edge 0.1350256 without maxgasflow 0.1033771
+dual base 0.2037541 without maxgasflow 0.1034123
+edge plans 9 calls 9 wall over 110% 0
+base plans 9 calls 9 wall over 110% 0
+no historical family overlap
+primal edge 0.5555964 without Test3 0.6250001
+primal base 0.5556081 without Test3 0.6250001
+dual edge 0.3981378 without pigeon-08 0.4300479
+dual base 0.3390812 without pigeon-08 0.3636093
+edge plans 20 calls 27 wall over 110% 11
+base plans 20 calls 27 wall over 110% 11
+ab69-40-100 edge -9500831141.0 -13479694141.0
+ab69-40-100 base -8223428802.0 -13479694141.0
+biella1 edge 3343638.89 3059691.001413029
+biella1 base 3378295.55 3059450.4423541483
+maxgasflow edge -33354545.550587248 -53404233.90039505
+maxgasflow base -33354545.550587248 -62589918.23389531
+113 assignments from 158 calls

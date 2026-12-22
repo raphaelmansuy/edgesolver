@@ -4,20 +4,34 @@
 use super::lp::{LpSolution, LpStatus};
 
 #[derive(Default)]
-pub(super) struct History {
+pub(in crate::search) struct History {
     lower: Option<f64>,
     spent: usize,
 }
 
 impl History {
-    pub(super) fn after(sol: &LpSolution) -> Self {
-        Self {
-            lower: sol
-                .safe_dual_bound
-                .is_finite()
-                .then_some(sol.safe_dual_bound),
-            spent: sol.iterations,
+    pub(in crate::search) fn after(sol: &LpSolution) -> Self {
+        let mut history = Self::default();
+        history.include(sol);
+        history
+    }
+
+    /// Keep the chosen point, preserve both certificates and charge both attempts.
+    pub(in crate::search) fn merge(active: &mut LpSolution, mut attempt: LpSolution, accept: bool) {
+        if accept {
+            std::mem::swap(active, &mut attempt);
         }
+        Self::after(&attempt).apply(active);
+    }
+
+    /// Record work from an optional attempt without replacing the active
+    /// iterate. The caller must supply an unaccumulated solution.
+    pub(in crate::search) fn include(&mut self, sol: &LpSolution) {
+        let v = sol.safe_dual_bound;
+        if v.is_finite() {
+            self.lower = Some(self.lower.map_or(v, |old| old.max(v)));
+        }
+        self.spent += sol.iterations;
     }
 
     pub(super) fn finished(&mut self, sol: &mut LpSolution) -> bool {
@@ -29,7 +43,7 @@ impl History {
         false
     }
 
-    pub(super) fn fallback(self, mut sol: LpSolution) -> LpSolution {
+    pub(in crate::search) fn fallback(self, mut sol: LpSolution) -> LpSolution {
         self.apply(&mut sol);
         sol
     }
@@ -73,11 +87,22 @@ mod tests {
         let out = h.fallback(LpSolution {
             iterations: 5,
             safe_dual_bound: -4.,
-            ..weak
+            ..weak.clone()
         });
         assert_eq!((out.safe_dual_bound, out.iterations), (-3., 18));
         assert_eq!(out.status, LpStatus::IterationLimit);
         assert_eq!(out.y, [7.]);
+        let mut optional = History::default();
+        optional.include(&out);
+        let mut rejected = out.clone();
+        rejected.safe_dual_bound = f64::INFINITY;
+        optional.include(&rejected);
+        let mut retained = optional.fallback(weak);
+        assert_eq!((retained.safe_dual_bound, retained.iterations), (-3., 49));
+        History::merge(&mut retained, s.clone(), false);
+        assert_eq!((retained.y[0], retained.iterations), (7., 52));
+        History::merge(&mut retained, s.clone(), true);
+        assert_eq!((retained.y[0], retained.iterations), (2., 55));
         assert_eq!(out.x, [0.]);
         let vertex = History::after(&s).fallback(LpSolution {
             status: LpStatus::Optimal,

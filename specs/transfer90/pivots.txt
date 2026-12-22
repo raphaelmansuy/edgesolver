@@ -1,0 +1,12 @@
+parent
+limit 1792 IterationLimit pivots 1792 lower 25737102.256071776 basis true
+limit 2048 no result
+limit 4096 no result
+checkpoint
+limit 1792 IterationLimit pivots 1792 lower 25737102.256071776 basis false
+limit 2048 IterationLimit pivots 2036 lower 27355183.904337913 basis false
+limit 4096 IterationLimit pivots 2036 lower 27355183.904337913 basis false
+final
+limit 1792 IterationLimit pivots 1792 lower 20619605.746075332 basis false
+limit 2048 IterationLimit pivots 2048 lower 26389243.963946987 basis false
+limit 4096 Optimal pivots 2468 lower 28928379.619664583 basis true

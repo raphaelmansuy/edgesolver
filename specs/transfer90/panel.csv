@@ -1,0 +1,9 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+shiftreg2-7,11404,8540,34900,shiftreg,hard,230.326187744737,0
+gt2,188,29,376,–,easy,21166,0
+30_70_45_05_100,10772,12050,45889,30_70,easy,9,0
+l2p12,11786,21315,59629,l2p,easy,5,0
+neos-4760493-puerua,53593,106954,266805,neos-pseudoapplication-106,easy,2665.4577364,1
+tanglegram4,56048,110404,331212,huefner,easy,10696,1
+vpphard2,199999,198450,648340,–,easy,81,1
+ns1111636,360822,13895,568444,neos-pseudoapplication-67,hard,162,1

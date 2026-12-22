@@ -10,6 +10,7 @@
 //! - Dual-implied singleton/dominated variable fixing
 //! - Exact Ruiz L-infinity geometric row/column equilibration (`D_r^{-1} A D_c^{-1}`)
 //!   with exact unscaling back to original coordinates for Neumaier-Shcherbina certification.
+mod gates;
 use super::lp::{LinearProgram, LinearRow};
 
 #[derive(Clone, Debug)]
@@ -294,7 +295,7 @@ impl PresolvedMip {
 }
 
 /// Run industrial multi-pass presolve on an LP/MILP.
-/// Guarantees 100% mathematical equivalence of feasible set and objective value.
+/// Dual reductions can remove dominated solutions while retaining an optimum.
 pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     let n = lp.num_vars;
     let m = lp.num_cons;
@@ -334,6 +335,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     }
 
     if lp.is_int.contains(&true) {
+        bigm_tightened += gates::shrink(lp, &mut rows, &mut ux);
         super::lattice::homogeneous::fix_zeros(lp, &rows, &mut ux);
         for (i, row) in rows.iter_mut().enumerate() {
             super::lattice::tighten_row(&lp.is_int, &lx, &ux, row, &mut lc[i], &mut uc[i]);

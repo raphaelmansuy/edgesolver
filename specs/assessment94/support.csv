@@ -1,0 +1,13 @@
+instance,witness,reported_edge,supported_edge,supported_highs,supported_scip
+opt1217,-20.021390374605,-19.000000000000004,False,False,False
+gsvm2rl3,0.0,0,True,False,False
+haprp,3665963.131906429,3673280.6816849997,False,False,False
+dale-cta,0.0,0,True,True,True
+drayage-25-27,26785.797042846567,27971.30997407937,False,False,False
+ab51-40-100,-10887846283.0,-12904421093,True,,True
+sp97ic,422097069.2635891,362962283.46290004,True,False,True
+neos-827015,2.098070714628999,0,True,True,True
+piperout-d27,7084.0,6768,True,,
+proteindesign121pgb11p9,1174.0,800,True,False,True
+map14860-20,-998.836583464432,-1675,True,False,False
+satellites4-25,-941.0,-42,False,False,

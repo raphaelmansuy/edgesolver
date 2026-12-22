@@ -1,0 +1,24 @@
+base plans 45 bounds 57
+base seconds median 2.04794 max 2.535397 above 2.2 10
+base wall median 2.123833 max 4.285569 above 2.2 21
+edge plans 48 bounds 57
+edge seconds median 2.042299 max 2.611171 above 2.2 9
+edge wall median 2.109591 max 4.330598 above 2.2 22
+30_70_45_05_100 primal 1 base 217.0 edge 215.0
+all fresh primal pairs 1 22 1 medians 1 7 0
+shiftreg2-7 dual 1 base 145.02163599854973 edge 206.58168399793414
+all fresh dual pairs 3 21 0 medians 1 7 0
+rentacar primal 1 base inf edge 30356760.984148603
+dg012142 primal 1 base 24255917.999999978 edge 22216174.86449187
+dolom1 primal 1 base 77159593.0 edge 77155932.0
+all controls primal pairs 9 22 2 medians 3 8 0
+rentacar dual 1 base -7163364283.258334 edge 29476622.491609193
+dg012142 dual 1 base 368183.65315653005 edge 511604.2047907702
+loopha13 dual 1 base 3.559313353408546 edge 5.557245663891872
+Test3 dual -1 base 2672669.0240060803 edge 2672535.0593908424
+blend2 dual 1 base 7.487503211901548 edge 7.493704472970875
+all controls dual pairs 10 19 4 medians 4 6 1
+wall limit fresh primal pairs 1 23 0 medians 1 7 0
+wall limit fresh dual pairs 3 21 0 medians 1 7 0
+wall limit controls primal pairs 8 23 2 medians 3 8 0
+wall limit controls dual pairs 10 19 4 medians 4 7 0

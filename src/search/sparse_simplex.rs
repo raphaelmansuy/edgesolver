@@ -7,9 +7,10 @@
 use super::{
     lp::{LinearProgram, LinearRow, LpSolution, LpStatus},
     presolve::Equilibration,
-    simplex::{BasisState, SimplexResult, VarStatus},
+    simplex::{BasisState, SimplexResult, VarStatus, interrupted},
 };
 use std::time::Instant;
+mod integer;
 
 pub(super) struct EtaVec {
     piv_row: usize,
@@ -1406,8 +1407,23 @@ pub fn solve_sparse_dual_simplex_cached(
         };
     rebuild_infeas(&basis, &x_b, &mut infeas_list, &mut in_infeas);
 
+    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
+    // Long chains of updates to a scaled basis with artificial bounds
+    // amplify pivot errors. Limit growth before the next fresh factor.
+    let update_limit = if eq_ref.is_some() && (art_lo.contains(&true) || art_hi.contains(&true)) {
+        128
+    } else {
+        300
+    };
     for iter in 1..=max_pivots {
-        if iter & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+        if iter.is_multiple_of(64) {
+            for (dst, &j) in c_b.iter_mut().zip(&basis) {
+                *dst = cost_orig[j];
+            }
+            lu.btran(&c_b, &mut work, &mut y);
+            record.observe(&y, eq_ref.map(|eq| eq.row_scale.as_slice()));
+        }
+        if iter & 7 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
             lp_status = LpStatus::TimeLimit;
             break;
         }
@@ -1555,7 +1571,10 @@ pub fn solve_sparse_dual_simplex_cached(
                 perturbed = false;
                 zero_steps = 0;
                 if lu.has_updates() {
-                    lu = SparseBasis::factorize(lp, &basis)?;
+                    let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                        return interrupted(record, pivots);
+                    };
+                    lu = next;
                 }
                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
                 let mut flipped = false;
@@ -1582,7 +1601,10 @@ pub fn solve_sparse_dual_simplex_cached(
                 }
             }
             if lu.has_updates() {
-                lu = SparseBasis::factorize(lp, &basis)?;
+                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                    return interrupted(record, pivots);
+                };
+                lu = next;
                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
                 dse_w.fill(1.0);
@@ -1807,7 +1829,10 @@ pub fn solve_sparse_dual_simplex_cached(
 
         if infeasible || enter_j == usize::MAX {
             if lu.has_updates() {
-                lu = SparseBasis::factorize(lp, &basis)?;
+                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                    return interrupted(record, pivots);
+                };
+                lu = next;
                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
                 dse_w.fill(1.0);
@@ -1849,14 +1874,17 @@ pub fn solve_sparse_dual_simplex_cached(
                 piv_col[r] = 0.0;
             }
             if lu.has_updates() {
-                lu = SparseBasis::factorize(lp, &basis)?;
+                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                    return interrupted(record, pivots);
+                };
+                lu = next;
                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
                 dse_w.fill(1.0);
                 rebuild_infeas(&basis, &x_b, &mut infeas_list, &mut in_infeas);
                 continue;
             }
-            return None;
+            return interrupted(record, pivots);
         }
 
         // Exact Forrest–Goldfarb Dual Steepest-Edge FTRAN `tau = B^{-1} rho` (only O(flops)!).
@@ -1973,9 +2001,12 @@ pub fn solve_sparse_dual_simplex_cached(
         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
         pivots += 1;
 
-        // Refactorize cleanly only on numerical trigger, 300 FT pivots, or excessive fill!
-        if !ft_ok || lu.row_etas.len() >= 300 || lu.row_eta_nnz > 16 * m.max(64) {
-            lu = SparseBasis::factorize(lp, &basis)?;
+        // Refactorize cleanly on numerical trouble, a full update chain or excessive fill.
+        if !ft_ok || lu.row_etas.len() >= update_limit || lu.row_eta_nnz > 16 * m.max(64) {
+            let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                return interrupted(record, pivots);
+            };
+            lu = next;
             recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
             recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
             dse_w.fill(1.0);
@@ -1993,7 +2024,7 @@ pub fn solve_sparse_dual_simplex_cached(
                 VarStatus::FreeZero => 0.0,
             };
             if (art_lo[j] && xj <= -0.9 * art_bound) || (art_hi[j] && xj >= 0.9 * art_bound) {
-                return None; // artificial bound active -> fall back cleanly to rPDHG!
+                return interrupted(record, pivots); // artificial bound active -> fall back cleanly to rPDHG!
             }
         }
     }
@@ -2064,6 +2095,13 @@ pub fn solve_sparse_dual_simplex_cached(
         );
     }
 
+    if extract_gmi
+        && lp_status == LpStatus::Optimal
+        && let Some(eq) = eq_ref
+    {
+        gmi_cuts = integer::separate(orig_lp, eq, &basis, &lu, &x_orig, deadline);
+    }
+
     let farkas_y = farkas_scaled.map(|fy| {
         if let Some(eq) = eq_ref {
             (0..m).map(|i| fy[i] * eq.row_scale[i]).collect()
@@ -2072,6 +2110,8 @@ pub fn solve_sparse_dual_simplex_cached(
         }
     });
 
+    let optimal = lp_status == LpStatus::Optimal;
+    let residual = if optimal { 0. } else { f64::INFINITY };
     Some(SimplexResult {
         sol: LpSolution {
             status: lp_status,
@@ -2079,12 +2119,12 @@ pub fn solve_sparse_dual_simplex_cached(
             y: y_orig,
             primal_obj,
             dual_obj: safe_dual,
-            safe_dual_bound: safe_dual,
-            primal_res: 0.0,
-            dual_res: 0.0,
+            safe_dual_bound: record.retain(safe_dual),
+            primal_res: residual,
+            dual_res: residual,
             iterations: pivots,
         },
-        basis: Some(BasisState { basis, status }),
+        basis: optimal.then_some(BasisState { basis, status }),
         gmi_cuts,
         farkas_y,
     })
@@ -2429,8 +2469,10 @@ pub fn solve_sparse_primal_simplex(
     let mut farkas_scaled: Option<Vec<f64>> = None;
     let mut phase1 = true;
 
+    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
     while pivots < max_pivots {
-        if pivots & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+        if pivots & 7 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+            lp_status = LpStatus::TimeLimit;
             break;
         }
         let mut max_pinf = 0.0f64;
@@ -2452,6 +2494,9 @@ pub fn solve_sparse_primal_simplex(
             phase1, &x_b, &basis, &status, &lu, &mut c_b, &mut work, &mut y, &mut rc, 1e-7,
         );
 
+        if pivots.is_multiple_of(64) && !phase1 {
+            record.observe(&y, eq_opt.as_ref().map(|eq| eq.row_scale.as_slice()));
+        }
         // 1. Devex Steepest-Edge Entering Variable Selection!
         let mut enter_j = usize::MAX;
         let mut enter_dir = 0.0f64; // +1 = increase from AtLo/Free, -1 = decrease from AtHi/Free
@@ -2485,7 +2530,10 @@ pub fn solve_sparse_primal_simplex(
 
         if enter_j == usize::MAX {
             if lu.has_updates() {
-                lu = SparseBasis::factorize(lp, &basis)?;
+                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                    return interrupted(record, pivots);
+                };
+                lu = next;
                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
                 expand_tol = 5e-7;
                 let mut check_pinf = 0.0f64;
@@ -2603,7 +2651,7 @@ pub fn solve_sparse_primal_simplex(
             for &r in &nz_piv {
                 piv_col[r] = 0.0;
             }
-            return None; // unbounded in primal -> let dual/IPM/rPDHG handle cleanly!
+            return interrupted(record, pivots); // unbounded in primal -> let dual/IPM/rPDHG handle cleanly!
         }
 
         // Case A: Bound-flip (enter variable moves from AtLo -> AtHi or AtHi -> AtLo, basis unchanged!)
@@ -2656,15 +2704,15 @@ pub fn solve_sparse_primal_simplex(
         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
         pivots += 1;
         if !ft_ok || lu.row_etas.len() >= 300 || lu.row_eta_nnz > 16 * m.max(64) {
-            lu = SparseBasis::factorize(lp, &basis)?;
+            let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                return interrupted(record, pivots);
+            };
+            lu = next;
             recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
             expand_tol = 5e-7;
         }
     }
 
-    if !matches!(lp_status, LpStatus::Optimal | LpStatus::Infeasible) {
-        return None;
-    }
     compute_rc(
         false, &x_b, &basis, &status, &lu, &mut c_b, &mut work, &mut y, &mut rc, 1e-7,
     );
@@ -2717,6 +2765,8 @@ pub fn solve_sparse_primal_simplex(
         }
     });
 
+    let optimal = lp_status == LpStatus::Optimal;
+    let residual = if optimal { 0. } else { f64::INFINITY };
     Some(SimplexResult {
         sol: LpSolution {
             status: lp_status,
@@ -2724,12 +2774,12 @@ pub fn solve_sparse_primal_simplex(
             y: y_orig,
             primal_obj,
             dual_obj: safe_dual,
-            safe_dual_bound: safe_dual,
-            primal_res: 0.0,
-            dual_res: 0.0,
+            safe_dual_bound: record.retain(safe_dual),
+            primal_res: residual,
+            dual_res: residual,
             iterations: pivots,
         },
-        basis: Some(BasisState { basis, status }),
+        basis: optimal.then_some(BasisState { basis, status }),
         gmi_cuts,
         farkas_y,
     })

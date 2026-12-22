@@ -1,0 +1,77 @@
+HiGHS gap stop blend2 7.305142800099614e-05
+held out
+edge points, optimal, finite dual, >110% time 6 1 8 4
+primal 1%,5%,10%,mean clipped 1 1 1 0.875
+dual 1%,5%,10%,mean clipped 2 2 2 0.5687
+base points, optimal, finite dual, >110% time 6 1 8 3
+primal 1%,5%,10%,mean clipped 1 1 1 0.7663
+dual 1%,5%,10%,mean clipped 2 2 2 0.6211
+highs points, optimal, finite dual, >110% time 4 1 5 3
+primal 1%,5%,10%,mean clipped 2 2 2 0.751
+dual 1%,5%,10%,mean clipped 1 1 1 0.7128
+scip points, optimal, finite dual, >110% time 4 1 5 2
+primal 1%,5%,10%,mean clipped 1 1 1 0.875
+dual 1%,5%,10%,mean clipped 1 1 1 0.825
+edge vs base 0/5/1/0/0/2 2/6/0/0/0/0
+edge vs highs 0/2/2/2/0/2 2/2/1/3/0/0
+edge vs scip 2/2/0/2/0/2 3/2/0/3/0/0
+three seeds held out
+primal edge 0.8387793 without shiftreg2-7 0.8157478
+primal base 0.7663379 without shiftreg2-7 0.7329576
+dual edge 0.5750544 without shiftreg2-7 0.6424778
+dual base 0.6211085 without shiftreg2-7 0.6569292
+edge plans 18 calls 24 wall over 110% 12
+base plans 18 calls 24 wall over 110% 12
+development
+edge points, optimal, finite dual, >110% time 9 0 11 1
+primal 1%,5%,10%,mean clipped 2 3 4 0.4402
+dual 1%,5%,10%,mean clipped 2 5 6 0.1707
+base points, optimal, finite dual, >110% time 9 0 11 1
+primal 1%,5%,10%,mean clipped 1 2 3 0.5311
+dual 1%,5%,10%,mean clipped 2 4 6 0.2086
+highs points, optimal, finite dual, >110% time 8 0 10 2
+primal 1%,5%,10%,mean clipped 3 3 4 0.6415
+dual 1%,5%,10%,mean clipped 3 7 7 0.2621
+scip points, optimal, finite dual, >110% time 9 2 10 0
+primal 1%,5%,10%,mean clipped 3 3 3 0.5933
+dual 1%,5%,10%,mean clipped 3 5 5 0.4393
+edge vs base 2/5/1/1/1/1 4/4/3/0/0/0
+edge vs highs 4/1/2/2/1/1 1/0/9/1/0/0
+edge vs scip 5/1/2/1/1/1 3/0/7/1/0/0
+three seeds regression subset
+primal edge 0.4605772 without rentacar 0.5066349
+primal base 0.5278843 without rentacar 0.4806728
+dual edge 0.1731703 without loopha13 0.1757592
+dual base 0.2513932 without loopha13 0.2151956
+edge plans 28 calls 33 wall over 110% 8
+base plans 27 calls 33 wall over 110% 11
+no historical family overlap
+primal edge 0.75 without shiftreg2-7 0.6666667
+primal base 0.75 without shiftreg2-7 0.6666667
+dual edge 0.1757727 without shiftreg2-7 0.2
+dual base 0.242591 without shiftreg2-7 0.2
+edge plans 9 calls 12 wall over 110% 0
+base plans 9 calls 12 wall over 110% 0
+rentacar edge 30356760.984148603 29179240.13378443
+rentacar base inf 28596821.589457106
+dg012142 edge 23655400.890624966 497366.57885073713
+dg012142 base 24255917.999999978 351562.3672748915
+loopha13 edge inf 5.557245663891872
+loopha13 base inf 3.3949493261076253
+Test3 edge 2674716.063492581 2672535.0593908424
+Test3 base 2674640.9630640717 2672669.0240060803
+blend2 edge 7.964074999999999 7.458216260363962
+blend2 base 7.598985 7.487503211901548
+nsrand-ipx edge 138880.00000000003 29360.999999999996
+nsrand-ipx base 133279.99999128 29360.999999999996
+ger50_17_trans edge 9553.6398 6850.536153808572
+ger50_17_trans base 9553.6398 6850.536153808572
+dolom1 edge 107249814.0 6524384.05635174
+dolom1 base 87182658.0 6524384.05635174
+ab69-40-100 edge -9500831141.0 -13479694141.0
+ab69-40-100 base -9500831141.0 -13479694141.0
+biella1 edge 3343638.89 3059691.001413029
+biella1 base 3343638.89 3059691.001413029
+maxgasflow edge -33354545.550587248 -53404233.90039505
+maxgasflow base -33354545.550587248 -53404233.90039505
+120 assignments from 156 calls

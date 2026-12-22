@@ -1,0 +1,10 @@
+bmoipr2 0 primal 9001099522.9784 18028877298.644604 -39023312.232900545 win
+nursesched-sprint-hidden09 0 dual 183.0 179.0 215.0 win
+bmoipr2 1 primal 18895857816.981003 19770120198.880802 -39023312.232900545 win
+nursesched-sprint-hidden09 1 primal 1198.0 absent 449.0 win
+nursesched-sprint-hidden09 2 primal 1264.0 absent 449.0 win
+primal {'win': 5, 'gain': 6, 'tie': 8, 'neither': 3}
+dual loss neos-820879 0 25007.0 24995.0
+dual {'tie': 15, 'win': 6, 'loss': 1}
+bmoipr2 all three candidate objectives match
+nursesched-sprint-hidden09 all three candidate objectives match

@@ -1,0 +1,17 @@
+ab69-40-100 independent lower -11558979156.0 covers 3 of 3
+biella1 independent lower 3060037.4307631054 covers 3 of 3
+maxgasflow independent lower -53404233.9003616 covers 3 of 3
+transportmoment independent lower -53404233863.48756 covers 1 of 1
+blend2 independent lower 6.89537757175793 covers 0 of 3
+pigeon-08 independent lower -8000.0 covers 3 of 3
+dg012142 independent lower 757818.3587731164 covers 3 of 3
+rentacar independent lower 28805802.301310573 covers 3 of 3
+loopha13 independent lower 6.27541730445906 covers 3 of 3
+cap6000 independent lower -2451537.0 covers 0 of 3
+vpphard independent lower 0.0 covers 3 of 3
+nursesched-sprint-late03 independent lower 35.0 covers 3 of 3
+neos-913984 independent lower 1000.0 covers 3 of 3
+stp3d no independent certificate
+Test3 independent lower 2669532.58906751 covers 0 of 3
+gmut-75-50 independent lower -14182312.966777906 covers 3 of 3
+34 covered Edge bounds in 46 calls

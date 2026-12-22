@@ -3,6 +3,7 @@
 //! side rows and gate requirements. We must account for every possible source,
 //! including ungated ones. Costs and demands round DOWN on a dyadic grid.
 //! The resulting certificate concerns only the original objective.
+pub(super) mod location;
 use super::{Instant, LinearProgram};
 use std::{cmp::Reverse, collections::BinaryHeap, time::Duration};
 

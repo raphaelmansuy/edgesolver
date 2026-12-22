@@ -1,0 +1,22 @@
+runs.csv new 36 pairs
+primal {'tie': 23, 'win': 2, 'both missing': 8, 'loss': 1, 'only parent': 1, 'only current': 1}
+loss dg012142 1 23383003.250000034 23656254.33333334
+loss rentacar 1 2853105399.0423064 
+parent on time 16 error 0.666667
+current on time 15 error 0.694445
+dual {'win': 5, 'tie': 24, 'loss': 7}
+loss loopha13 0 3.478345394807188 3.419325232674215
+loss rentacar 1 26735094.49383752 3659911.073047991
+loss blend2 2 7.598985 7.575196796614177
+loss dg012142 2 422043.16347061505 418650.42453517776
+loss rentacar 2 26514747.342265617 1619933.5791549825
+loss loopha13 2 3.467088610150988 3.388717720367536
+loss Test3 2 2672815.8435863582 2672714.1234744485
+parent on time 19 error 0.574644
+current on time 19 error 0.618817
+runs.csv development 31 pairs
+primal {'both missing': 9, 'tie': 13, 'win': 6, 'loss': 3}
+loss nsrand-ipx 0 112000.0 128160.0
+loss ger50_17_trans 0 9434.170600000001 9492.7322
+loss dolom1 0 77154714.0 88202250.0
+dual {'tie': 22, 'win': 9}

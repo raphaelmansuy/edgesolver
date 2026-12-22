@@ -2217,3 +2217,687 @@ fn priced_terminal_cuts_match_optional_vertex_enumeration() {
     }
     assert!(solved >= 24, "closed {solved} of 32 networks");
 }
+
+#[test]
+fn open_column_prices_respect_enumerated_cover_optima() {
+    // Positive costs and positive coefficients make demand a sufficient
+    // enumeration cap even though every declared upper bound is infinite.
+    for seed in 0..64 {
+        let demand = 2 + seed % 7;
+        let a = 1 + seed % 4;
+        let b = 1 + (seed * 7) % 5;
+        let c = 2 + seed % 11;
+        let d = 1 + (seed * 3) % 7;
+        let optimum = (0..=demand)
+            .flat_map(|x| (0..=demand).map(move |y| (x, y)))
+            .filter(|&(x, y)| a * x + b * y >= demand && x + 2 * y >= 2)
+            .map(|(x, y)| c * x + d * y)
+            .min()
+            .unwrap();
+        let p = LinearProgram::from_triplets(
+            2,
+            2,
+            -1.,
+            vec![c as f64, d as f64],
+            vec![0.; 2],
+            vec![INF; 2],
+            vec![demand as f64, -INF],
+            vec![INF, -2.],
+            vec![true; 2],
+            vec![],
+            vec![(0, 0, a as f64), (0, 1, b as f64), (1, 0, -1.), (1, 1, -2.)],
+        );
+        let lb = dual_sweep::cone_bound(&p, None).unwrap();
+        assert!(lb > -1. && lb <= (optimum - 1) as f64);
+    }
+}
+
+#[test]
+fn prices_flow_through_zero_cost_columns_in_either_order() {
+    // min 3x, 2x >= f, f = 4. Reversing the column order requires
+    // revisiting the price of f after the capacity price decreases.
+    for x in 0..2 {
+        let f = 1 - x;
+        let mut costs = vec![0.; 2];
+        costs[x] = 3.;
+        let lp = LinearProgram::from_triplets(
+            2,
+            2,
+            0.,
+            costs,
+            vec![0.; 2],
+            vec![INF; 2],
+            vec![-INF, 4.],
+            vec![0., 4.],
+            vec![x == 0, x == 1],
+            vec![],
+            vec![(0, x, -2.), (0, f, 1.), (1, f, 1.)],
+        );
+        let lb = dual_sweep::cone_bound(&lp, None).unwrap();
+        assert!((5.999999..=6.).contains(&lb));
+        assert!(dual_sweep::cone_bound(&lp, Some(Instant::now())).is_none());
+    }
+}
+
+#[test]
+fn paired_repairs_move_across_multiple_tight_equalities() {
+    let p = LinearProgram::from_triplets(
+        4,
+        2,
+        0.,
+        vec![7., 2., 6., 3.],
+        vec![0.; 4],
+        vec![1.; 4],
+        vec![1.; 2],
+        vec![1.; 2],
+        vec![true, true, true, false],
+        vec![],
+        vec![(0, 0, 1.), (0, 1, 1.), (1, 2, 1.), (1, 3, 1.)],
+    );
+    let mut r = MipResult::unknown(4);
+    r.offer(&p, vec![1., 0., 1., 0.]);
+    exchange::sweep(&p, &mut r);
+    assert!(exchange::polish(&p, &r.x, r.primal_obj, Some(Instant::now())).is_none());
+    assert_eq!(r.primal_obj, 13.);
+    let (x, z) = exchange::polish(&p, &r.x, r.primal_obj, None).unwrap();
+    assert_eq!(x, vec![0., 1., 0., 1.]);
+    assert_eq!(z, 5.);
+}
+
+#[test]
+fn literal_rounding_restores_continuous_recourse() {
+    let p = LinearProgram::from_triplets(
+        2,
+        1,
+        0.,
+        vec![0., 1.],
+        vec![0.; 2],
+        vec![1., INF],
+        vec![10000.],
+        vec![10000.],
+        vec![true, false],
+        vec![],
+        vec![(0, 0, 10000.), (0, 1, 1.)],
+    );
+    let mut r = MipResult::unknown(2);
+    r.offer(&p, vec![1. - 1e-8, 1e-4]);
+    trail::snap(&p, &mut r, None);
+    assert_eq!(r.x, vec![1., 0.]);
+    assert_eq!(r.primal_obj, 0.);
+}
+
+#[test]
+fn cancellation_preserves_signed_balances_under_permutation() {
+    for b in 0..3 {
+        let v = (b + 1) % 3;
+        let w = (b + 2) % 3;
+        for net in -4i32..=4 {
+            let mut integer = vec![false; 3];
+            integer[b] = true;
+            let mut hi = vec![INF; 3];
+            hi[b] = 1.;
+            let p = LinearProgram::from_triplets(
+                3,
+                3,
+                0.,
+                vec![0.; 3],
+                vec![0.; 3],
+                hi,
+                vec![-INF, -INF, net as f64],
+                vec![0., 12., net as f64],
+                integer,
+                vec![],
+                vec![
+                    (0, v, 1.),
+                    (0, b, -12.),
+                    (1, w, 1.),
+                    (1, b, 12.),
+                    (2, v, 1.),
+                    (2, w, -1.),
+                ],
+            );
+            let mut guide = vec![0.5; 3];
+            guide[v] = 1. + net.max(0) as f64;
+            guide[w] = 1. + (-net).max(0) as f64;
+            let x = trail::cancel(&p, &guide).unwrap();
+            assert_eq!(eval_primal(&p, &x).0, 0.);
+            assert_eq!(x[v] - x[w], net as f64);
+            assert_eq!(x[v] * x[w], 0.);
+        }
+    }
+}
+
+#[test]
+fn cancellation_rejects_a_broken_row_and_refit_preserves_the_gate() {
+    let p = LinearProgram::from_triplets(
+        3,
+        3,
+        0.,
+        vec![0., 1., 1.],
+        vec![0.; 3],
+        vec![1., INF, INF],
+        vec![-INF, -INF, 4.],
+        vec![0., 10., INF],
+        vec![true, false, false],
+        vec![],
+        vec![
+            (0, 1, 1.),
+            (0, 0, -10.),
+            (1, 2, 1.),
+            (1, 0, 10.),
+            (2, 1, 1.),
+            (2, 2, 1.),
+        ],
+    );
+    // v+w is not invariant under cancelling (v,w).
+    assert!(trail::cancel(&p, &[0.5, 3., 2.]).is_none());
+    let start = [1., 8., 0.];
+    assert!(trail::refit(&p, &start, Some(Instant::now()), &mut 0).is_none());
+    let x = trail::refit(&p, &start, None, &mut 0).unwrap();
+    assert_eq!(x, vec![1., 4., 0.]);
+}
+
+#[test]
+fn eager_exchange_cannot_replace_branching_incumbent() {
+    let n = 32;
+    let p = LinearProgram::from_triplets(
+        n,
+        0,
+        0.,
+        vec![1.; n],
+        vec![0.; n],
+        vec![1.; n],
+        vec![],
+        vec![],
+        vec![true; n],
+        vec![],
+        vec![],
+    );
+    let (branch, extra) = exchange::portfolio(&p, &vec![1.; n], n as f64, None);
+    assert_eq!(branch.unwrap().1, 20.);
+    assert_eq!(extra.unwrap().1, 0.);
+}
+
+#[test]
+fn cardinality_walk_accepts_only_checked_improvements() {
+    let mut p = LinearProgram::from_triplets(
+        3,
+        2,
+        0.,
+        vec![-1.; 3],
+        vec![0.; 3],
+        vec![1.; 3],
+        vec![-INF; 2],
+        vec![1., 2.],
+        vec![true; 3],
+        vec![],
+        vec![
+            (0, 0, 1.),
+            (0, 1, 1.),
+            (0, 2, -1.),
+            (1, 0, 1.),
+            (1, 1, 1.),
+            (1, 2, 1.),
+        ],
+    );
+    assert!(exchange::walk(&p, Some(Instant::now())).is_none());
+    let x = exchange::walk(&p, None).unwrap();
+    assert_eq!(eval_primal(&p, &x), (0., -2.));
+    p.c[0] = -2.;
+    assert!(exchange::walk(&p, None).is_none());
+}
+
+#[test]
+fn conditional_gate_bounds_cover_every_continuous_vertex() {
+    // Disjoint rays v,w. For each binary choice the feasible set is a
+    // segment, so testing both endpoints gives the exact optimum.
+    for b in 0..3 {
+        let v = (b + 1) % 3;
+        let w = (b + 2) % 3;
+        for cap in 1..=5 {
+            for a in [-7., 0., 4.] {
+                for d in [-9., 0., 5.] {
+                    let mut costs = vec![0.; 4];
+                    costs[v] = a;
+                    costs[w] = d;
+                    costs[3] = -0.25;
+                    let mut hi = vec![INF; 4];
+                    hi[b] = 1.;
+                    hi[3] = 2.;
+                    let mut integer = vec![false; 4];
+                    integer[b] = true;
+                    let r = cap as f64;
+                    let p = LinearProgram::from_triplets(
+                        4,
+                        3,
+                        1.5,
+                        costs,
+                        vec![0.; 4],
+                        hi,
+                        vec![-INF, -INF, -2. * r],
+                        vec![0., 24., r],
+                        integer,
+                        vec![],
+                        vec![
+                            (0, v, 2.),
+                            (0, b, -16.),
+                            (1, w, 3.),
+                            (1, b, 24.),
+                            (2, v, 1.),
+                            (2, w, -1.),
+                        ],
+                    );
+                    let exact = 1. + (a * r).min(d * (2. * r).min(8.)).min(0.);
+                    let z = gate_bound::bound(&p, None).unwrap();
+                    assert!(z <= exact && exact - z < 1e-10);
+                    assert_eq!(gate_bound::bound(&p, Some(Instant::now())), None);
+                    let mut relaxed = p.clone();
+                    relaxed.is_int[b] = false;
+                    assert_eq!(gate_bound::bound(&relaxed, None), None);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn implication_packing_rolls_back_conflicts_and_cycles() {
+    // The most profitable item requires two incompatible resources.
+    // Rejecting it must undo both the closure and its capacity debits.
+    for shift in 0..6 {
+        let id = |j: usize| (j + shift) % 6;
+        let mut c = vec![0.; 6];
+        for (j, z) in [-10., -4., 0., 0., 1., -2.].into_iter().enumerate() {
+            c[id(j)] = z;
+        }
+        let mut entries = vec![
+            (0, id(2), 2.),
+            (0, id(3), 2.),
+            (1, id(0), 1.),
+            (1, id(1), 1.),
+        ];
+        for (i, (u, v)) in [(0, 2), (0, 3), (1, 4), (4, 2), (2, 4), (5, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            entries.extend([(i + 2, id(u), 1.), (i + 2, id(v), -1.)]);
+        }
+        let p = LinearProgram::from_triplets(
+            6,
+            8,
+            0.,
+            c,
+            vec![0.; 6],
+            vec![1.; 6],
+            vec![-INF; 8],
+            vec![2., 1., 0., 0., 0., 0., 0., 0.],
+            vec![true; 6],
+            vec![],
+            entries,
+        );
+        let x = prerequisites::construct(&p, None).unwrap();
+        assert_eq!(eval_primal(&p, &x), (0., -3.));
+        assert_eq!(prerequisites::construct(&p, None), Some(x));
+        assert_eq!(prerequisites::construct(&p, Some(Instant::now())), None);
+    }
+}
+
+#[test]
+fn closure_fuel_exhaustion_never_returns_a_partial_bundle() {
+    // All starts eventually collide with the last implication. Repeated
+    // walks of the suffix consume the linear work quota before the end.
+    let n = 128;
+    let mut entries = vec![(0, n - 1, 1.)];
+    for i in 1..n {
+        entries.extend([(i, i - 1, 1.), (i, i, -1.)]);
+    }
+    let p = LinearProgram::from_triplets(
+        n,
+        n,
+        0.,
+        vec![-1.; n],
+        vec![0.; n],
+        vec![1.; n],
+        vec![-INF; n],
+        vec![0.; n],
+        vec![true; n],
+        vec![],
+        entries,
+    );
+    let plan = work::Plan::new(&p);
+    assert!(plan.closure_edges < n * n / 2);
+    assert_eq!(prerequisites::construct(&p, None), Some(vec![0.; n]));
+    assert_eq!(plan, work::Plan::new(&p));
+}
+
+#[test]
+fn dual_checkpoints_survive_deterioration_and_basis_failure() {
+    // min 1 + x, x >= 3. A multiplier of one proves four.
+    let p = LinearProgram::from_triplets(
+        1,
+        1,
+        1.,
+        vec![1.],
+        vec![0.],
+        vec![10.],
+        vec![3.],
+        vec![INF],
+        vec![false],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let mut record = lp::DualRecord::new(&p, &p.lx, &p.ux);
+    record.observe(&[2.], Some(&[2.]));
+    record.observe(&[0.], None);
+    record.observe(&[f64::NAN], None);
+    record.observe(&[1., 2.], None);
+    record.observe(&[1.], Some(&[0.]));
+    let best = record.retain(1.);
+    assert!((4. - 1e-12..=4.).contains(&best));
+    assert_eq!(record.retain(4.), 4.);
+    let stopped = super::super::simplex::interrupted(record, 257).unwrap();
+    assert_eq!(stopped.sol.status, LpStatus::IterationLimit);
+    assert_eq!(stopped.sol.iterations, 257);
+    assert_eq!(stopped.sol.safe_dual_bound, best);
+    assert_eq!(p.safe_dual_bound_raw(&stopped.sol.y, &p.lx, &p.ux), best);
+    assert!(stopped.basis.is_none() && stopped.farkas_y.is_none() && stopped.gmi_cuts.is_empty());
+    assert!(!stopped.sol.primal_res.is_finite());
+    let fresh = lp::DualRecord::new(&p, &p.lx, &p.ux);
+    assert!(fresh.interrupted(0).is_none());
+    // Even a perfect checkpoint cannot transfer across a different box.
+    let mut child = lp::DualRecord::new(&p, &[7.], &p.ux);
+    child.observe(&[0.], None);
+    assert!(child.retain(0.) > 7.99);
+    assert!(best <= 4.);
+    let w = p.solve_rpdhg(None, None, Some((&[3.], &[1.])), 1e-7, 0, None);
+    assert_eq!(w.safe_dual_bound, best);
+}
+
+#[test]
+fn unbounded_columns_reject_wrong_sign_checkpoints() {
+    let p = LinearProgram::from_triplets(
+        1,
+        1,
+        -2.,
+        vec![2.],
+        vec![0.],
+        vec![INF],
+        vec![2.],
+        vec![INF],
+        vec![false],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let mut h = lp::DualRecord::new(&p, &p.lx, &p.ux);
+    h.observe(&[3.], None);
+    assert_eq!(h.retain(-INF), -INF);
+    h.observe(&[1.5], None);
+    h.observe(&[3.], None);
+    assert!((0.99..=1.).contains(&h.retain(-INF)));
+}
+
+#[test]
+fn conditional_price_never_exceeds_the_unrestricted_optimum() {
+    // t >= x >= 3. Deliberately give the probe infeasible estimates
+    // both below and above the exact optimum, including a nonzero offset.
+    let n = 128;
+    let mut c = vec![0.; n];
+    c[0] = 2.;
+    let mut l = vec![0.; n];
+    l[1] = 3.;
+    let mut u = vec![1.; n];
+    u[0] = INF;
+    u[1] = INF;
+    let mut discrete = vec![true; n];
+    discrete[0] = false;
+    discrete[1] = false;
+    let p = LinearProgram::from_triplets(
+        n,
+        1,
+        -1.,
+        c,
+        l,
+        u,
+        vec![0.],
+        vec![INF],
+        discrete,
+        vec![],
+        vec![(0, 0, 1.), (0, 1, -1.)],
+    );
+    let mut iters = 0;
+    for guide in [2., 5., 10., 40.] {
+        let b = gate_bound::sublevel(&p, guide, None, &mut iters).unwrap();
+        assert!(b <= 5. && b <= guide && b.is_finite());
+    }
+    assert!(iters > 0);
+    assert_eq!(
+        gate_bound::sublevel(&p, 8., Some(Instant::now()), &mut iters),
+        None
+    );
+    assert_eq!(&p.ux[..2], &[INF, INF]);
+}
+
+#[test]
+fn recourse_exchanges_repair_an_equality_without_changing_the_bound() {
+    let p = LinearProgram::from_triplets(
+        3,
+        2,
+        0.,
+        vec![10., 1., 0.],
+        vec![0.; 3],
+        vec![INF, 4., 1.],
+        vec![6., -INF],
+        vec![6., 0.],
+        vec![false, false, true],
+        vec![],
+        vec![(0, 0, 1.), (0, 1, 1.), (1, 1, 1.), (1, 2, -4.)],
+    );
+    let x = [6., 0., 1.];
+    assert!(exchange::has_recourse(&p));
+    let (plan, z) = exchange::continuous(&p, &x, 60., None).unwrap();
+    assert!((24. ..60.).contains(&z));
+    assert_eq!(eval_primal(&p, &plan), (0., z));
+    assert!(exchange::continuous(&p, &x, 60., Some(Instant::now())).is_none());
+}
+
+#[test]
+fn interrupted_simplex_never_publishes_a_phase_one_basis() {
+    let p = LinearProgram::from_triplets(
+        1,
+        1,
+        0.,
+        vec![2.],
+        vec![0.],
+        vec![10.],
+        vec![3.],
+        vec![INF],
+        vec![false],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    for r in [
+        solve_dual_simplex(&p, None, None, None, 0, true, None),
+        solve_sparse_dual_simplex(&p, None, None, None, 0, true, None),
+        solve_sparse_primal_simplex(&p, None, None, None, 0, true, None),
+        solve_sparse_primal_simplex(&p, None, None, None, 100, true, Some(Instant::now())),
+    ] {
+        let r = r.unwrap();
+        assert!(matches!(
+            r.sol.status,
+            LpStatus::IterationLimit | LpStatus::TimeLimit
+        ));
+        assert!(r.basis.is_none() && r.farkas_y.is_none() && r.gmi_cuts.is_empty());
+        assert!(!r.sol.primal_res.is_finite());
+        assert!(r.sol.safe_dual_bound <= 6.);
+    }
+}
+
+#[test]
+fn open_endpoint_checkpoint_keeps_the_repriced_witness() {
+    let p = LinearProgram::from_triplets(
+        1,
+        1,
+        0.,
+        vec![2.],
+        vec![0.],
+        vec![INF],
+        vec![3.],
+        vec![INF],
+        vec![false],
+        vec![],
+        vec![(0, 0, 1.)],
+    );
+    let mut h = lp::DualRecord::new(&p, &p.lx, &p.ux);
+    h.observe(&[2.], None);
+    h.observe(&[0.], None);
+    let stopped = h.interrupted(64).unwrap();
+    assert!((5.999999..=6.).contains(&stopped.safe_dual_bound));
+    assert_eq!(
+        stopped.safe_dual_bound,
+        p.safe_dual_bound_raw(&stopped.y, &p.lx, &p.ux)
+    );
+}
+
+#[test]
+fn projected_fees_bound_every_interrupted_frontier() {
+    // Two private integer recipes, an activation charge, and a shared lower
+    // demand. Exhaust the ORIGINAL variables independently of the projection.
+    for seed in 0..24 {
+        let (a, b) = ((seed % 4 + 1) as f64, (seed % 5 + 1) as f64);
+        let (f, g) = ((seed % 7 + 1) as f64, (seed % 3 + 1) as f64);
+        let demand = 1. + f64::from(seed) % (2. * a + 2. * b);
+        let build = |second_gate| {
+            LinearProgram::from_triplets(
+                6,
+                5,
+                0.5,
+                vec![0., 0., f, g, 0., 0.],
+                vec![0.; 6],
+                vec![2., 2., 1., 1., INF, INF],
+                vec![0., 0., -INF, -INF, demand],
+                vec![0., 0., 0., 0., INF],
+                vec![true, true, true, true, false, false],
+                vec![],
+                vec![
+                    (0, 0, -a),
+                    (0, 4, 1.),
+                    (1, 1, -b),
+                    (1, 5, 1.),
+                    (2, 4, 1.),
+                    (2, 2, -2. * a),
+                    (3, 5, 1.),
+                    (3, second_gate, -2. * b),
+                    (4, 4, 1.),
+                    (4, 5, 1.),
+                ],
+            )
+        };
+        let lp = build(3);
+        let mut opt = INF;
+        for i in 0..=2 {
+            for j in 0..=2 {
+                for mask in 0..4 {
+                    let x = [
+                        i as f64,
+                        j as f64,
+                        (mask & 1) as f64,
+                        (mask >> 1) as f64,
+                        a * i as f64,
+                        b * j as f64,
+                    ];
+                    let (v, z) = eval_primal(&lp, &x);
+                    if v == 0. {
+                        opt = opt.min(z);
+                    }
+                }
+            }
+        }
+        let mut floor = f64::NEG_INFINITY;
+        for cap in [0, 1, 2, 3, 5, 7, 50] {
+            let r = batches::solve(&lp, None, cap).unwrap();
+            assert!(r.nodes <= cap && r.dual_bound >= floor && r.dual_bound <= opt);
+            floor = r.dual_bound;
+            if r.status != Status::Unknown {
+                assert_eq!(eval_primal(&lp, &r.x), (0., r.primal_obj));
+                assert!(r.primal_obj >= opt);
+            }
+            if cap == 50 {
+                assert_eq!(r.status, Status::Optimal);
+                assert_eq!(r.primal_obj, opt);
+            }
+        }
+        // A second gate cannot reuse an already charged bit.
+        let invalid = build(2);
+        assert!(batches::solve(&invalid, None, 50).is_none());
+    }
+}
+
+#[test]
+fn site_prices_survive_permuted_clients_and_extra_rows() {
+    // Four sites, three clients, shared radius. Compare with every
+    // selection and assignment, including a non-nearest assignment.
+    for seed in 0..16 {
+        let mut rows: Vec<_> = (0..4).map(|j| (0, j, 1.)).collect();
+        let mut c = vec![0.; 17];
+        c[16] = 0.5;
+        let mut lo = vec![-INF; 28];
+        lo[..4].copy_from_slice(&[2., 1., 1., 1.]);
+        let mut hi = vec![0.; 28];
+        hi[..4].copy_from_slice(&lo[..4]);
+        for k in 0..12 {
+            let j = k + 4;
+            let site = (k + seed + k / 4) % 4;
+            let cost = ((j * 7 + seed * 3 + j * seed) % 13 + 1) as f64 / 3.;
+            c[j] = cost;
+            rows.extend([
+                (1 + k / 4, j, 1.),
+                (4 + k, j, 1.),
+                (4 + k, site, -1.),
+                (16 + k, j, cost),
+                (16 + k, 16, -1.),
+            ]);
+        }
+        let mut upper = vec![1.; 17];
+        upper[16] = INF;
+        let mut int = vec![true; 17];
+        int[16] = false;
+        let lp = LinearProgram::from_triplets(
+            17,
+            28,
+            0.,
+            c,
+            vec![0.; 17],
+            upper,
+            lo,
+            hi,
+            int,
+            vec![],
+            rows,
+        );
+        let r = service::location::propose(&lp, None).unwrap();
+        let (v, z) = eval_primal(&lp, &r.point.unwrap());
+        assert_eq!(v, 0.);
+        let mut opt = INF;
+        for sites in [3, 5, 6, 9, 10, 12] {
+            for choices in 0..64 {
+                let mut x = [0f64; 17];
+                for (j, val) in x[..4].iter_mut().enumerate() {
+                    *val = ((sites >> j) & 1) as f64;
+                }
+                for i in 0..3 {
+                    let j = 4 + 4 * i + ((choices >> (2 * i)) & 3);
+                    x[j] = 1.;
+                    x[16] = x[16].max(lp.c[j]);
+                }
+                let (viol, obj) = eval_primal(&lp, &x);
+                if viol == 0. {
+                    opt = opt.min(obj);
+                }
+            }
+        }
+        assert!(r.bound > 0. && r.bound <= opt && opt <= z);
+        let mut invalid = lp;
+        invalid.uc[4] = 1.;
+        assert!(service::location::propose(&invalid, None).is_none());
+    }
+}

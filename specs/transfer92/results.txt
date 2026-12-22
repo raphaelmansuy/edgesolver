@@ -1,0 +1,69 @@
+HiGHS gap stop blend2 7.305142800099614e-05
+HiGHS gap stop manna81 7.597052343690648e-05
+53 assignments verified in 80 calls
+targets
+edge points, optimal, finite dual, >110% time 2 0 2 0
+primal 1%,5%,10%,mean clipped 0 0 0 0.2438
+dual 1%,5%,10%,mean clipped 1 1 1 0.1843
+base points, optimal, finite dual, >110% time 1 0 2 0
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.2183
+highs points, optimal, finite dual, >110% time 1 0 1 1
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.5
+scip points, optimal, finite dual, >110% time 2 0 2 0
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 1 1 1 0.4705
+edge vs base 1/0/0/1/0/0 1/1/0/0/0/0
+edge vs highs 1/0/0/1/0/0 0/0/1/1/0/0
+edge vs scip 2/0/0/0/0/0 1/0/1/0/0/0
+related
+edge points, optimal, finite dual, >110% time 4 0 4 0
+primal 1%,5%,10%,mean clipped 0 0 0 0.5812
+dual 1%,5%,10%,mean clipped 0 1 2 0.3495
+base points, optimal, finite dual, >110% time 1 0 4 2
+primal 1%,5%,10%,mean clipped 0 0 0 0.9138
+dual 1%,5%,10%,mean clipped 0 0 0 0.3909
+highs points, optimal, finite dual, >110% time 0 0 0 4
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 0 1.0
+scip points, optimal, finite dual, >110% time 3 0 4 0
+primal 1%,5%,10%,mean clipped 0 0 0 1.0
+dual 1%,5%,10%,mean clipped 0 0 1 0.7654
+edge vs base 1/0/0/3/0/0 3/1/0/0/0/0
+edge vs highs 0/0/0/4/0/0 0/0/0/4/0/0
+edge vs scip 3/0/0/1/0/0 3/1/0/0/0/0
+other
+edge points, optimal, finite dual, >110% time 9 3 12 0
+primal 1%,5%,10%,mean clipped 5 5 6 0.4586
+dual 1%,5%,10%,mean clipped 5 6 6 0.3916
+base points, optimal, finite dual, >110% time 9 3 12 2
+primal 1%,5%,10%,mean clipped 5 5 6 0.4586
+dual 1%,5%,10%,mean clipped 5 6 6 0.3916
+highs points, optimal, finite dual, >110% time 8 2 11 2
+primal 1%,5%,10%,mean clipped 5 5 5 0.5329
+dual 1%,5%,10%,mean clipped 4 7 7 0.3928
+scip points, optimal, finite dual, >110% time 7 5 9 1
+primal 1%,5%,10%,mean clipped 5 5 5 0.5404
+dual 1%,5%,10%,mean clipped 5 6 6 0.4733
+edge vs base 1/8/0/0/0/3 0/11/1/0/0/0
+edge vs highs 2/3/2/2/1/2 2/4/5/1/0/0
+edge vs scip 1/4/2/2/0/3 1/4/4/3/0/0
+overall
+edge points, optimal, finite dual, >110% time 15 3 18 0
+primal 1%,5%,10%,mean clipped 5 5 6 0.462
+dual 1%,5%,10%,mean clipped 6 8 9 0.3592
+base points, optimal, finite dual, >110% time 11 3 18 4
+primal 1%,5%,10%,mean clipped 5 5 6 0.6199
+dual 1%,5%,10%,mean clipped 6 7 7 0.3722
+highs points, optimal, finite dual, >110% time 9 2 12 7
+primal 1%,5%,10%,mean clipped 5 5 5 0.6886
+dual 1%,5%,10%,mean clipped 5 8 8 0.5396
+scip points, optimal, finite dual, >110% time 12 5 15 1
+primal 1%,5%,10%,mean clipped 5 5 5 0.6936
+dual 1%,5%,10%,mean clipped 6 7 8 0.5379
+edge vs base 3/8/0/4/0/3 4/13/1/0/0/0
+edge vs highs 3/3/2/7/1/2 2/4/6/6/0/0
+edge vs scip 6/4/2/3/0/3 5/5/5/3/0/0
+edge process times median 1.9198235000000001 max 2.091398 over 2s 5 over 2.2s 0 of 22
+base process times median 2.0779255 max 2.264165 over 2s 18 over 2.2s 4 of 22

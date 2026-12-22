@@ -1,0 +1,13 @@
+native gap stop drayage-25-27 highs
+28 verified plans in 36 calls
+edge points, optimal, finite dual, >110% time 9 1 12 0
+primal 1%,5%,10%,mean clipped 2 2 3 0.6211
+dual 1%,5%,10%,mean clipped 2 2 2 0.3868
+highs points, optimal, finite dual, >110% time 10 2 10 1
+primal 1%,5%,10%,mean clipped 4 5 5 0.4657
+dual 1%,5%,10%,mean clipped 4 6 7 0.3634
+scip points, optimal, finite dual, >110% time 9 2 10 0
+primal 1%,5%,10%,mean clipped 3 3 3 0.6139
+dual 1%,5%,10%,mean clipped 3 4 6 0.5132
+edge vs highs 1/3/4/1/2/1 1/3/6/2/0/0
+edge vs scip 5/2/2/0/0/3 3/3/4/2/0/0

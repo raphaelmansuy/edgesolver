@@ -4,6 +4,7 @@
 //! projection has lower endpoint -p in both cases. All dual prices
 //! are evaluated on the original matrix, including ignored rows.
 use super::super::eval_primal;
+use super::super::work::Plan;
 use super::{Instant, LinearProgram, Proposal, Rng, row, valid};
 
 struct Limit {
@@ -374,7 +375,11 @@ impl Cover {
         }
         let mut bound = f64::NEG_INFINITY;
         let mut iters = 0;
-        for t in 1..=EPOCH * 384 {
+        let epochs = Plan::new(lp).price_epochs as u64;
+        // Freeze guidance at a fixed prefix. Further pricing only strengthens
+        // the certificate and cannot reshuffle the primal trajectory.
+        let mut guide = None;
+        for t in 1..=EPOCH * epochs {
             if t % 16 == 1 && Instant::now() >= end {
                 break;
             }
@@ -399,6 +404,9 @@ impl Cover {
                 continue;
             }
             bound = bound.max(lp.safe_dual_bound_raw(&prices, &lp.lx, &lp.ux));
+            if t == EPOCH * epochs.min(16) {
+                guide = Some(avg.clone());
+            }
             if t == 4 * EPOCH {
                 for v in &mut step {
                     *v *= scale / self.scale;
@@ -423,7 +431,7 @@ impl Cover {
                 factor[i] = scale / (act[i].max(r.unit) * r.unit);
             }
         }
-        (bound, avg, iters)
+        (bound, guide.unwrap_or(avg), iters)
     }
 
     fn toggle(&self, lp: &LinearProgram, act: &mut [f64], j: usize, d: f64) -> f64 {
@@ -456,16 +464,29 @@ impl Cover {
             .collect();
 
         let now = Instant::now();
-        let mut seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
-        for attempt in 0..1000 {
+        let seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
+        let trace = std::env::var_os("EDGESOLVER_TRACE_MIP").is_some();
+        for attempt in 0..Plan::new(lp).repairs {
             if Instant::now() >= end {
                 break;
             }
             x.fill(0.);
             act.fill(0.);
-            if let Some(start) = seed.take() {
+            // A common random threshold preserves the order of the averaged
+            // relaxation. Use it for periodic restarts, then repair uncovered
+            // rows. Keep the projected start when one is available.
+            let start = if attempt == 0
+                && let Some(v) = seed.as_ref()
+            {
+                Some((v.as_slice(), 0.5))
+            } else if attempt % 8 == 0 && guide.iter().any(|&v| v > 0.) {
+                Some((guide, 0.25 + 0.5 * rng.unit()))
+            } else {
+                None
+            };
+            if let Some((start, cutoff)) = start {
                 for &j in &self.cols {
-                    if start[j] <= 0.5 {
+                    if start[j] <= cutoff {
                         continue;
                     }
                     x[j] = 1.;
@@ -517,7 +538,7 @@ impl Cover {
                 }
             }
             repair.improve(&mut x, &mut act, 1);
-            if attempt == 0 {
+            if attempt % 64 == 0 {
                 repair.improve(&mut x, &mut act, 2)
             }
             for &i in &self.rows {
@@ -526,6 +547,9 @@ impl Cover {
             }
             let (v, obj) = eval_primal(lp, &x);
             if v <= 1e-7 && obj < best {
+                if trace {
+                    eprintln!("mip cover attempt={} obj={obj}", attempt + 1);
+                }
                 best = obj;
                 point = Some(x.clone())
             }
@@ -538,8 +562,14 @@ pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<P
     let model = Cover::read(lp)?;
     let now = Instant::now();
     let span = end.saturating_duration_since(now);
-    let pricing = (span / 4).max(span.saturating_sub(std::time::Duration::from_secs(3)));
+    let pricing = (span * 2 / 5).max(span.saturating_sub(std::time::Duration::from_secs(3)));
     let (bound, guide, iters) = model.price(lp, now + pricing);
+    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        eprintln!(
+            "mip cover price iters={iters} bound={bound} plan={:?}",
+            Plan::new(lp)
+        );
+    }
     let point = model.plan(lp, end, &guide, rng);
     Some(Proposal {
         point,

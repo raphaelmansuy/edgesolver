@@ -1,0 +1,5 @@
+21 cases, free capacity 1242 lower 21166
+trial covers 3 bounds
+middle covers 3 bounds
+transfer90 covers 3 bounds
+paired covers 3 bounds

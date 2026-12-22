@@ -1,0 +1,871 @@
+diff --git a/src/search/mip.rs b/src/search/mip.rs
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -5,6 +5,7 @@
+ //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
+ //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+ mod activation;
++mod batches;
+ mod capacity;
+ mod columns;
+ mod common_resource;
+@@ -2547,8 +2548,11 @@
+     // point or bound. Debit every completed design against the caller's limit.
+     let now = Instant::now();
+     let until = deadline.map(|d| now + d.saturating_duration_since(now) * 2 / 3);
+-    let special = construction::circuit::solve(orig_lp, until, remaining)
+-        .map(|r| (r, "budgeted-circuit"))
++    let special = batches::solve(orig_lp, until, remaining)
++        .map(|r| (r, "batch-projection"))
++        .or_else(|| {
++            construction::circuit::solve(orig_lp, until, remaining).map(|r| (r, "budgeted-circuit"))
++        })
+         .or_else(|| {
+             construction::ternary::solve(orig_lp, until, remaining).map(|r| (r, "signed-products"))
+         })
+@@ -2605,11 +2609,12 @@
+         result.nodes = spent_before_tree;
+         return (result, "lot-calendar");
+     }
++    let location = service::location::propose(orig_lp, deadline);
+     let proposal = channel
+         .map(|r| construction::Proposal {
+             point: (r.status == Status::Feasible).then_some(r.x),
+             bound: r.dual_bound,
+-            iters: 0,
++            iters: r.lp_iters,
+         })
+         .or_else(|| construction::propose(orig_lp, seed, deadline, &mut remaining));
+     let spent_before_tree = max_nodes - remaining;
+@@ -2729,7 +2734,11 @@
+             result.x = candidate.x;
+         }
+     }
+-    for candidate in proposal.into_iter().chain(priced_columns.map(|(p, _)| p)) {
++    for candidate in proposal
++        .into_iter()
++        .chain(location)
++        .chain(priced_columns.map(|(p, _)| p))
++    {
+         if let Some(x) = candidate.point {
+             result.offer(orig_lp, x);
+         }
+@@ -3537,13 +3546,30 @@
+     if trace {
+         eprintln!("mip root work={work:?}");
+     }
++    // A single continuous objective defined by a wide balance row can
++    // hide useful cut gains behind a large additive offset.
++    let mut priced = lp.c.iter().enumerate().filter(|(_, c)| **c != 0.);
++    let balance_root = original.is_some()
++        && !cutoff_ub.is_finite()
++        && lp.num_cons <= 6000
++        && lp.row_val.len() <= 120_000
++        && priced.next().is_some_and(|(j, _)| {
++            !lp.is_int[j]
++                && (lp.col_ptr[j]..lp.col_ptr[j + 1]).any(|k| {
++                    let i = lp.row_idx[k];
++                    lp.lc[i] == lp.uc[i] && lp.row_ptr[i + 1] - lp.row_ptr[i] >= 128
++                })
++        })
++        && priced.next().is_none();
+     let root_lp_iters = work.root_iterations;
+     let root_deadline = deadline.map(|d| {
+         let now = Instant::now();
+         if d <= now {
+             now
+         } else {
+-            now + if few_integers {
++            now + if balance_root {
++                d.duration_since(now) * 3 / 5
++            } else if few_integers {
+                 d.duration_since(now) / 2
+             } else if gated_root {
+                 d.duration_since(now) * 2 / 5
+@@ -3863,7 +3889,8 @@
+         // new fractional rows even after a small first gain.
+         let gain = next_sol.safe_dual_bound - root_lp.safe_dual_bound;
+         let scale = 1. + root_lp.safe_dual_bound.abs();
+-        let significant = gain > 2e-4 * scale;
++        let significant = gain > 2e-4 * scale
++            || (balance_root && next_basis.is_some() && gain > 1e-6 && _cut_round < 8);
+         let improved = significant
+             || (bounded_dense && next_basis.is_some() && _cut_round < 9 && gain > 1e-6)
+             || (gain > 1e-5 * scale
+@@ -3893,7 +3920,10 @@
+             gmi_pool = next_gmi;
+             // Mid-Loop Lean Cut-Aging (SCIP/HiGHS discipline): every 4 rounds, drop slack
+             // non-binding cuts so the LP basis stays compact (15–48 active cuts, not 500)!
+-            if (_cut_round & 3) == 3
++            // A cold solve after deleting rows can cost more than all
++            // remaining warm pivots. Keep the bounded balance cut pool.
++            if !balance_root
++                && (_cut_round & 3) == 3
+                 && active_lp.num_cons > lp.num_cons + 48
+                 && let Some(kept_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+             {
+@@ -3940,7 +3970,8 @@
+         (active_lp, root_lp, root_basis, root_lb) = saved;
+     }
+     // Root Cut-Pool Cleanup (DRY helper): purge inactive non-binding root cuts before B&C!
+-    if active_lp.num_cons > lp.num_cons + 8
++    if !balance_root
++        && active_lp.num_cons > lp.num_cons + 8
+         && let Some(active_cuts) = purge_inactive_cuts(lp, &active_lp, &root_lp, 16)
+     {
+         let pruned_lp = lp.with_extra_rows(&active_cuts);
+diff --git a/src/search/mip/service.rs b/src/search/mip/service.rs
+--- a/src/search/mip/service.rs
++++ b/src/search/mip/service.rs
+@@ -3,6 +3,7 @@
+ //! side rows and gate requirements. We must account for every possible source,
+ //! including ungated ones. Costs and demands round DOWN on a dyadic grid.
+ //! The resulting certificate concerns only the original objective.
++pub(super) mod location;
+ use super::{Instant, LinearProgram};
+ use std::{cmp::Reverse, collections::BinaryHeap, time::Duration};
+ 
+diff --git a/src/search/mip/oracles.rs b/src/search/mip/oracles.rs
+--- a/src/search/mip/oracles.rs
++++ b/src/search/mip/oracles.rs
+@@ -2757,3 +2757,147 @@
+         p.safe_dual_bound_raw(&stopped.y, &p.lx, &p.ux)
+     );
+ }
++
++#[test]
++fn projected_fees_bound_every_interrupted_frontier() {
++    // Two private integer recipes, an activation charge, and a shared lower
++    // demand. Exhaust the ORIGINAL variables independently of the projection.
++    for seed in 0..24 {
++        let (a, b) = ((seed % 4 + 1) as f64, (seed % 5 + 1) as f64);
++        let (f, g) = ((seed % 7 + 1) as f64, (seed % 3 + 1) as f64);
++        let demand = 1. + f64::from(seed) % (2. * a + 2. * b);
++        let build = |second_gate| {
++            LinearProgram::from_triplets(
++                6,
++                5,
++                0.5,
++                vec![0., 0., f, g, 0., 0.],
++                vec![0.; 6],
++                vec![2., 2., 1., 1., INF, INF],
++                vec![0., 0., -INF, -INF, demand],
++                vec![0., 0., 0., 0., INF],
++                vec![true, true, true, true, false, false],
++                vec![],
++                vec![
++                    (0, 0, -a),
++                    (0, 4, 1.),
++                    (1, 1, -b),
++                    (1, 5, 1.),
++                    (2, 4, 1.),
++                    (2, 2, -2. * a),
++                    (3, 5, 1.),
++                    (3, second_gate, -2. * b),
++                    (4, 4, 1.),
++                    (4, 5, 1.),
++                ],
++            )
++        };
++        let lp = build(3);
++        let mut opt = INF;
++        for i in 0..=2 {
++            for j in 0..=2 {
++                for mask in 0..4 {
++                    let x = [
++                        i as f64,
++                        j as f64,
++                        (mask & 1) as f64,
++                        (mask >> 1) as f64,
++                        a * i as f64,
++                        b * j as f64,
++                    ];
++                    let (v, z) = eval_primal(&lp, &x);
++                    if v == 0. {
++                        opt = opt.min(z);
++                    }
++                }
++            }
++        }
++        let mut floor = f64::NEG_INFINITY;
++        for cap in [0, 1, 2, 3, 5, 7, 50] {
++            let r = batches::solve(&lp, None, cap).unwrap();
++            assert!(r.nodes <= cap && r.dual_bound >= floor && r.dual_bound <= opt);
++            floor = r.dual_bound;
++            if r.status != Status::Unknown {
++                assert_eq!(eval_primal(&lp, &r.x), (0., r.primal_obj));
++                assert!(r.primal_obj >= opt);
++            }
++            if cap == 50 {
++                assert_eq!(r.status, Status::Optimal);
++                assert_eq!(r.primal_obj, opt);
++            }
++        }
++        // A second gate cannot reuse an already charged bit.
++        let invalid = build(2);
++        assert!(batches::solve(&invalid, None, 50).is_none());
++    }
++}
++
++#[test]
++fn site_prices_survive_permuted_clients_and_extra_rows() {
++    // Four sites, three clients, shared radius. Compare with every
++    // selection and assignment, including a non-nearest assignment.
++    for seed in 0..16 {
++        let mut rows: Vec<_> = (0..4).map(|j| (0, j, 1.)).collect();
++        let mut c = vec![0.; 17];
++        c[16] = 0.5;
++        let mut lo = vec![-INF; 28];
++        lo[..4].copy_from_slice(&[2., 1., 1., 1.]);
++        let mut hi = vec![0.; 28];
++        hi[..4].copy_from_slice(&lo[..4]);
++        for k in 0..12 {
++            let j = k + 4;
++            let site = (k + seed + k / 4) % 4;
++            let cost = ((j * 7 + seed * 3 + j * seed) % 13 + 1) as f64 / 3.;
++            c[j] = cost;
++            rows.extend([
++                (1 + k / 4, j, 1.),
++                (4 + k, j, 1.),
++                (4 + k, site, -1.),
++                (16 + k, j, cost),
++                (16 + k, 16, -1.),
++            ]);
++        }
++        let mut upper = vec![1.; 17];
++        upper[16] = INF;
++        let mut int = vec![true; 17];
++        int[16] = false;
++        let lp = LinearProgram::from_triplets(
++            17,
++            28,
++            0.,
++            c,
++            vec![0.; 17],
++            upper,
++            lo,
++            hi,
++            int,
++            vec![],
++            rows,
++        );
++        let r = service::location::propose(&lp, None).unwrap();
++        let (v, z) = eval_primal(&lp, &r.point.unwrap());
++        assert_eq!(v, 0.);
++        let mut opt = INF;
++        for sites in [3, 5, 6, 9, 10, 12] {
++            for choices in 0..64 {
++                let mut x = [0f64; 17];
++                for (j, val) in x[..4].iter_mut().enumerate() {
++                    *val = ((sites >> j) & 1) as f64;
++                }
++                for i in 0..3 {
++                    let j = 4 + 4 * i + ((choices >> (2 * i)) & 3);
++                    x[j] = 1.;
++                    x[16] = x[16].max(lp.c[j]);
++                }
++                let (viol, obj) = eval_primal(&lp, &x);
++                if viol == 0. {
++                    opt = opt.min(obj);
++                }
++            }
++        }
++        assert!(r.bound > 0. && r.bound <= opt && opt <= z);
++        let mut invalid = lp;
++        invalid.uc[4] = 1.;
++        assert!(service::location::propose(&invalid, None).is_none());
++    }
++}
+diff --git a/src/search/mip/batches.rs b/src/search/mip/batches.rs
+new file mode 100644
+--- /dev/null
++++ b/src/search/mip/batches.rs
+@@ -0,0 +1,321 @@
++//! Finite fixed-charge quantities. Project private integer recipes onto
++//! their attainable amounts. Only shared resource rows enter the LP.
++use super::{LinearProgram, LpStatus, MipResult, Status, solve_dual_simplex};
++use std::{cmp::Reverse, collections::BinaryHeap, time::Instant};
++
++type Level = (f64, Vec<(usize, f64)>);
++type Domain = Vec<(u8, u8)>;
++type Frontier = BinaryHeap<Reverse<(u64, Domain)>>;
++
++fn branch(queue: &mut Frontier, mut domain: Domain, i: usize, m: u8, lb: f64) {
++    let bits = if lb > 0. { lb.to_bits() } else { 0 };
++    let mut left = domain.clone();
++    left[i].1 = m;
++    domain[i].0 = m + 1;
++    queue.push(Reverse((bits, left)));
++    queue.push(Reverse((bits, domain)));
++}
++
++struct Batch {
++    amount: usize,
++    gate: usize,
++    levels: Vec<Level>,
++}
++
++fn detect(p: &LinearProgram) -> Option<(Vec<Batch>, Vec<usize>, LinearProgram)> {
++    if p.num_vars > 2000
++        || p.num_cons > 2000
++        || p.row_val.len() > 50000
++        || p.c0 < 0.
++        || !p.c0.is_finite()
++        || p.lx.iter().any(|&v| v < 0.)
++        || p.c.iter().any(|&c| !(0.0..=1e12).contains(&c))
++    {
++        return None;
++    }
++    let mut hidden = vec![false; p.num_vars];
++    let mut omit = vec![false; p.num_cons];
++    let mut groups = vec![];
++    for i in 0..p.num_cons {
++        let range = p.row_ptr[i]..p.row_ptr[i + 1];
++        if !(2..=5).contains(&range.len()) || p.lc[i] != 0. || p.uc[i] != 0. {
++            continue;
++        }
++        let mut amounts = range
++            .clone()
++            .filter(|&k| !p.is_int[p.col_idx[k]] && p.row_val[k] == 1.);
++        let Some(k) = amounts.next() else {
++            continue;
++        };
++        let amount = p.col_idx[k];
++        if amounts.next().is_some() || p.c[amount] != 0. || p.lx[amount] != 0. {
++            continue;
++        }
++        // At most four terms of size 64 * 10^9. All sums are
++        // exact integers in binary64. Keep one lifting plan per value.
++        let mut levels = vec![(0., Vec::new())];
++        for t in range.filter(|&t| t != k) {
++            let j = p.col_idx[t];
++            let a = -p.row_val[t];
++            if !p.is_int[j]
++                || hidden[j]
++                || p.c[j] != 0.
++                || p.lx[j] != 0.
++                || !(1.0..=1e9).contains(&a)
++                || a.fract() != 0.
++                || !(0.0..=64.).contains(&p.ux[j])
++                || p.ux[j].fract() != 0.
++                || (p.ux[j] as usize + 1) * levels.len() > 128
++            {
++                return None;
++            }
++            hidden[j] = true;
++            let old = levels.len();
++            for v in 1..=p.ux[j] as usize {
++                for r in 0..old {
++                    let (q, mut plan) = levels[r].clone();
++                    plan.push((j, v as f64));
++                    levels.push((q + a * v as f64, plan));
++                }
++            }
++        }
++        levels.sort_by(|a, b| a.0.total_cmp(&b.0));
++        levels.dedup_by(|a, b| a.0 == b.0);
++        let (gate, row) = (p.col_ptr[amount]..p.col_ptr[amount + 1]).find_map(|t| {
++            let r = p.row_idx[t];
++            let b = p.row_ptr[r];
++            if p.row_ptr[r + 1] - b != 2 || p.uc[r] != 0. || p.col_val[t] <= 0. {
++                return None;
++            }
++            let h = b + usize::from(p.col_idx[b] == amount);
++            let y = p.col_idx[h];
++            (p.row_val[h] < 0. && p.is_int[y] && p.lx[y] == 0. && p.ux[y] == 1. && p.c[y] > 0.)
++                .then_some((y, r))
++        })?;
++        if hidden[gate] || groups.iter().any(|g: &Batch| g.amount == amount) {
++            return None;
++        }
++        hidden[gate] = true;
++        omit[row] = true;
++        omit[i] = true;
++        groups.push(Batch {
++            amount,
++            gate,
++            levels,
++        });
++    }
++    if groups.is_empty() || groups.len() > 256 {
++        return None;
++    }
++    let mut keep: Vec<_> = groups.iter().map(|g| g.amount).collect();
++    let mut idx = vec![usize::MAX; p.num_vars];
++    for (j, &col) in keep.iter().enumerate() {
++        idx[col] = j;
++    }
++    for j in 0..p.num_vars {
++        if hidden[j] || idx[j] != usize::MAX {
++            continue;
++        }
++        if p.is_int[j] {
++            if p.lx[j] != 0. {
++                return None;
++            }
++            continue;
++        }
++        if !p.ux[j].is_finite() || p.c[j] != 0. {
++            return None;
++        }
++        idx[j] = keep.len();
++        keep.push(j);
++    }
++    let (mut lo, mut hi, mut triples) = (vec![], vec![], vec![]);
++    for (r, &skip) in omit.iter().enumerate() {
++        if skip {
++            continue;
++        }
++        let row = p.row_ptr[r]..p.row_ptr[r + 1];
++        // Dropping a private singleton only relaxes the lower bound.
++        // Every lifted incumbent is checked against all original rows.
++        if row.len() == 1 && idx[p.col_idx[row.start]] == usize::MAX {
++            continue;
++        }
++        for k in row {
++            let j = idx[p.col_idx[k]];
++            if j == usize::MAX {
++                return None;
++            }
++            triples.push((lo.len(), j, p.row_val[k]));
++        }
++        lo.push(p.lc[r]);
++        hi.push(p.uc[r]);
++    }
++    if lo.is_empty() || lo.len() > 48 {
++        return None;
++    }
++    let pick = |v: &[f64]| keep.iter().map(|&j| v[j]).collect();
++    let lp = LinearProgram::from_triplets(
++        keep.len(),
++        lo.len(),
++        p.c0,
++        pick(&p.c),
++        pick(&p.lx),
++        pick(&p.ux),
++        lo,
++        hi,
++        vec![false; keep.len()],
++        vec![],
++        triples,
++    );
++    Some((groups, keep, lp))
++}
++
++pub(super) fn solve(p: &LinearProgram, end: Option<Instant>, limit: u64) -> Option<MipResult> {
++    let (groups, keep, mut lp) = detect(p)?;
++    let mut result = MipResult::unknown(p.num_vars);
++    let ranges: Vec<_> = groups
++        .iter()
++        .map(|g| (0u8, (g.levels.len() - 1) as u8))
++        .collect();
++    // Every objective term is nonnegative. Positive floating point bit
++    // patterns sort exactly like their values, including the zero root.
++    let mut queue = BinaryHeap::from([Reverse((0u64, ranges))]);
++    // Retain every terminal lower bound, including nodes where
++    // a numerical failure prevents further branching or lifting.
++    let mut closed = f64::INFINITY;
++    while result.nodes < limit.min(60000) && end.is_none_or(|d| Instant::now() < d) {
++        let Some(Reverse((bits, domain))) = queue.pop() else {
++            break;
++        };
++        let parent = f64::from_bits(bits);
++        if parent >= result.primal_obj {
++            break;
++        }
++        lp.c0 = p.c0;
++        for (i, g) in groups.iter().enumerate() {
++            let (l, u) = domain[i];
++            lp.lx[i] = g.levels[l as usize].0;
++            lp.ux[i] = g.levels[u as usize].0.min(p.ux[g.amount]);
++            if l > 0 {
++                // Activation is mandatory throughout the interval.
++                lp.c0 = (lp.c0 + p.c[g.gate]).next_down();
++                lp.c[i] = 0.;
++            } else if u > 0 {
++                // Convex envelope of a fixed fee over [0,maximum].
++                lp.c[i] = (p.c[g.gate] / g.levels[u as usize].0).next_down().max(0.);
++            } else {
++                lp.c[i] = 0.;
++            }
++        }
++        result.nodes += 1;
++        if lp.lx.iter().zip(&lp.ux).any(|(l, u)| l > u) {
++            continue;
++        }
++        let Some(sr) = solve_dual_simplex(&lp, None, None, None, 1000, false, end) else {
++            closed = closed.min(parent);
++            continue;
++        };
++        result.lp_iters += sr.sol.iterations as u64;
++        if sr.sol.status == LpStatus::Infeasible {
++            // A failed basis or numerical status cannot discard a branch.
++            let mut impossible = false;
++            if let Some(mut ray) = sr.farkas_y {
++                lp.c.fill(0.);
++                lp.c0 = 0.;
++                for factor in [1., -1.] {
++                    for v in &mut ray {
++                        *v *= factor;
++                    }
++                    let z = lp.safe_dual_bound(&ray, &lp.lx, &lp.ux);
++                    if z.is_finite() && z > 0. {
++                        impossible = true;
++                        break;
++                    }
++                }
++            }
++            if !impossible {
++                if let Some((i, &(l, u))) = domain
++                    .iter()
++                    .enumerate()
++                    .filter(|(_, d)| d.1 > d.0)
++                    .max_by_key(|(_, d)| d.1 - d.0)
++                {
++                    let m = l + (u - l) / 2;
++                    branch(&mut queue, domain, i, m, parent);
++                } else {
++                    closed = closed.min(parent);
++                }
++            }
++            continue;
++        }
++        let mut lb = parent;
++        if sr.sol.safe_dual_bound.is_finite() {
++            lb = lb.max(sr.sol.safe_dual_bound);
++        }
++        if lb >= result.primal_obj {
++            continue;
++        }
++        if sr.sol.status != LpStatus::Optimal {
++            closed = closed.min(lb);
++            break;
++        }
++        let mut split = None;
++        let mut best = 0.;
++        for (i, g) in groups.iter().enumerate() {
++            let (l, u) = domain[i];
++            if l == u {
++                continue;
++            }
++            let x = sr.sol.x[i];
++            let a = g.levels[l as usize].0;
++            let b = g.levels[u as usize].0;
++            if !x.is_finite() || x <= a + 1e-8 || x >= b - 1e-8 {
++                continue;
++            }
++            let mid = if l == 0 {
++                0
++            } else {
++                g.levels.partition_point(|v| v.0 <= x) as u8 - 1
++            };
++            if l > 0 && (x - g.levels[mid as usize].0).abs() < 1e-8 {
++                continue;
++            }
++            let score = p.c[g.gate] * ((x - a).min(b - x) / (b - a));
++            if score > best {
++                best = score;
++                split = Some((i, mid));
++            }
++        }
++        if let Some((i, m)) = split {
++            branch(&mut queue, domain, i, m, lb);
++        } else {
++            closed = closed.min(lb);
++            let mut x = vec![0.; p.num_vars];
++            for (&col, &v) in keep.iter().zip(&sr.sol.x) {
++                x[col] = v;
++            }
++            for g in &groups {
++                let v = x[g.amount];
++                let (q, plan) = g
++                    .levels
++                    .iter()
++                    .min_by(|a, b| (a.0 - v).abs().total_cmp(&(b.0 - v).abs()))?;
++                x[g.amount] = *q;
++                x[g.gate] = f64::from(*q > 0.);
++                for &(col, z) in plan {
++                    x[col] = z;
++                }
++            }
++            if x.iter().all(|v| v.is_finite()) {
++                result.offer(p, x);
++            }
++        }
++    }
++    let live = queue
++        .peek()
++        .map_or(result.primal_obj, |n| f64::from_bits(n.0.0));
++    result.retain_bound(live.min(closed).min(result.primal_obj));
++    if result.status == Status::Feasible && result.primal_obj - result.dual_bound <= 1e-7 {
++        result.status = Status::Optimal;
++    }
++    Some(result)
++}
+diff --git a/src/search/mip/service/location.rs b/src/search/mip/service/location.rs
+new file mode 100644
+--- /dev/null
++++ b/src/search/mip/service/location.rs
+@@ -0,0 +1,262 @@
++//! A fixed number of open sites, unit client assignments and an optional
++//! common upper envelope of service distances. Never assume site order.
++use super::{SCALE, binary, entries, expired};
++use crate::search::mip::{LinearProgram, construction::Proposal, eval_primal};
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Copy)]
++struct Arc {
++    col: usize,
++    cost: f64,
++    radius: f64,
++}
++
++struct Location {
++    sites: Vec<usize>,
++    count: usize,
++    center: Option<usize>,
++    clients: Vec<Vec<Arc>>,
++}
++impl Location {
++    fn detect(p: &LinearProgram, end: Instant) -> Option<Self> {
++        if p.num_cons == 0
++            || p.num_vars > 500_000
++            || p.num_cons > 1_000_000
++            || p.c0 != 0.
++            || p.lx.iter().any(|&v| v != 0.)
++            || p.c.iter().any(|&v| !(0.0..=1e6).contains(&v))
++        {
++            return None;
++        }
++        let mut cont = (0..p.num_vars).filter(|&j| !p.is_int[j]);
++        let center = cont.next();
++        if cont.next().is_some() {
++            return None;
++        }
++        let card = (0..p.num_cons).find(|&i| {
++            let r = entries(p, i);
++            p.lc[i] == p.uc[i]
++                && (2.0..=64.).contains(&p.lc[i])
++                && p.lc[i].fract() == 0.
++                && p.lc[i] < r.len() as f64
++                && r.len() <= 1024
++                && r.into_iter().all(|k| {
++                    p.row_val[k] == 1. && binary(p, p.col_idx[k]) && p.c[p.col_idx[k]] == 0.
++                })
++        })?;
++        let sites = p.col_idx[entries(p, card)].to_vec();
++        let count = p.lc[card] as usize;
++        let mut index = vec![usize::MAX; p.num_vars];
++        let mut seen = vec![false; p.num_vars];
++        for (s, &j) in sites.iter().enumerate() {
++            if seen[j] {
++                return None;
++            }
++            index[j] = s;
++            seen[j] = true;
++        }
++        let mut clients = vec![];
++        for i in 0..p.num_cons {
++            if i.is_multiple_of(512) && expired(end) {
++                return None;
++            }
++            let r = entries(p, i);
++            if p.lc[i] != 1. || p.uc[i] != 1. || r.len() != sites.len() {
++                continue;
++            }
++            let mut row = vec![None; sites.len()];
++            for k in r {
++                let j = p.col_idx[k];
++                if seen[j] || !binary(p, j) || p.row_val[k] != 1. {
++                    return None;
++                }
++                seen[j] = true;
++                let mut radius = 0f64;
++                let mut site = None;
++                for t in p.col_ptr[j]..p.col_ptr[j + 1] {
++                    let h = p.row_idx[t];
++                    let a = p.col_val[t];
++                    if h == i || a <= 0. || p.uc[h] != 0. || entries(p, h).len() != 2 {
++                        continue;
++                    }
++                    let b = p.row_ptr[h];
++                    let q = b + usize::from(p.col_idx[b] == j);
++                    let col = p.col_idx[q];
++                    if p.row_val[q] != -1. {
++                        continue;
++                    }
++                    if Some(col) == center {
++                        radius = radius.max(a);
++                    } else if index[col] != usize::MAX && a == 1. {
++                        site = Some(index[col]);
++                    }
++                }
++                if row[site?]
++                    .replace(Arc {
++                        col: j,
++                        cost: p.c[j],
++                        radius,
++                    })
++                    .is_some()
++                {
++                    return None;
++                }
++            }
++            clients.push(row.into_iter().collect::<Option<Vec<_>>>()?);
++        }
++        (!clients.is_empty()).then_some(Self {
++            sites,
++            count,
++            center,
++            clients,
++        })
++    }
++
++    // Each assignment pays c_ij >= a_i - max(a_i-c_ij,0).
++    // At most k sites can collect the resulting discounts. Round costs
++    // down on the dyadic grid and charge every possible discount once.
++    fn lower(&self, end: Instant) -> f64 {
++        let n = self.sites.len();
++        let mut discounts = vec![0_i64; n];
++        let costs: Vec<Vec<_>> = self
++            .clients
++            .iter()
++            .map(|row| {
++                row.iter()
++                    .map(|arc| (arc.cost * SCALE as f64) as i64)
++                    .collect()
++            })
++            .collect();
++        let mut prices: Vec<_> = costs
++            .iter()
++            .map(|row| {
++                let mut copy = row.clone();
++                *copy.select_nth_unstable((n / self.count).min(n - 1)).1
++            })
++            .collect();
++        let mut best = 0;
++        let mut ids: Vec<_> = (0..n).collect();
++        for pass in 0..64 {
++            if expired(end) {
++                break;
++            }
++            discounts.fill(0);
++            for (&a, row) in prices.iter().zip(&costs) {
++                for (sum, &c) in discounts.iter_mut().zip(row) {
++                    *sum += (a - c).max(0);
++                }
++            }
++            ids.sort_unstable_by_key(|&s| (std::cmp::Reverse(discounts[s]), s));
++            let open = &ids[..self.count];
++            let z = prices.iter().sum::<i64>() - open.iter().map(|&s| discounts[s]).sum::<i64>();
++            best = best.max(z);
++            // A subgradient is one minus the number of discounted open sites.
++            for (a, row) in prices.iter_mut().zip(&costs) {
++                let hits = open.iter().filter(|&&s| row[s] < *a).count() as i64;
++                let step = (*a / (4 + pass / 4)).max(1);
++                *a = (*a + step * (1 - hits)).clamp(0, 1_000_000 * SCALE);
++            }
++        }
++        best as f64 / SCALE as f64
++    }
++
++    fn assign(&self, p: &LinearProgram, end: Instant) -> Option<Vec<f64>> {
++        let mut open: Vec<usize> = vec![];
++        let cost = self.center.map_or(0., |j| p.c[j]);
++        let mut objective = f64::INFINITY;
++        let mut best = None;
++        for _ in 0..self.count + 16 {
++            let mut choice = None;
++            let mut score = if open.len() < self.count {
++                f64::INFINITY
++            } else {
++                objective
++            };
++            for drop in 0..if open.len() < self.count {
++                1
++            } else {
++                self.count
++            } {
++                let mut totals = vec![0.; self.sites.len()];
++                let mut limits = vec![0f64; self.sites.len()];
++                for (i, row) in self.clients.iter().enumerate() {
++                    if i.is_multiple_of(64) && expired(end) {
++                        return best;
++                    }
++                    let mut old = Arc {
++                        col: 0,
++                        cost: f64::INFINITY,
++                        radius: 0.,
++                    };
++                    for (k, &s) in open.iter().enumerate() {
++                        if (open.len() < self.count || k != drop) && row[s].cost < old.cost {
++                            old = row[s];
++                        }
++                    }
++                    for (s, &arc) in row.iter().enumerate() {
++                        let a = if arc.cost < old.cost { arc } else { old };
++                        totals[s] += a.cost;
++                        limits[s] = limits[s].max(a.radius);
++                    }
++                }
++                for (s, &total) in totals.iter().enumerate() {
++                    let value = total + cost * limits[s];
++                    if value < score - 1e-9 && !open.contains(&s) {
++                        choice = Some((drop, s));
++                        score = value;
++                    }
++                }
++            }
++            let Some((drop, s)) = choice else {
++                break;
++            };
++            if open.len() < self.count {
++                open.push(s);
++            } else {
++                open[drop] = s;
++            }
++            if open.len() != self.count {
++                continue;
++            }
++            let mut x = vec![0f64; p.num_vars];
++            for &s in &open {
++                x[self.sites[s]] = 1.;
++            }
++            for row in &self.clients {
++                let a = open
++                    .iter()
++                    .map(|&s| row[s])
++                    .min_by(|a, b| a.cost.total_cmp(&b.cost))?;
++                x[a.col] = 1.;
++                if let Some(j) = self.center {
++                    x[j] = x[j].max(a.radius);
++                }
++            }
++            let (v, z) = eval_primal(p, &x);
++            if v <= 1e-7 && z < objective {
++                objective = z;
++                best = Some(x);
++            } else {
++                break;
++            }
++        }
++        best
++    }
++}
++
++pub(in crate::search::mip) fn propose(
++    p: &LinearProgram,
++    deadline: Option<Instant>,
++) -> Option<Proposal> {
++    let now = Instant::now();
++    let cap = Duration::from_millis(120);
++    let end = now + deadline.map_or(cap, |d| (d.saturating_duration_since(now) / 10).min(cap));
++    let location = Location::detect(p, end)?;
++    let point = location.assign(p, end);
++    let bound = location.lower(end);
++    Some(Proposal {
++        point,
++        bound,
++        iters: 0,
++    })
++}

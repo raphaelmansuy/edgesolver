@@ -1,0 +1,907 @@
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -97,6 +97,7 @@
+     {
+         return Err("--proof requires an MPS or LP solve without --iis".into());
+     }
++    let started = std::time::Instant::now();
+     let source = read(&path)?;
+     match cmd.as_str() {
+         "pmedian" => json(Graph::parse(&source)?.solve(seed, starts.unwrap_or(12))?),
+@@ -150,7 +151,16 @@
+                     vipr_columns: &parsed.lp.var_names,
+                 });
+             }
+-            json(mps::solve(&parsed, mps_seed, mps_time))
++            // Charge input and parsing once. Keep a bounded allowance for
++            // postsolve and serializing the original-space decisions.
++            let budget = mps_time.map(|limit| {
++                let reserve =
++                    Duration::from_micros(20000 + parsed.lp.num_vars as u64).min(limit / 10);
++                limit
++                    .saturating_sub(started.elapsed())
++                    .saturating_sub(reserve)
++            });
++            json(mps::solve(&parsed, mps_seed, budget))
+         }
+         _ if path.ends_with(".fzn") => {
+             let parsed = fzn_fmt::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+diff --git a/src/search/mip.rs b/src/search/mip.rs
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -2507,7 +2507,7 @@
+     deadline: Option<Instant>,
+     max_nodes: u64,
+ ) -> (MipResult, &'static str) {
+-    if max_nodes == 0 {
++    if max_nodes == 0 || deadline.is_some_and(|d| Instant::now() >= d) {
+         return (
+             MipResult::unknown(orig_lp.num_vars),
+             default_method(orig_lp),
+@@ -2709,6 +2709,11 @@
+             end
+         }
+     });
++    let have_plan = orig_lp.num_vars >= 5000
++        && proposal
++            .as_ref()
++            .and_then(|p| p.point.as_deref())
++            .is_some_and(|x| eval_primal(orig_lp, x).0 <= 1e-7);
+     let mut result = solve_mip_with_ub(
+         orig_lp,
+         integer_obj,
+@@ -2717,6 +2722,7 @@
+         max_nodes - spent - reserved,
+         f64::INFINITY,
+         12,
++        have_plan,
+     );
+     if let Some(candidate) = local {
+         if global_refinement && matches!(result.status, Status::Unknown | Status::Feasible) {
+@@ -3105,6 +3111,7 @@
+     }
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ fn solve_mip_with_ub(
+     orig_lp: &LinearProgram,
+     integer_obj: bool,
+@@ -3113,8 +3120,12 @@
+     max_nodes: u64,
+     cutoff_ub: f64,
+     restarts_left: u8,
++    have_plan: bool,
+ ) -> MipResult {
+     let orig_n = orig_lp.num_vars;
++    if deadline.is_some_and(|d| Instant::now() >= d) {
++        return MipResult::unknown(orig_n);
++    }
+     // 0. Industrial Presolve (empty/singleton/redundant rows, FBBT, Big-M shrinking,
+     //    fixed-var substitution, dual dominance fixing, binary clique extraction).
+     let pre = match presolve(orig_lp) {
+@@ -3173,6 +3184,15 @@
+         };
+     }
+ 
++    if deadline.is_some_and(|d| Instant::now() >= d) {
++        let mut result = MipResult::unknown(orig_n);
++        result.retain_bound(pre.lp.safe_dual_bound(
++            &vec![0.; pre.lp.num_cons],
++            &pre.lp.lx,
++            &pre.lp.ux,
++        ));
++        return result;
++    }
+     let lp_with_sym = if pre.sym_cuts.is_empty() {
+         pre.lp.clone()
+     } else {
+@@ -3188,7 +3208,7 @@
+         true,
+         cutoff_ub,
+         restarts_left,
+-        Some((orig_lp, &pre)),
++        Some((orig_lp, &pre, have_plan)),
+     );
+     let x_orig = pre.unreduce_x(&res.x);
+     let (viol_orig, obj_orig) = eval_primal(orig_lp, &x_orig);
+@@ -3222,7 +3242,7 @@
+     allow_rins: bool,
+     cutoff_ub: f64,
+     restarts_left: u8,
+-    original: Option<(&LinearProgram, &PresolvedMip)>,
++    original: Option<(&LinearProgram, &PresolvedMip, bool)>,
+ ) -> MipResult {
+     let mut kernel = None;
+     let mut independent_lb = f64::NEG_INFINITY;
+@@ -3271,7 +3291,7 @@
+     restarts_left: u8,
+     kernel: &mut Option<MipResult>,
+     independent_lb: &mut f64,
+-    original: Option<(&LinearProgram, &PresolvedMip)>,
++    original: Option<(&LinearProgram, &PresolvedMip, bool)>,
+ ) -> MipResult {
+     let n = lp.num_vars;
+     let has_int = lp.is_int.iter().any(|&b| b);
+@@ -3417,7 +3437,8 @@
+         && lp.num_cons <= 4000
+         && n <= 8000
+         && lp.is_int.iter().filter(|&&b| b).count() * 16 <= n;
+-    let gated_root = !cutoff_ub.is_finite() && original.is_some_and(|(p, _)| trail::all_gates(p));
++    let gated_root =
++        !cutoff_ub.is_finite() && original.is_some_and(|(p, _, _)| trail::all_gates(p));
+ 
+     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
+     // returning `(LpSolution, Option<BasisState>, gmi_cuts, Option<farkas_y>)`!
+@@ -3561,13 +3582,18 @@
+                 })
+         })
+         && priced.next().is_none();
++    // A verified plan will be merged after postsolve. Price the relaxation
++    // before spending the remaining work on alternate repairs.
++    let have_plan = original.is_some_and(|(_, _, ready)| ready);
+     let root_lp_iters = work.root_iterations;
+     let root_deadline = deadline.map(|d| {
+         let now = Instant::now();
+         if d <= now {
+             now
+         } else {
+-            now + if balance_root {
++            now + if have_plan {
++                d.duration_since(now) * 7 / 8
++            } else if balance_root {
+                 d.duration_since(now) * 3 / 5
+             } else if few_integers {
+                 d.duration_since(now) / 2
+@@ -3701,7 +3727,7 @@
+     // Substitution can merge complementary columns. Cancel in original
+     // space and verify the projection again, including symmetry cuts.
+     if !is_restart
+-        && let Some((orig, pre)) = original
++        && let Some((orig, pre, _)) = original
+         && root_lp.status == LpStatus::Optimal
+         && orig.is_int.contains(&false)
+         && let Some(x) = trail::cancel(orig, &pre.unreduce_x(&root_lp.x))
+@@ -3802,7 +3828,7 @@
+             pool = Some((next, sol, basis));
+         }
+         if !hulls.is_empty()
+-            && let Some((orig, pre)) = original
++            && let Some((orig, pre, _)) = original
+             && let Some((p, s, _)) = &pool
+             && let Some(x) = runs::priced(orig, &pre.new_to_orig, p, &s.y, deadline)
+         {
+@@ -4058,6 +4084,17 @@
+         };
+     }
+ 
++    if deadline.is_some_and(|d| {
++        d.saturating_duration_since(Instant::now())
++            <= std::time::Duration::from_millis(if have_plan { 350 } else { 5 })
++    }) {
++        let mut interrupted = MipResult::unknown(n);
++        interrupted.nodes = 1;
++        interrupted.lp_iters = total_lp_iters;
++        interrupted.offer(lp, rounded);
++        interrupted.retain_bound(*independent_lb);
++        return interrupted;
++    }
+     let (mut best_x, mut best_viol, mut best_obj, mut fj_moves) = if is_restart {
+         if rv <= 1e-7 {
+             (rounded.clone(), 0.0, ro, 0)
+@@ -4502,6 +4539,7 @@
+                     max_nodes - 1, // the current root counts as one node
+                     eff_ub,
+                     restarts_left - 1,
++                    false,
+                 );
+                 total_lp_iters += sub.lp_iters;
+                 fj_moves += sub.fj_moves;
+diff --git a/src/search/mip/construction.rs b/src/search/mip/construction.rs
+--- a/src/search/mip/construction.rs
++++ b/src/search/mip/construction.rs
+@@ -30,10 +30,12 @@
+ mod placement;
+ mod routes;
+ pub(super) mod segments;
++mod supply;
+ pub(super) mod survivable;
+ pub(super) mod ternary;
+ mod timetable;
+ mod unit_cover;
++mod windows;
+ 
+ fn valid(ok: bool) -> Option<()> {
+     ok.then_some(())
+@@ -68,6 +70,40 @@
+     pub iters: u64,
+ }
+ 
++// Keep the last verified point across interrupted passes. Only the
++// outer solver may supply a dual bound or declare optimality.
++struct Incumbent {
++    start: Instant,
++    cost: f64,
++    point: Option<Vec<f64>>,
++}
++impl Incumbent {
++    fn new() -> Self {
++        Self {
++            start: Instant::now(),
++            cost: f64::INFINITY,
++            point: None,
++        }
++    }
++    fn improve(&mut self, p: &LinearProgram, x: &[f64]) -> bool {
++        let (error, cost) = super::eval_primal(p, x);
++        if error > 1e-7 || !cost.is_finite() || cost >= self.cost {
++            return false;
++        }
++        if self.point.is_none() && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++            eprintln!(
++                "mip first construction obj={cost} elapsed_us={}",
++                self.start.elapsed().as_micros()
++            );
++        }
++        self.cost = cost;
++        self.point
++            .get_or_insert_with(|| vec![0.; p.num_vars])
++            .copy_from_slice(x);
++        true
++    }
++}
++
+ pub(super) fn propose(
+     lp: &LinearProgram,
+     seed: u64,
+@@ -84,6 +120,24 @@
+                 d.saturating_duration_since(now) / 5
+             })
+             .min(Duration::from_secs(2));
++    if lp.num_vars <= 100_000
++        && lp.row_val.len() <= 800_000
++        && lp.is_int.contains(&true)
++        && let Some(x) = supply::build(lp, end).or_else(|| windows::build(lp, end))
++    {
++        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++            eprintln!(
++                "mip constructed obj={} elapsed_us={}",
++                super::eval_primal(lp, &x).1,
++                now.elapsed().as_micros()
++            );
++        }
++        return Some(Proposal {
++            point: Some(x),
++            bound: f64::NEG_INFINITY,
++            iters: 0,
++        });
++    }
+     let mut rng = Rng(seed ^ 0xaffe);
+     let extended = now
+         + deadline
+diff --git a/src/search/mip/neighborhood.rs b/src/search/mip/neighborhood.rs
+--- a/src/search/mip/neighborhood.rs
++++ b/src/search/mip/neighborhood.rs
+@@ -272,7 +272,8 @@
+                 sub.ux[j] = sub.lx[j];
+             }
+         }
+-        let candidate = super::solve_mip_with_ub(&sub, false, 0, end, budget, f64::INFINITY, 0);
++        let candidate =
++            super::solve_mip_with_ub(&sub, false, 0, end, budget, f64::INFINITY, 0, false);
+         r.nodes += candidate.nodes;
+         r.lp_iters += candidate.lp_iters;
+         r.fj_moves += candidate.fj_moves;
+@@ -349,6 +350,7 @@
+         5000.min(nodes / 3),
+         f64::INFINITY,
+         0,
++        false,
+     );
+     k.dual_bound = k.dual_bound.min(cutoff);
+     Some(k)
+diff --git a/src/search/mip/construction/supply.rs b/src/search/mip/construction/supply.rs
+new file mode 100644
+--- /dev/null
++++ b/src/search/mip/construction/supply.rs
+@@ -0,0 +1,313 @@
++//! Elastic demands coupled by shared activation choices. A block substitution
++//! changes all dependent flows together. Only original-space points escape.
++use super::{Instant, LinearProgram, incident, row, valid};
++
++struct Resource {
++    slack: usize,
++    scale: f64,
++    cap: f64,
++    overflow: Option<(usize, f64)>,
++}
++impl Resource {
++    fn cost(&self, v: f64) -> f64 {
++        if v <= self.cap + 1e-9 {
++            0.
++        } else {
++            self.overflow
++                .map_or(f64::INFINITY, |(_, price)| price * (v - self.cap))
++        }
++    }
++}
++
++struct Demand {
++    amount: f64,
++    shortage: usize,
++    choices: Vec<usize>,
++}
++#[derive(Default)]
++struct Route {
++    usage: Vec<(usize, f64)>,
++    gates: Vec<usize>,
++}
++struct Block {
++    modes: Vec<usize>,
++    orders: Vec<Demand>,
++    plan: Vec<usize>,
++}
++
++pub(super) fn build(p: &LinearProgram, end: Instant) -> Option<Vec<f64>> {
++    valid(p.is_int.contains(&true) && p.is_int.contains(&false) && p.lx.iter().all(|&v| v >= 0.))?;
++    let mut incumbent = super::Incumbent::new();
++    let mut routes: Vec<_> = (0..p.num_vars).map(|_| Route::default()).collect();
++    let mut resources = vec![];
++    let mut orders = vec![];
++    let mut pack = vec![None; p.num_vars];
++    let mut width = vec![0; p.num_cons];
++    for i in 0..p.num_cons {
++        if i % 256 == 0 {
++            valid(Instant::now() < end)?;
++        }
++        if p.uc[i] >= 1. && row(p, i).all(|(j, a)| p.is_int[j] && a == 1.) {
++            if p.uc[i] == 1. {
++                for (j, _) in row(p, i) {
++                    valid(pack[j].replace(i).is_none())?;
++                }
++            }
++            continue;
++        }
++        valid(p.uc[i] == 0.)?;
++        let mut neg = row(p, i).filter(|&(_, a)| a < 0.);
++        let (j, a) = neg.next()?;
++        if p.is_int[j] {
++            valid(p.lx[j] == 0. && p.ux[j] == 1. && neg.next().is_none())?;
++            for (k, b) in row(p, i).filter(|&(k, _)| k != j) {
++                valid(!p.is_int[k] && b > 0.)?;
++                valid(routes[k].gates.len() < 16)?;
++                routes[k].gates.push(j);
++            }
++            continue;
++        }
++        valid(p.lc[i] == 0.)?;
++        if p.lx[j] == p.ux[j] {
++            let mut choices = vec![];
++            let mut shortage = None;
++            for (k, b) in row(p, i).filter(|&(k, _)| k != j) {
++                valid(!p.is_int[k] && b == 1. && p.lx[k] == 0.)?;
++                if incident(p, k).count() == 1 {
++                    valid(shortage.replace(k).is_none())?;
++                } else {
++                    choices.push(k);
++                }
++            }
++            valid(!choices.is_empty())?;
++            orders.push(Demand {
++                amount: -a * p.lx[j],
++                shortage: shortage?,
++                choices,
++            });
++        } else {
++            let mut sinks = row(p, i).filter(|&(_, b)| b < 0.).collect::<Vec<_>>();
++            valid(
++                sinks.len() <= 2
++                    && sinks
++                        .iter()
++                        .all(|&(k, _)| incident(p, k).count() == 1 && p.lx[k] == 0.),
++            )?;
++            sinks.sort_by(|&(j, a), &(k, b)| (p.c[j] / -a).total_cmp(&(p.c[k] / -b)));
++            let (slack, b) = sinks[0];
++            valid(p.c[slack] == 0.)?;
++            for (k, z) in row(p, i).filter(|&(_, z)| z > 0.) {
++                routes[k].usage.push((resources.len(), z));
++            }
++            resources.push(Resource {
++                slack,
++                scale: -b,
++                cap: -b * p.ux[slack],
++                overflow: sinks.get(1).map(|&(k, z)| (k, p.c[k] / -z)),
++            });
++            valid(resources.len() <= 64)?;
++        }
++    }
++    valid(!orders.is_empty() && !resources.is_empty())?;
++    // Choose the widest common family. A private selector can only
++    // couple alternatives of one order and needs no separate search.
++    for r in &routes {
++        for &g in &r.gates {
++            if let Some(i) = pack[g] {
++                width[i] += 1;
++            }
++        }
++    }
++    let mut blocks = std::collections::BTreeMap::<usize, Block>::new();
++    for d in orders {
++        valid(d.choices.len() <= 128 && Instant::now() < end)?;
++        let i = routes[d.choices[0]]
++            .gates
++            .iter()
++            .filter_map(|&g| pack[g])
++            .filter(|&i| {
++                d.choices
++                    .iter()
++                    .all(|&j| routes[j].gates.iter().any(|&g| pack[g] == Some(i)))
++            })
++            .max_by_key(|&i| width[i])?;
++        blocks
++            .entry(i)
++            .or_insert_with(|| Block {
++                modes: row(p, i).map(|(k, _)| k).collect(),
++                orders: vec![],
++                plan: vec![],
++            })
++            .orders
++            .push(d);
++    }
++    let mut blocks: Vec<_> = blocks.into_values().collect();
++    for block in &mut blocks {
++        valid(block.modes.len() <= 32 && block.orders.len() <= 512)?;
++        block.orders.sort_by(|a, b| b.amount.total_cmp(&a.amount));
++    }
++    // Reserve capacity for inflexible blocks before giving flexible
++    // ones a choice of cheaper, capacity-limited resources.
++    blocks.sort_by(|a, b| {
++        a.modes
++            .len()
++            .cmp(&b.modes.len())
++            .then_with(|| b.orders[0].amount.total_cmp(&a.orders[0].amount))
++    });
++    let mut load = vec![0.; resources.len()];
++    let mut trial = load.clone();
++    let mut plan = vec![];
++
++    for _ in 0..8 {
++        for block in &mut blocks {
++            if Instant::now() >= end {
++                return incumbent.point;
++            }
++            for (&j, d) in block.plan.iter().zip(&block.orders) {
++                for &(r, a) in &routes[j].usage {
++                    load[r] -= a * d.amount;
++                }
++            }
++            let mut best = f64::INFINITY;
++            for &mode in &block.modes {
++                trial.copy_from_slice(&load);
++                plan.clear();
++                let mut score = 0.;
++                for d in &block.orders {
++                    let mut selected = d.shortage;
++                    let mut cost = p.c[selected] * d.amount;
++                    for &j in &d.choices {
++                        if !routes[j].gates.contains(&mode) {
++                            continue;
++                        }
++                        let mut delta = p.c[j] * d.amount;
++                        for &(r, a) in &routes[j].usage {
++                            let res = &resources[r];
++                            delta += res.cost(trial[r] + a * d.amount) - res.cost(trial[r]);
++                        }
++                        if delta < cost {
++                            cost = delta;
++                            selected = j;
++                        }
++                    }
++                    score += cost;
++                    for &(r, a) in &routes[selected].usage {
++                        trial[r] += a * d.amount;
++                    }
++                    plan.push(selected);
++                }
++                if score < best {
++                    best = score;
++                    block.plan.clone_from(&plan);
++                }
++            }
++            for (&j, d) in block.plan.iter().zip(&block.orders) {
++                for &(r, a) in &routes[j].usage {
++                    load[r] += a * d.amount;
++                }
++            }
++        }
++        let mut next = p.lx.clone();
++        for b in &blocks {
++            for (&j, d) in b.plan.iter().zip(&b.orders) {
++                next[j] = d.amount;
++                for &g in &routes[j].gates {
++                    next[g] = 1.;
++                }
++            }
++        }
++        // Recompute in matrix order so accumulated changes never enter
++        // the balance equations of the returned plan.
++        load.fill(0.);
++        for (j, r) in routes.iter().enumerate() {
++            for &(i, a) in &r.usage {
++                load[i] += a * next[j];
++            }
++        }
++        for (r, &v) in resources.iter().zip(&load) {
++            next[r.slack] = (v / r.scale).min(p.ux[r.slack]);
++            if let Some((j, _)) = r.overflow {
++                let a = p.col_val[p.col_ptr[j]];
++                next[j] = ((v - r.cap) / -a).max(0.);
++            }
++        }
++        if !incumbent.improve(p, &next) {
++            break;
++        }
++    }
++    incumbent.point
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::mip::eval_primal;
++    use std::time::Duration;
++
++    #[test]
++    fn forced_orders_keep_their_capacity_under_reordering() {
++        for flip in [false, true] {
++            // Two orders of sizes three and six. Only the larger one
++            // can be routed away from the resource of capacity six.
++            let mut terms = vec![
++                (0, 0, 1.),
++                (0, 3, -1.),
++                (0, 5, 1.),
++                (1, 1, 1.),
++                (1, 2, 1.),
++                (1, 4, -1.),
++                (1, 6, 1.),
++                (2, 0, 1.),
++                (2, 1, 1.),
++                (2, 7, -1.),
++                (3, 0, 1.),
++                (3, 8, -10.),
++                (4, 1, 1.),
++                (4, 9, -10.),
++                (5, 2, 1.),
++                (5, 10, -10.),
++                (6, 8, 1.),
++                (7, 9, 1.),
++                (7, 10, 1.),
++            ];
++            if flip {
++                for (r, _, _) in &mut terms {
++                    if *r < 2 {
++                        *r = 1 - *r;
++                    }
++                }
++            }
++            let mut lower = vec![0.; 11];
++            lower[3] = 3.;
++            lower[4] = 6.;
++            let mut flags = vec![false; 11];
++            flags[8..].fill(true);
++            let p = LinearProgram::from_triplets(
++                11,
++                8,
++                0.,
++                vec![0., -5., -2., 0., 0., 100., 100., 0., 0., 0., 0.],
++                lower,
++                vec![10., 10., 10., 3., 6., 3., 6., 6., 1., 1., 1.],
++                vec![
++                    0.,
++                    0.,
++                    0.,
++                    f64::NEG_INFINITY,
++                    f64::NEG_INFINITY,
++                    f64::NEG_INFINITY,
++                    f64::NEG_INFINITY,
++                    f64::NEG_INFINITY,
++                ],
++                vec![0., 0., 0., 0., 0., 0., 1., 1.],
++                flags,
++                vec![],
++                terms,
++            );
++            assert!(build(&p, Instant::now()).is_none());
++            let x = build(&p, Instant::now() + Duration::from_secs(1)).unwrap();
++            assert_eq!(eval_primal(&p, &x), (0., -12.));
++            assert_eq!(&x[..3], &[3., 0., 6.]);
++        }
++    }
++}
+diff --git a/src/search/mip/construction/windows.rs b/src/search/mip/construction/windows.rs
+new file mode 100644
+--- /dev/null
++++ b/src/search/mip/construction/windows.rs
+@@ -0,0 +1,282 @@
++//! Assignment equalities coupled to active/idle interval indicators.
++//! Exchange whole slots so cardinalities and mutual exclusion survive.
++use super::{Instant, LinearProgram, Rng, incident, row, valid};
++
++struct Lift {
++    slots: Vec<Vec<usize>>,
++    indicators: Vec<Vec<usize>>,
++    windows: Vec<(usize, Vec<usize>)>,
++    penalty: Vec<(usize, usize, f64)>,
++}
++impl Lift {
++    fn detect(p: &LinearProgram, end: Instant) -> Option<Self> {
++        valid(p.is_int.iter().all(|&v| v) && p.lx.iter().all(|&v| v == 0.))?;
++        let mut slots = vec![];
++        let mut owner = vec![None; p.num_vars];
++        let mut supports = vec![vec![]; p.num_vars];
++        for i in 0..p.num_cons {
++            if p.lc[i] != 0. || p.uc[i] != 0. || !row(p, i).any(|(_, a)| a < 0.) {
++                continue;
++            }
++            let t = slots.len();
++            let mut cols = vec![];
++            for (j, a) in row(p, i) {
++                valid(a.abs() == 1. && p.ux[j] == 1.)?;
++                if a < 0. {
++                    supports[j].push(2 * t);
++                } else {
++                    valid(owner[j].replace(t).is_none())?;
++                    cols.push(j);
++                }
++            }
++            valid(!cols.is_empty() && cols.len() <= 128)?;
++            slots.push(cols);
++        }
++        valid(slots.len() >= 2 && slots.len() <= 4096)?;
++        let mut indicators = vec![vec![]; slots.len()];
++        let mut penalty = vec![];
++        let relaxes: Vec<_> = (0..p.num_vars)
++            .map(|j| {
++                p.c[j] > 0.
++                    && (p.col_ptr[j]..p.col_ptr[j + 1]).all(|k| {
++                        let h = p.row_idx[k];
++                        if p.col_val[k] > 0. {
++                            p.uc[h] == f64::INFINITY
++                        } else {
++                            p.lc[h] == f64::NEG_INFINITY
++                        }
++                    })
++            })
++            .collect();
++        for i in 0..p.num_cons {
++            if i % 128 == 0 {
++                valid(Instant::now() < end)?;
++            }
++            if p.lc[i] == 1.
++                && p.uc[i] == 1.
++                && row(p, i).all(|(_, a)| a == 1.)
++                && let Some(t) = row(p, i).find_map(|(j, _)| owner[j])
++                && row(p, i).filter_map(|(j, _)| owner[j]).all(|q| q == t)
++                && row(p, i).filter(|&(j, _)| owner[j].is_some()).count() == slots[t].len()
++            {
++                for (j, _) in row(p, i).filter(|&(j, _)| owner[j].is_none()) {
++                    supports[j].push(2 * t + 1);
++                }
++            }
++            if p.lc[i] == 0. && p.uc[i].is_infinite() {
++                for (j, a) in row(p, i) {
++                    if a == 1.
++                        && let Some(t) = owner[j]
++                        && slots[t].len() == 1
++                    {
++                        indicators[t].push(i);
++                    }
++                }
++            }
++            if p.uc[i] == p.lc[i] {
++                continue;
++            }
++            for (j, a) in row(p, i) {
++                if owner[j].is_none() && supports[j].is_empty() && relaxes[j] {
++                    penalty.push((i, j, a));
++                }
++            }
++        }
++        let mut windows: Vec<_> = supports
++            .into_iter()
++            .enumerate()
++            .filter(|(_, s)| !s.is_empty())
++            .collect();
++        windows.sort_by_key(|(_, s)| std::cmp::Reverse(s.len()));
++        Some(Self {
++            slots,
++            indicators,
++            windows,
++            penalty,
++        })
++    }
++
++    fn complete(
++        &self,
++        p: &LinearProgram,
++        assign: &[Option<usize>],
++        x: &mut [f64],
++        wanted: &mut [bool],
++    ) -> f64 {
++        x.fill(0.);
++        wanted.fill(false);
++        for &j in assign.iter().flatten() {
++            x[j] = 1.;
++        }
++        for (t, cols) in self.slots.iter().enumerate() {
++            if cols.len() == 1
++                && self.indicators[t]
++                    .iter()
++                    .any(|&i| row(p, i).any(|(j, a)| a < 0. && x[j] > 0.))
++            {
++                x[cols[0]] = 1.;
++            }
++            wanted[2 * t + usize::from(!cols.iter().any(|&j| x[j] > 0.))] = true;
++        }
++        // Lift a run with its longest supported interval. Gaps and side
++        // constraints are checked on the complete original assignment.
++        for (j, s) in &self.windows {
++            if s.iter().all(|&t| wanted[t]) {
++                x[*j] = 1.;
++                for &t in s {
++                    wanted[t] = false;
++                }
++            }
++        }
++        for &(i, j, a) in &self.penalty {
++            let act = row(p, i).map(|(k, b)| b * x[k]).sum::<f64>();
++            let rhs = if a > 0. { p.lc[i] } else { p.uc[i] };
++            x[j] += ((rhs - act) / a).ceil().max(0.);
++        }
++        x.iter().zip(&p.c).map(|(v, c)| v * c).sum()
++    }
++}
++
++pub(super) fn build(p: &LinearProgram, end: Instant) -> Option<Vec<f64>> {
++    let mut incumbent = super::Incumbent::new();
++    let lift = Lift::detect(p, end)?;
++    let n = lift.slots.len();
++    let mut groups = std::collections::BTreeMap::<Vec<usize>, Vec<usize>>::new();
++    let mut demand = vec![None; p.num_vars];
++    let mut left = vec![0usize; p.num_cons];
++    for (t, cols) in lift.slots.iter().enumerate().filter(|(_, c)| c.len() > 1) {
++        valid(Instant::now() < end)?;
++        let mut keys = vec![];
++        for &j in cols {
++            let i = incident(p, j).find(|&i| {
++                p.lc[i] == p.uc[i]
++                    && p.lc[i] >= 0.
++                    && row(p, i).all(|(_, a)| a == 1.)
++                    && !row(p, i).any(|(k, _)| k != j && cols.contains(&k))
++            })?;
++            valid(p.uc[i].fract() == 0. && p.uc[i] <= n as f64)?;
++            left[i] = p.uc[i] as usize;
++            demand[j] = Some(i);
++            keys.push(i);
++        }
++        keys.sort_unstable();
++        groups.entry(keys).or_default().push(t);
++    }
++    let mut assign = vec![None; n];
++    let mut pairs = vec![];
++    for group in groups.values() {
++        valid(group.len() <= 128)?;
++        let mut choices = vec![];
++        for (k, &t) in group.iter().enumerate() {
++            for &u in &group[..k] {
++                pairs.push((t, u));
++            }
++            for &j in &lift.slots[t] {
++                choices.push((t, j));
++            }
++        }
++        choices.sort_by(|a, b| p.c[a.1].total_cmp(&p.c[b.1]).then(a.cmp(b)));
++        for (t, j) in choices {
++            let i = demand[j]?;
++            if left[i] > 0 && assign[t].is_none() {
++                assign[t] = Some(j);
++                left[i] -= 1;
++            }
++        }
++    }
++    valid(!pairs.is_empty() && left.iter().all(|&k| k == 0))?;
++    let mut x = vec![0.; p.num_vars];
++    let mut wanted = vec![false; 2 * n];
++    lift.complete(p, &assign, &mut x, &mut wanted);
++    valid(incumbent.improve(p, &x))?;
++    let mut rng = Rng(0);
++    // Fixed work and ordering, independent of the random branch seed.
++    let mut fuel = (20_000_000 / p.num_vars.max(1)).min(3000);
++    for _ in 0..3 {
++        rng.shuffle(&mut pairs);
++        let before = incumbent.cost;
++        for &(a, b) in &pairs {
++            if fuel == 0 || Instant::now() >= end {
++                return incumbent.point;
++            }
++            let (u, v) = (assign[a], assign[b]);
++            if u.and_then(|j| demand[j]) == v.and_then(|j| demand[j]) {
++                continue;
++            }
++            let transfer = |t: usize, src: Option<usize>| {
++                lift.slots[t]
++                    .iter()
++                    .copied()
++                    .find(|&j| demand[j] == src.and_then(|k| demand[k]))
++            };
++            assign[a] = transfer(a, v);
++            assign[b] = transfer(b, u);
++            fuel -= 1;
++            let score = lift.complete(p, &assign, &mut x, &mut wanted);
++            if score >= incumbent.cost || !incumbent.improve(p, &x) {
++                assign[a] = u;
++                assign[b] = v;
++            }
++        }
++        if before == incumbent.cost {
++            break;
++        }
++    }
++    incumbent.point
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::mip::eval_primal;
++    use std::time::Duration;
++    #[test]
++    fn switches_preserve_coverage_and_rebuild_active_and_idle_runs() {
++        // Two workers and two days. Isolated shifts are costly.
++        let mut terms = vec![];
++        for t in 0..4 {
++            for j in 0..2 {
++                terms.extend([
++                    (2 * (t / 2) + j, 2 * t + j, 1.),
++                    (4 + t, 2 * t + j, 1.),
++                    (8 + t, 2 * t + j, 1.),
++                ]);
++            }
++            terms.extend([
++                (4 + t, 8 + t, -1.),
++                (4 + t, 12 + t % 2, -1.),
++                (8 + t, 14 + t, 1.),
++            ]);
++        }
++        terms.extend([(12, 0, 1.), (12, 4, 1.), (12, 18, -1.)]);
++        let mut c = vec![0.; 19];
++        c[2] = 3.;
++        c[4] = 1.;
++        c[8..12].fill(8.);
++        c[18] = 2.;
++        let mut rhs = vec![1., 0., 1., 0., 0., 0., 0., 0., 1., 1., 1., 1., 1.];
++        let upper = rhs.clone();
++        rhs[12] = f64::NEG_INFINITY;
++        let mut p = LinearProgram::from_triplets(
++            19,
++            13,
++            0.,
++            c,
++            vec![0.; 19],
++            vec![1.; 19],
++            rhs,
++            upper,
++            vec![true; 19],
++            vec![],
++            terms,
++        );
++        let end = Instant::now() + Duration::from_secs(1);
++        let x = build(&p, end).unwrap();
++        assert_eq!(eval_primal(&p, &x), (0., 3.));
++        assert_eq!(x[12] + x[13], 1.);
++        assert_eq!(build(&p, end), Some(x));
++        p.uc[0] = 3.;
++        p.lc[0] = 3.;
++        assert!(build(&p, end).is_none());
++    }
++}

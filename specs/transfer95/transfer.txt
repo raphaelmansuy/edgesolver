@@ -1,0 +1,16 @@
+24 verified plans in 24 calls
+edge points, optimal, finite dual, >110% time 6 6 6 0
+primal 1%,5%,10%,mean clipped 6 6 6 0.0
+dual 1%,5%,10%,mean clipped 6 6 6 0.0
+base points, optimal, finite dual, >110% time 6 0 6 0
+primal 1%,5%,10%,mean clipped 6 6 6 0.0
+dual 1%,5%,10%,mean clipped 0 0 1 0.2579
+highs points, optimal, finite dual, >110% time 6 6 6 0
+primal 1%,5%,10%,mean clipped 6 6 6 0.0
+dual 1%,5%,10%,mean clipped 6 6 6 0.0
+scip points, optimal, finite dual, >110% time 6 6 6 0
+primal 1%,5%,10%,mean clipped 6 6 6 0.0
+dual 1%,5%,10%,mean clipped 6 6 6 0.0
+edge vs base 0/6/0/0/0/0 6/0/0/0/0/0
+edge vs highs 0/6/0/0/0/0 0/6/0/0/0/0
+edge vs scip 0/6/0/0/0/0 0/6/0/0/0/0

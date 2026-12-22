@@ -1,0 +1,13 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+blend2,353,274,1409,–,easy,7.598985,0
+pigeon-08,344,601,5176,pigeon,easy,-7000,0
+dg012142,2080,6310,14795,–,hard,2300867,0
+rentacar,9557,6803,41842,–,easy,30356760.9838,0
+loopha13,19356,23758,41809,–,easy,6.40233,0
+cap6000,6000,2176,48243,–,easy,-2451377,0
+vpphard,51471,47280,372305,–,easy,5,0
+nursesched-sprint-late03,11690,5032,208410,nursescheduling,easy,48,1
+neos-913984,76000,1076,152000,neos-pseudoapplication-2,easy,1000,1
+stp3d,204880,159488,662128,–,hard,493.71965,0
+Test3,72215,50680,617867,–,easy,2673520.21135,0
+gmut-75-50,68865,2565,571475,gmu,hard,-14180699.047,1

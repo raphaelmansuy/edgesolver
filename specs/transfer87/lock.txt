@@ -1,0 +1,6 @@
+c5761c09c11ab85f9d7385b2e09cd08455adea5450d09f9525cad138fc726cff  src/search/mip.rs
+0271e8605202dc3a4c653b2d963821e0df9c7022070411d9f59ab9acc98e6abc  src/search/mip/dual_sweep.rs
+bd8ad89363bd86e4f6befa8fcb945c48e2615d3c4ebf6ec4d1712cce30c2e630  src/search/mip/exchange.rs
+5741c053f76e9cee99429f376c695c2bbcbf514ea2160d2a0caa8f09dd4590d1  src/search/mip/trail.rs
+b7ed4a9a21716b236e7853151ace7e692b5d91479eb948e441f134feeeaca108  src/search/mip/oracles.rs
+1fbb3b3f3efa751c20b714ed97db34feb48ae658abded8913e7f5e5fd93ae51f  specs/transfer87/panel.csv

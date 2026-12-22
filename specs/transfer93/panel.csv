@@ -1,0 +1,9 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+usAbbrv-8-25_70,2312,3291,9628,–,hard,120,0
+aflow40b,2728,1442,6783,aflow,easy,1168,0
+drayage-100-12,11090,4630,41550,drayage,easy,94941.5891075,1
+ab72-40-100,12370,11671,72137,ab,easy,-11186620442,1
+lectsched-1,28718,50108,310792,lectsched,easy,0,1
+satellites2-25,35378,20916,283668,satellites,easy,-19,1
+physiciansched6-1,126204,175664,542098,physiciansched,easy,28501,1
+neos-565672,190589,318334,809816,neos-pseudoapplication-82,easy,90693.549539,1
