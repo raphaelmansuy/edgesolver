@@ -1,0 +1,29 @@
+hypothyroid-k1 base primal [-2851.0, -2851.0] -2851.0
+hypothyroid-k1 base dual [-2907.0, -2907.0] -2907.0
+hypothyroid-k1 edge primal [-2851.0, -2851.0] -2851.0
+hypothyroid-k1 edge dual [-2907.0, -2907.0] -2907.0
+irish-electricity base primal [] None
+irish-electricity base dual [13400.687479999997, 13400.687479999997] 13400.687479999997
+irish-electricity edge primal [] None
+irish-electricity edge dual [13400.687479999997, 13400.687479999997] 13400.687479999997
+opm2-z10-s4 base primal [-9225.0, -9225.0] -9225.0
+opm2-z10-s4 base dual [-46987.0, -47016.0] -47001.5
+opm2-z10-s4 edge primal [-9225.0, -9225.0] -9225.0
+opm2-z10-s4 edge dual [-46987.0, -46991.0] -46989.0
+rail507 base primal [230.0, 228.0] 229.0
+rail507 base dual [139.79282733124927, 167.02242989169537] 153.40762861147232
+rail507 edge primal [230.0, 228.0] 229.0
+rail507 edge dual [169.51337700899575, 169.77916024957455] 169.64626862928515
+rd-rplusc-21 base primal [] None
+rd-rplusc-21 base dual [-9900.0, -9900.0] -9900.0
+rd-rplusc-21 edge primal [] None
+rd-rplusc-21 edge dual [-9900.0, -9900.0] -9900.0
+roi2alpha3n4 base primal [-22.190277056, -22.190277056] -22.190277056
+roi2alpha3n4 base dual [-85.21494086650955, -85.21494086650955] -85.21494086650955
+roi2alpha3n4 edge primal [-22.190277056, -22.190277056] -22.190277056
+roi2alpha3n4 edge dual [-85.21494086650955, -85.21494086650955] -85.21494086650955
+var-smallemery-m6j6 base primal [1165.25, 1165.25] 1165.25
+var-smallemery-m6j6 base dual [-1406.7210918940107, -240.62498606256742] -823.673038978289
+var-smallemery-m6j6 edge primal [1165.25, 1165.25] 1165.25
+var-smallemery-m6j6 edge dual [-1406.7210918940107, -240.62498606256742] -823.673038978289
+20 assignments from 28 repeats

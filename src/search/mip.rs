@@ -6,6 +6,7 @@
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
 mod activation;
 mod capacity;
+mod columns;
 mod common_resource;
 mod conflict_price;
 mod congruence;
@@ -2583,7 +2584,16 @@ pub(crate) fn solve_profiled(
     );
     remaining -= allowance - budget;
     let independent = lots::bound(orig_lp, deadline, &mut remaining);
+    let priced_columns = columns::propose(orig_lp, deadline, &mut remaining);
     let spent_before_tree = max_nodes - remaining;
+    if let Some((priced, true)) = &priced_columns
+        && let Some(x) = &priced.point
+        && let Some(mut result) = checked_optimum(orig_lp, x.clone(), priced.bound)
+    {
+        result.nodes = spent_before_tree;
+        result.lp_iters = priced.iters;
+        return (result, "priced-columns");
+    }
     if let Some(plan) = &independent
         && plan.closed
         && let Some((cost, x)) = &plan.incumbent
@@ -2701,7 +2711,7 @@ pub(crate) fn solve_profiled(
             result.x = candidate.x;
         }
     }
-    if let Some(candidate) = proposal {
+    for candidate in proposal.into_iter().chain(priced_columns.map(|(p, _)| p)) {
         if let Some(x) = candidate.point {
             result.offer(orig_lp, x);
         }
@@ -3823,7 +3833,11 @@ fn solve_tree(
     // An unfinished relaxation can have an integral-looking iterate or
     // even the all-zero fallback. No fractional variable is not a proof.
     let mut unresolved = f64::INFINITY;
-    if n >= 5000 && lp.num_cons >= 5000 && lp.row_val.len() >= 100_000 && !is_restart {
+    if n >= 5000
+        && (lp.num_cons >= 5000 || n >= 16 * lp.num_cons)
+        && lp.row_val.len() >= 100_000
+        && !is_restart
+    {
         let polished = dual_sweep::bound(&active_lp, &root_lx, &root_ux, &root_lp.y, deadline);
         discarded_cut_lb = discarded_cut_lb.max(tighten_lb(polished));
     }

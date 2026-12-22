@@ -1,0 +1,3 @@
+nw04 ['Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal', 'Feasible']
+eilA101-2 ['timeout', 'timeout', 'timeout', 'timeout', 'timeout', 'Feasible']
+7 points verified

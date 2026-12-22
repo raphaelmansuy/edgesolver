@@ -5,6 +5,29 @@
 //! for reduced-cost fixing.
 use super::{Instant, LinearProgram};
 
+// Only the weighted order statistic matters. Avoid sorting the
+// thousands of breakpoints on wide rows. Proposals are re-certified.
+fn breakpoint(mut events: &mut [(f64, f64)], mut slope: f64) -> Option<f64> {
+    while events.len() > 64 {
+        let mid = events.len() / 2;
+        let (left, pivot, right) = events.select_nth_unstable_by(mid, |a, b| a.0.total_cmp(&b.0));
+        let loss = left.iter().map(|e| e.1).sum::<f64>();
+        if slope <= loss {
+            events = left;
+        } else if slope <= loss + pivot.1 {
+            return Some(pivot.0);
+        } else {
+            slope -= loss + pivot.1;
+            events = right;
+        }
+    }
+    events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    events.iter().find_map(|&(v, drop)| {
+        slope -= drop;
+        (slope <= 0.).then_some(v)
+    })
+}
+
 pub(super) fn bound(
     lp: &LinearProgram,
     lo: &[f64],
@@ -29,7 +52,9 @@ pub(super) fn bound(
     let mut best = f64::NEG_INFINITY;
     for sweep in 0..5 {
         for t in 0..lp.num_cons {
-            if t % 256 == 0 && end.is_some_and(|d| Instant::now() >= d) {
+            if (t % 256 == 0 || lp.num_vars >= 16 * lp.num_cons)
+                && end.is_some_and(|d| Instant::now() >= d)
+            {
                 return best;
             }
             let i = if sweep % 2 == 0 {
@@ -53,15 +78,9 @@ pub(super) fn bound(
                 slope -= a * if a > 0. { lo[j] } else { hi[j] };
                 events.push((y[i] + reduced[j] / a, a.abs() * (hi[j] - lo[j])));
             }
-            events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            let mut price = y[i];
-            for &(v, drop) in &events {
-                slope -= drop;
-                if slope <= 0. {
-                    price = v;
-                    break;
-                }
-            }
+            let Some(mut price) = breakpoint(&mut events, slope) else {
+                continue;
+            };
             if !l.is_finite() {
                 price = price.min(0.)
             }
@@ -83,4 +102,28 @@ pub(super) fn bound(
         best = value;
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn weighted_selection_agrees_with_sorted_slope_changes() {
+        for n in [0, 1, 63, 64, 65, 127, 128, 3201] {
+            let mut events: Vec<_> = (0..n)
+                .map(|j| (((j * 7919) % 23) as f64 - 10., ((j * 13) % 7) as f64))
+                .collect();
+            let mut sorted = events.clone();
+            sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let total: f64 = events.iter().map(|x| x.1).sum();
+            for target in [0., 0.25, total * 0.5, total - 1., total, total + 1.] {
+                let mut slope = target;
+                let expected = sorted.iter().find_map(|&(v, d)| {
+                    slope -= d;
+                    (slope <= 0.).then_some(v)
+                });
+                assert_eq!(breakpoint(&mut events, target), expected);
+            }
+        }
+    }
 }
