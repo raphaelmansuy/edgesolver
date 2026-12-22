@@ -1,0 +1,444 @@
+//! Eliminate continuous excess variables in binary covering problems.
+//! A column -s with s >= 0 and cost p turns Ax - s <= b into the
+//! hinge p max(Ax-b,0). Equality also requires Ax >= b. The dual
+//! projection has lower endpoint -p in both cases. All dual prices
+//! are evaluated on the original matrix, including ignored rows.
+use super::super::eval_primal;
+use super::{Instant, LinearProgram, Proposal, Rng, row, valid};
+
+struct Limit {
+    slack: usize,
+    rhs: f64,
+    cover: bool,
+    norm: f64,
+    unit: f64,
+}
+
+struct Cover {
+    limits: Vec<Option<Limit>>,
+    rows: Vec<usize>,
+    cols: Vec<usize>,
+    matrix: Vec<Vec<(usize, f64)>>,
+    scale: f64,
+}
+
+// A deletion creates a local covering problem. Only the positive
+// coefficients in the hard rows permit pruning by unresolved demands.
+struct Repair<'a> {
+    model: &'a Cover,
+    lp: &'a LinearProgram,
+    end: Instant,
+    mask: Vec<u64>,
+    missing: Vec<usize>,
+    chosen: Vec<usize>,
+    best: Vec<usize>,
+    price: f64,
+}
+
+impl<'a> Repair<'a> {
+    fn bit(i: usize) -> u64 {
+        1u64 << (i % 64)
+    }
+    fn new(model: &'a Cover, lp: &'a LinearProgram, end: Instant) -> Self {
+        // A collision can only cause extra work. Verify all activities.
+        let mask = model
+            .matrix
+            .iter()
+            .map(|col| col.iter().fold(0, |m, &(i, _)| m | Self::bit(i)))
+            .collect();
+        Self {
+            model,
+            lp,
+            end,
+            mask,
+            missing: vec![],
+            chosen: vec![],
+            best: vec![],
+            price: 0.,
+        }
+    }
+
+    fn fill(&mut self, x: &[f64], act: &mut [f64], remaining: usize, cost: f64) {
+        let mut pivot = None;
+        let mut needed = 0;
+        for &i in &self.missing {
+            if act[i] < self.model.limits[i].as_ref().unwrap().rhs - 1e-8 {
+                pivot.get_or_insert(i);
+                needed |= Self::bit(i);
+            }
+        }
+        let Some(i) = pivot else {
+            if cost < self.price - 1e-7 {
+                self.price = cost;
+                self.best.clone_from(&self.chosen);
+            }
+            return;
+        };
+        if remaining == 0 {
+            return;
+        }
+        for (j, _) in row(self.lp, i) {
+            if remaining == 1 && self.mask[j] & needed != needed {
+                continue;
+            }
+            if !self.lp.is_int[j] || x[j] != 0. || self.chosen.contains(&j) {
+                continue;
+            }
+            if remaining > 1 && Instant::now() >= self.end {
+                break;
+            }
+            self.chosen.push(j);
+            let price = self.model.toggle(self.lp, act, j, 1.);
+            self.fill(x, act, remaining - 1, cost + price);
+            self.model.toggle(self.lp, act, j, -1.);
+            self.chosen.pop();
+        }
+    }
+
+    fn replace(&mut self, x: &mut [f64], act: &mut [f64], out: &[usize]) -> bool {
+        self.missing.clear();
+        self.price = 0.;
+        self.best.clear();
+        for &j in out {
+            self.price -= self.model.toggle(self.lp, act, j, -1.);
+            for &(i, _) in &self.model.matrix[j] {
+                let r = self.model.limits[i].as_ref().unwrap();
+                if r.cover && act[i] < r.rhs - 1e-8 {
+                    self.missing.push(i)
+                }
+            }
+        }
+        self.missing
+            .sort_unstable_by_key(|&i| (self.lp.row_ptr[i + 1] - self.lp.row_ptr[i], i));
+        self.missing.dedup();
+        let before = self.price;
+        self.fill(x, act, out.len(), 0.);
+        let improved = self.price < before;
+        if improved {
+            for &j in out {
+                x[j] = 0.
+            }
+        }
+        for &j in if improved { self.best.as_slice() } else { out } {
+            x[j] = 1.;
+            self.model.toggle(self.lp, act, j, 1.);
+        }
+        improved
+    }
+
+    fn improve(&mut self, x: &mut [f64], act: &mut [f64], depth: usize) {
+        let mut selected: Vec<_> = self
+            .model
+            .cols
+            .iter()
+            .copied()
+            .filter(|&j| x[j] > 0.)
+            .collect();
+        if selected.len() > 512 && depth > 1 {
+            return;
+        }
+        for _ in 0..6 {
+            let mut changed = false;
+            selected.sort_by_cached_key(|&j| {
+                let damage = self.model.matrix[j]
+                    .iter()
+                    .map(|&(i, a)| {
+                        let r = self.model.limits[i].as_ref().unwrap();
+                        self.lp.c[r.slack] * (act[i] - r.rhs).max(0.).min(a.max(0.))
+                    })
+                    .sum::<f64>();
+                std::cmp::Reverse(damage as i64)
+            });
+            for (k, &a) in selected.iter().enumerate() {
+                if x[a] == 0. {
+                    continue;
+                }
+                if Instant::now() >= self.end {
+                    return;
+                }
+                if depth == 1 {
+                    changed |= self.replace(x, act, &[a]);
+                    continue;
+                }
+                for &b in &selected[k + 1..] {
+                    if x[b] != 0. && self.replace(x, act, &[a, b]) {
+                        changed = true;
+                        break;
+                    }
+                    if Instant::now() >= self.end {
+                        return;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+            selected.clear();
+            selected.extend(self.model.cols.iter().copied().filter(|&j| x[j] > 0.));
+        }
+    }
+}
+
+impl Cover {
+    fn read(lp: &LinearProgram) -> Option<Self> {
+        valid(
+            lp.num_vars <= 100_000
+                && lp.num_cons <= 50_000
+                && lp.row_val.len() <= 1_000_000
+                && lp.lx.iter().all(|&x| x == 0.)
+                && lp.c.iter().all(|&v| v > 0. && v.is_finite()),
+        )?;
+        let cols: Vec<_> = (0..lp.num_vars).filter(|&j| lp.is_int[j]).collect();
+        valid(
+            !cols.is_empty() && cols.len() < lp.num_vars && cols.iter().all(|&j| lp.ux[j] == 1.),
+        )?;
+        let mut limits: Vec<Option<Limit>> = (0..lp.num_cons).map(|_| None).collect();
+        let mut matrix = vec![vec![]; lp.num_vars];
+        let mut used = vec![false; lp.num_vars];
+        let mut rows = vec![];
+        for (i, slot) in limits.iter_mut().enumerate() {
+            if !lp.uc[i].is_finite() {
+                continue;
+            }
+            let mut aux = row(lp, i).filter(|&(j, _)| !lp.is_int[j]);
+            let Some((s, -1.)) = aux.next() else { continue };
+            if aux.next().is_some() {
+                continue;
+            }
+            valid(!std::mem::replace(&mut used[s], true))?;
+            let cover = lp.lc[i] == lp.uc[i];
+            let mut norm = 0.;
+            let mut unit = 0f64;
+            for (j, v) in row(lp, i).filter(|&(j, _)| j != s) {
+                valid(!cover || v > 0.)?;
+                matrix[j].push((i, v));
+                norm += v.abs();
+                unit = unit.max(v.abs());
+            }
+            valid(norm > 0.)?;
+            *slot = Some(Limit {
+                slack: s,
+                rhs: lp.uc[i],
+                cover,
+                norm,
+                unit,
+            });
+            rows.push(i);
+        }
+        valid(
+            rows.len() >= lp.num_cons / 2
+                && rows.iter().any(|&i| limits[i].as_ref().unwrap().cover),
+        )?;
+        let scale = cols.iter().map(|&j| lp.c[j]).sum::<f64>() / cols.len() as f64;
+        Some(Self {
+            limits,
+            rows,
+            cols,
+            matrix,
+            scale,
+        })
+    }
+
+    fn price(&self, lp: &LinearProgram, end: Instant) -> (f64, Vec<f64>, u64) {
+        let mut y = vec![0.; lp.num_cons];
+        let mut x = vec![0.; lp.num_vars];
+        let mut avg = x.clone();
+        let mut act = vec![0.; lp.num_cons];
+        let mut step = vec![0.; lp.num_vars];
+        for &j in &self.cols {
+            let norm = self.matrix[j]
+                .iter()
+                .map(|t| t.1.abs() / self.limits[t.0].as_ref().unwrap().unit)
+                .sum::<f64>();
+            step[j] = 0.95 / (self.scale * norm.max(1.));
+        }
+        let mut bound = f64::NEG_INFINITY;
+        let mut iters = 0u64;
+        for t in 1..=20000 {
+            if t % 16 == 1 && Instant::now() >= end {
+                break;
+            }
+            act.fill(0.);
+            for &j in &self.cols {
+                let r = self.matrix[j]
+                    .iter()
+                    .fold(lp.c[j], |v, &(i, a)| v - a * y[i]);
+                let next = (x[j] - step[j] * r).clamp(0., 1.);
+                let pred = 2. * next - x[j];
+                x[j] = next;
+                avg[j] += (next - avg[j]) * (2. / (t as f64 + 1.));
+                if pred != 0. {
+                    for &(i, a) in &self.matrix[j] {
+                        act[i] += a * pred
+                    }
+                }
+            }
+            for &i in &self.rows {
+                let r = self.limits[i].as_ref().unwrap();
+                let lo = -lp.c[r.slack] * (1. - 1e-12);
+                let hi = if r.cover { f64::INFINITY } else { 0. };
+                y[i] = (y[i] + self.scale * (r.rhs - act[i]) / (r.norm * r.unit)).clamp(lo, hi);
+            }
+            iters = t;
+            if t % 128 == 0 {
+                bound = bound.max(lp.safe_dual_bound_raw(&y, &lp.lx, &lp.ux));
+            }
+        }
+        (bound, avg, iters)
+    }
+
+    fn toggle(&self, lp: &LinearProgram, act: &mut [f64], j: usize, d: f64) -> f64 {
+        let mut price = d * lp.c[j];
+        for &(i, w) in &self.matrix[j] {
+            let r = self.limits[i].as_ref().unwrap();
+            let old = (act[i] - r.rhs).max(0.);
+            act[i] += d * w;
+            price += lp.c[r.slack] * ((act[i] - r.rhs).max(0.) - old);
+        }
+        price
+    }
+    fn plan(
+        &self,
+        lp: &LinearProgram,
+        end: Instant,
+        guide: &[f64],
+        rng: &mut Rng,
+    ) -> Option<Vec<f64>> {
+        let mut repair = Repair::new(self, lp, end);
+        let mut best = f64::INFINITY;
+        let mut point: Option<Vec<f64>> = None;
+        let mut x = vec![0.; lp.num_vars];
+        let mut act = vec![0.; lp.num_cons];
+        let mut cover: Vec<_> = self
+            .rows
+            .iter()
+            .copied()
+            .filter(|&i| self.limits[i].as_ref().unwrap().cover)
+            .collect();
+
+        // A binary-only row may describe a group whose support already
+        // covers many demands. Try these supports before random restarts.
+        let mut supports = (0..lp.num_cons).filter(|&i| {
+            self.limits[i].is_none() && row(lp, i).all(|(j, a)| lp.is_int[j] && a > 0.)
+        });
+        for attempt in 0..1000 {
+            if Instant::now() >= end {
+                break;
+            }
+            x.fill(0.);
+            act.fill(0.);
+            if let Some(i) = supports.next() {
+                for (j, _) in row(lp, i) {
+                    x[j] = 1.;
+                    self.toggle(lp, &mut act, j, 1.);
+                }
+            } else if attempt % 8 != 0
+                && let Some(ref old) = point
+            {
+                let keep = 0.8 + 0.19 * rng.unit();
+                for &j in &self.cols {
+                    if old[j] > 0. && rng.unit() < keep {
+                        x[j] = 1.;
+                        self.toggle(lp, &mut act, j, 1.);
+                    }
+                }
+            }
+            rng.shuffle(&mut cover);
+            let bias = 0.2 + 2. * rng.unit();
+            for &i in &cover {
+                let r = self.limits[i].as_ref()?;
+                while act[i] < r.rhs - 1e-8 {
+                    if Instant::now() >= end {
+                        return point;
+                    }
+                    let mut pick = None;
+                    let mut low = f64::INFINITY;
+                    for (j, _) in row(lp, i).filter(|&(j, _)| lp.is_int[j] && x[j] == 0.) {
+                        let mut gain = 0.;
+                        let mut price = lp.c[j];
+                        for &(k, a) in &self.matrix[j] {
+                            let limit = self.limits[k].as_ref()?;
+                            let excess = act[k] - limit.rhs;
+                            if limit.cover {
+                                gain += (-excess).clamp(0., a)
+                            }
+                            let cost = lp.c[limit.slack] * ((excess + a).max(0.) - excess.max(0.));
+                            price += cost.clamp(-self.scale * 0.1, self.scale * 3.);
+                        }
+                        let score =
+                            price * (1. + rng.unit() * 0.15) / (gain * (1. + bias * guide[j]));
+                        if score < low {
+                            pick = Some(j);
+                            low = score
+                        }
+                    }
+                    let j = pick?;
+                    x[j] = 1.;
+                    self.toggle(lp, &mut act, j, 1.);
+                }
+            }
+            repair.improve(&mut x, &mut act, 1);
+            if attempt == 0 {
+                repair.improve(&mut x, &mut act, 2)
+            }
+            for &i in &self.rows {
+                let r = self.limits[i].as_ref()?;
+                x[r.slack] = (act[i] - r.rhs).max(0.);
+            }
+            let (v, obj) = eval_primal(lp, &x);
+            if v <= 1e-7 && obj < best {
+                best = obj;
+                point = Some(x.clone())
+            }
+        }
+        point
+    }
+}
+
+pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<Proposal> {
+    let model = Cover::read(lp)?;
+    let now = Instant::now();
+    let (bound, guide, iters) = model.price(lp, now + end.saturating_duration_since(now) / 2);
+    let point = model.plan(lp, end, &guide, rng);
+    Some(Proposal {
+        point,
+        bound,
+        iters,
+    })
+}
+
+#[test]
+fn prices_and_pair_repair_agree_with_enumeration() {
+    // a,b cover disjoint pairs. Neither can be changed alone. c,d
+    // repartition the same demands without the extra capacity charge.
+    for p in [1, 3, 7, 37, 500] {
+        let text = format!(
+            "Min 4 a + 4 b + 5 c + 5 d + 2 s + 2 t + 2 u + 2 v + {p} h\nSubject To\n a + b <= 2\n a + c - s = 1\n a + d - t = 1\n b + c - u = 1\n b + d - v = 1\n a + b - h <= 1\nBinary a b c d\nEnd"
+        );
+        let lp = crate::lp_fmt::parse(&text).unwrap().lp;
+        let mut exact = f64::INFINITY;
+        for mask in 0u32..16 {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|j| ((mask >> j) & 1) as f64);
+            let loads = [a + c, a + d, b + c, b + d];
+            if loads.iter().any(|&w| w < 1.) {
+                continue;
+            }
+            let cost = 4. * (a + b)
+                + 5. * (c + d)
+                + 2. * (loads.iter().sum::<f64>() - 4.)
+                + (p as f64) * (a + b - 1.).max(0.);
+            exact = exact.min(cost);
+        }
+        let end = Instant::now() + std::time::Duration::from_millis(100);
+        let model = Cover::read(&lp).unwrap();
+        let (bound, guide, _) = model.price(&lp, end);
+        assert!(bound.is_finite() && bound <= exact);
+        let end = Instant::now() + std::time::Duration::from_millis(100);
+        let x = model.plan(&lp, end, &guide, &mut Rng(0)).unwrap();
+        assert_eq!(eval_primal(&lp, &x), (0., exact));
+        let mut changed = lp.clone();
+        let slack = changed.var_names.iter().position(|s| s == "h").unwrap();
+        changed.lx[slack] = 1.;
+        assert!(Cover::read(&changed).is_none());
+    }
+}
