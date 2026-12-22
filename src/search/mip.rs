@@ -15,6 +15,8 @@ mod deviation;
 mod disjunction;
 mod dispatch;
 mod dual_sweep;
+mod relaxation;
+use relaxation::History;
 mod exchange;
 mod flow_mir;
 mod groups;
@@ -2054,15 +2056,17 @@ pub(crate) fn solve_relaxation_lp_4tier_warm(
     max_pivots: usize,
     deadline: Option<Instant>,
 ) -> (super::lp::LpSolution, Option<BasisState>) {
+    let mut history = History::default();
     if lp.num_cons <= 128
-        && let Some(sr) = solve_dual_simplex(lp, lx, ux, warm_basis, max_pivots, false, deadline)
-        && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        && let Some(mut sr) =
+            solve_dual_simplex(lp, lx, ux, warm_basis, max_pivots, false, deadline)
+        && history.finished(&mut sr.sol)
     {
         return (sr.sol, sr.basis);
     }
     if lp.num_cons <= 1_800 {
         let eq = Equilibration::maybe_build(lp);
-        if let Some(sr) = solve_sparse_dual_simplex_cached(
+        if let Some(mut sr) = solve_sparse_dual_simplex_cached(
             lp,
             Some(eq.as_ref()),
             lx,
@@ -2071,17 +2075,20 @@ pub(crate) fn solve_relaxation_lp_4tier_warm(
             max_pivots,
             false,
             deadline,
-        ) && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+        ) && history.finished(&mut sr.sol)
         {
             return (sr.sol, sr.basis);
         }
     }
-    if let Some(ipm_sol) = super::ipm::solve_ipm(lp, lx, ux, 1e-6, 45, deadline)
-        && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+    if let Some(mut ipm_sol) = super::ipm::solve_ipm(lp, lx, ux, 1e-6, 45, deadline)
+        && history.finished(&mut ipm_sol)
     {
         return (ipm_sol, None);
     }
-    (lp.solve_rpdhg(lx, ux, None, 1e-6, 15_000, deadline), None)
+    (
+        history.fallback(lp.solve_rpdhg(lx, ux, None, 1e-6, 15_000, deadline)),
+        None,
+    )
 }
 
 pub(crate) fn solve_relaxation_lp_4tier(
@@ -2949,9 +2956,7 @@ fn polish_continuous(
         && cr.sol.status == LpStatus::Optimal
         && eval_primal(lp, &cr.sol.x).0 <= 1e-7
     {
-        let spent = sol.iterations;
-        *sol = cr.sol;
-        sol.iterations += spent;
+        *sol = History::after(sol).fallback(cr.sol);
         return;
     }
     let mut x = sol.x.clone();
@@ -3184,6 +3189,7 @@ fn solve_tree(
 
     // Pure LP path: 5-Tier dispatch (Dense Dual Simplex -> Sparse FT Dual Simplex -> Sparse LDL^T IPM -> Metal GPU HPR-LP -> CPU rPDHG)!
     if !has_int {
+        let mut history = History::default();
         let force_gpu = super::gpu::gpu_enabled();
         let mut sol = if (force_gpu || lp.num_cons > 80_000 || lp.row_val.len() > 1_200_000)
             && let Some(gsol) =
@@ -3193,7 +3199,7 @@ fn solve_tree(
         } else if (lp.num_cons <= 128 && lp.row_val.len() <= 10_000)
             || (lp.num_cons <= 64 && lp.row_val.len() <= 80_000)
         {
-            if let Some(sr) = solve_dual_simplex(
+            if let Some(mut sr) = solve_dual_simplex(
                 lp,
                 Some(&root_lx),
                 Some(&root_ux),
@@ -3201,27 +3207,27 @@ fn solve_tree(
                 50_000,
                 false,
                 deadline,
-            ) && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            ) && history.finished(&mut sr.sol)
             {
                 sr.sol
-            } else if let Some(ipm_sol) =
+            } else if let Some(mut ipm_sol) =
                 solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
-                && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+                && history.finished(&mut ipm_sol)
             {
                 ipm_sol
             } else {
-                lp.solve_rpdhg(
+                history.fallback(lp.solve_rpdhg(
                     Some(&root_lx),
                     Some(&root_ux),
                     None,
                     1e-7,
                     200_000,
                     deadline,
-                )
+                ))
             }
         } else if lp.num_cons <= 6_000
             && lp.row_val.len() <= 120_000
-            && let Some(sr) = solve_sparse_dual_simplex(
+            && let Some(mut sr) = solve_sparse_dual_simplex(
                 lp,
                 Some(&root_lx),
                 Some(&root_ux),
@@ -3230,12 +3236,12 @@ fn solve_tree(
                 false,
                 deadline,
             )
-            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && history.finished(&mut sr.sol)
         {
             sr.sol
         } else if lp.num_cons <= 6_000
             && lp.row_val.len() <= 120_000
-            && let Some(sr) = solve_sparse_primal_simplex(
+            && let Some(mut sr) = solve_sparse_primal_simplex(
                 lp,
                 Some(&root_lx),
                 Some(&root_ux),
@@ -3244,24 +3250,25 @@ fn solve_tree(
                 false,
                 deadline,
             )
-            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && history.finished(&mut sr.sol)
         {
             sr.sol
         } else if lp.num_cons <= 80_000
             && lp.num_vars <= 200_000
-            && let Some(ipm_sol) = solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
-            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && let Some(mut ipm_sol) =
+                solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
+            && history.finished(&mut ipm_sol)
         {
             ipm_sol
         } else {
-            lp.solve_rpdhg(
+            history.fallback(lp.solve_rpdhg(
                 Some(&root_lx),
                 Some(&root_ux),
                 None,
                 1e-7,
                 200_000,
                 deadline,
-            )
+            ))
         };
         polish_continuous(lp, &mut sol, &root_lx, &root_ux, deadline);
         let (viol, obj) = eval_primal(lp, &sol.x);
@@ -3316,6 +3323,7 @@ fn solve_tree(
         Vec<LinearRow>,
         Option<Vec<f64>>,
     ) {
+        let mut history = History::default();
         let dense_nnz_cap = if cur_lp.num_cons <= 64 {
             150_000
         } else {
@@ -3323,9 +3331,9 @@ fn solve_tree(
         };
         if cur_lp.num_cons <= 128
             && cur_lp.row_val.len() <= dense_nnz_cap
-            && let Some(sr) =
+            && let Some(mut sr) =
                 solve_dual_simplex(cur_lp, Some(lx), Some(ux), wb, 10_000, want_gmi, dl)
-            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && history.finished(&mut sr.sol)
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
@@ -3339,7 +3347,7 @@ fn solve_tree(
             && cur_lp.lc == cur_lp.uc
         {
             let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), None, 1e-5, rpdhg_iters, dl);
-            return (sol, None, vec![], None);
+            return (history.fallback(sol), None, vec![], None);
         }
         // For large cold-start relaxations (m > 1,500), Sparse LDL^T Mehrotra IPM + Megiddo-Bixby
         // Simplex Crossover beats cold-start Dual Simplex while recovering an EXACT vertex BasisState
@@ -3349,15 +3357,16 @@ fn solve_tree(
             && cur_lp.num_cons > 1_500
             && cur_lp.num_cons <= 80_000
             && cur_lp.num_vars <= 200_000
-            && let Some(ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
-            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && let Some(mut ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
+            && history.finished(&mut ipm_sol)
         {
             if matches!(ipm_sol.status, LpStatus::Optimal)
                 && cur_lp.num_cons <= 10_000
                 && cur_lp.row_val.len() <= 160_000
-                && let Some(cr) =
+                && let Some(mut cr) =
                     ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
             {
+                cr.sol = History::after(&ipm_sol).fallback(cr.sol);
                 return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
             }
             return (ipm_sol, None, vec![], None);
@@ -3367,7 +3376,7 @@ fn solve_tree(
         let sparse_wb = if cur_lp.num_cons <= 128 { None } else { wb };
         if cur_lp.num_cons <= 6_000
             && cur_lp.row_val.len() <= 120_000
-            && let Some(sr) = solve_sparse_dual_simplex_cached(
+            && let Some(mut sr) = solve_sparse_dual_simplex_cached(
                 cur_lp,
                 cached_eq,
                 Some(lx),
@@ -3377,7 +3386,7 @@ fn solve_tree(
                 want_gmi,
                 dl,
             )
-            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && history.finished(&mut sr.sol)
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
@@ -3386,34 +3395,15 @@ fn solve_tree(
         if wb.is_none()
             && cur_lp.num_cons <= 3_000
             && cur_lp.row_val.len() <= 80_000
-            && let Some(sr) =
+            && let Some(mut sr) =
                 solve_sparse_primal_simplex(cur_lp, Some(lx), Some(ux), None, 8_000, want_gmi, dl)
-            && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            && history.finished(&mut sr.sol)
         {
             return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
         }
-        // Fallback Sparse Minimum-Degree LDL^T Mehrotra IPM + Crossover ONLY for huge cold-start relaxations!
-        if wb.is_none()
-            && wx.is_none()
-            && cur_lp.num_cons > 1_500
-            && cur_lp.num_cons <= 80_000
-            && cur_lp.num_vars <= 200_000
-            && let Some(ipm_sol) = solve_ipm(cur_lp, Some(lx), Some(ux), 1e-6, 45, dl)
-            && matches!(ipm_sol.status, LpStatus::Optimal | LpStatus::Infeasible)
-        {
-            if matches!(ipm_sol.status, LpStatus::Optimal)
-                && cur_lp.num_cons <= 10_000
-                && cur_lp.row_val.len() <= 160_000
-                && let Some(cr) =
-                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
-            {
-                return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
-            }
-            return (ipm_sol, None, vec![], None);
-        }
         let warm = wx.zip(wy);
         let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), warm, 1e-5, rpdhg_iters, dl);
-        (sol, None, vec![], None)
+        (history.fallback(sol), None, vec![], None)
     };
 
     // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
