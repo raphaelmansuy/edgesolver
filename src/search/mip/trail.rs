@@ -188,6 +188,66 @@ fn demands(p: &LinearProgram) -> Vec<usize> {
     width
 }
 
+// If the ordinary box bound already matches the global lower bound,
+// reaching it requires every priced column at its cheaper endpoint.
+// Search only the remaining face, then let the caller verify the gap.
+pub(super) fn face(
+    p: &LinearProgram,
+    l: &[f64],
+    u: &[f64],
+    guide: &[f64],
+    lower: f64,
+    deadline: Option<Instant>,
+) -> Option<Vec<f64>> {
+    let now = Instant::now();
+    let budget = deadline
+        .map_or(Duration::from_millis(60), |d| {
+            d.saturating_duration_since(now) / 16
+        })
+        .min(Duration::from_millis(60));
+    if budget < Duration::from_millis(2)
+        || !lower.is_finite()
+        || p.is_int.contains(&false)
+        || p.num_vars > 200_000
+        || p.row_val.len() > 1_000_000
+    {
+        return None;
+    }
+    let floor = p.safe_dual_bound(&vec![0.; p.num_cons], l, u);
+    if !floor.is_finite() || (floor - lower).abs() > 1e-7 {
+        return None;
+    }
+    let mut tr = Trail::new(p, l, u, now + budget);
+    for (j, &c) in p.c.iter().enumerate() {
+        if c == 0. {
+            continue;
+        }
+        let v = if c < 0. { u[j] } else { l[j] };
+        if !v.is_finite() || v < tr.l[j] || v > tr.u[j] {
+            return None;
+        }
+        if tr.l[j] != tr.u[j] && !tr.apply(j, v, v)? {
+            return None;
+        }
+    }
+    let widths = demands(p);
+    let mut order: Vec<_> = (0..p.num_vars)
+        .filter(|&j| tr.l[j] < tr.u[j])
+        .map(|j| {
+            (
+                j,
+                if widths[j] == usize::MAX {
+                    guide[j].round()
+                } else {
+                    (guide[j] - 1e-6).ceil().max(1.)
+                },
+            )
+        })
+        .collect();
+    order.sort_unstable_by_key(|&(j, _)| (widths[j], j));
+    tr.dive(guide, &order, &mut 0)
+}
+
 pub(super) fn search(
     p: &LinearProgram,
     l: &[f64],
@@ -222,12 +282,13 @@ pub(super) fn search(
     let widths = demands(p);
     let mut rng = Rng(seed ^ 0x71a1);
     let mut best = None;
+    let mut rank = guide.to_vec();
     for pass in 0..6 {
         if Instant::now() >= end {
             break;
         }
         tr.undo(0);
-        let mut rank = guide.to_vec();
+        rank.copy_from_slice(guide);
         if pass == 0 {
             // Preserve some spare capacity for the continuous subproblem.
             indices.sort_unstable_by(|&j, &k| p.c[j].total_cmp(&p.c[k]).then(j.cmp(&k)));
@@ -280,6 +341,31 @@ mod tests {
 
     fn trail(p: &LinearProgram) -> Trail<'_> {
         Trail::new(p, &p.lx, &p.ux, Instant::now() + Duration::from_secs(2))
+    }
+
+    #[test]
+    fn objective_face_honors_all_endpoints_and_rolls_back_on_failure() {
+        let mut p = LinearProgram::from_triplets(
+            3,
+            1,
+            4.,
+            vec![-2., 1., 0.],
+            vec![0.; 3],
+            vec![1.; 3],
+            vec![1.],
+            vec![1.],
+            vec![true; 3],
+            vec![],
+            vec![(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)],
+        );
+        assert_eq!(
+            face(&p, &p.lx, &p.ux, &[0.3; 3], 2., None),
+            Some(vec![1., 0., 0.])
+        );
+        assert!(face(&p, &p.lx, &p.ux, &[0.3; 3], 3., None).is_none());
+        p.c[1] = -1.;
+        assert!(face(&p, &p.lx, &p.ux, &[0.3; 3], 1., None).is_none());
+        assert_eq!(p.ux, [1.; 3]);
     }
 
     #[test]

@@ -3818,13 +3818,27 @@ fn solve_tree(
     };
 
     // 2. Check if rounded root LP solution is ALREADY optimal before spending time on Feasibility Jump!
-    let rounded: Vec<f64> = (0..n)
+    let mut rounded: Vec<f64> = (0..n)
         .map(|j| {
             let v = root_lp.x[j].clamp(root_lx[j], root_ux[j]);
             if lp.is_int[j] { v.round() } else { v }
         })
         .collect();
-    let (rv, ro) = eval_primal(lp, &rounded);
+    let (mut rv, mut ro) = eval_primal(lp, &rounded);
+    if allow_rins
+        && !is_restart
+        && original.is_some()
+        && !is_closed(global_lb, ro, rv)
+        && let Some(x) = trail::face(lp, &root_lx, &root_ux, &root_lp.x, global_lb, deadline)
+        && let (v, obj) = eval_primal(lp, &x)
+        && v <= 1e-7
+        && (rv > 1e-7 || obj < ro)
+    {
+        if trace {
+            eprintln!("mip face incumbent={obj}");
+        }
+        (rounded, rv, ro) = (x, v, obj);
+    }
     if is_closed(global_lb, ro, rv) {
         return MipResult {
             status: Status::Optimal,
