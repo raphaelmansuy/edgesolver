@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 pub(super) mod blocks;
 mod bundles;
+mod calendar;
 mod chains;
 pub(super) mod channel;
 pub(super) mod circuit;
@@ -83,6 +84,7 @@ pub(super) fn propose(
         .or_else(|| unit_cover::build(lp, &mut rng, extended))
         .or_else(|| cover::build(lp, &mut rng, end))
         .or_else(|| penalty::build(lp, &mut rng, extended))
+        .or_else(|| calendar::build(lp, &mut rng, extended))
     {
         return Some(proposal);
     }

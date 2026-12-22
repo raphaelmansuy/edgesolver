@@ -1,0 +1,3 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.03255,94.0,43.0,0.0,2,rpdhg-mip,direct,direct
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,10,edge,Feasible,10.024505,92.0,43.0,0.0,51,rpdhg-mip,direct,direct

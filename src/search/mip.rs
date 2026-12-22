@@ -2559,6 +2559,23 @@ pub(crate) fn solve_profiled(
             iters: 0,
         })
         .or_else(|| construction::propose(orig_lp, seed, deadline));
+    // A nonnegative linear objective over nonnegative variables has
+    // the exact floor zero. A matching checked point needs no root LP.
+    if let Some(candidate) = &proposal
+        && let Some(x) = &candidate.point
+        && orig_lp.c0 == 0.
+        && orig_lp
+            .c
+            .iter()
+            .zip(&orig_lp.lx)
+            .all(|(&c, &l)| c >= 0. && l >= 0.)
+        && x.iter().zip(&orig_lp.c).all(|(&v, &c)| c == 0. || v == 0.)
+        && let Some(mut result) = checked_optimum(orig_lp, x.clone(), 0.)
+    {
+        result.nodes = spent_before_tree;
+        result.lp_iters = candidate.iters;
+        return (result, "zero-cost-assignment");
+    }
     let packing_bound = incidence::packing(orig_lp);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let clock_bound = if let Refinement::Clocks(c) = &refinement {
