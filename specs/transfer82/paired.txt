@@ -1,0 +1,21 @@
+panel 8 2 seconds
+edge points, optimal, finite dual, >110% time 5 1 8 3
+primal 1%,5%,10%,mean clipped 1 1 1 0.6769
+dual 1%,5%,10%,mean clipped 1 1 3 0.4416
+base points, optimal, finite dual, >110% time 3 0 8 3
+primal 1%,5%,10%,mean clipped 0 0 0 0.8874
+dual 1%,5%,10%,mean clipped 1 1 3 0.4415
+trail points, optimal, finite dual, >110% time 4 0 8 2
+primal 1%,5%,10%,mean clipped 0 0 0 0.7496
+dual 1%,5%,10%,mean clipped 1 1 3 0.4416
+face points, optimal, finite dual, >110% time 5 1 8 3
+primal 1%,5%,10%,mean clipped 1 1 1 0.6769
+dual 1%,5%,10%,mean clipped 1 1 3 0.4416
+edge vs base 3/0/0/2/0/3 0/6/2/0/0/0
+edge vs trail 1/3/0/1/0/3 0/6/2/0/0/0
+edge vs face 0/5/0/0/0/3 0/7/1/0/0/0
+base within wall 0
+trail within wall 0
+face within wall 1
+edge within wall 1
+17 assignments from 32 calls

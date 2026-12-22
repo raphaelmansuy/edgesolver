@@ -23,6 +23,7 @@ mod flow_mir;
 mod groups;
 mod incidence;
 mod inventory;
+mod jump;
 mod league;
 mod lifted;
 mod lots;
@@ -423,6 +424,10 @@ pub fn feasibility_jump(
     let mut viol_pos: Vec<usize> = vec![usize::MAX; m];
     let mut cands: Vec<f64> = Vec::with_capacity(64);
     let mut tabu_until = vec![0usize; n];
+    const SWEEP_DEGREE: usize = 96;
+    let has_hub = lp.col_ptr.windows(2).any(|r| r[1] - r[0] >= SWEEP_DEGREE);
+    let mut sweep = jump::Sweep::default();
+    let mut seen = if has_hub { vec![usize::MAX; n] } else { vec![] };
 
     // O(1) incremental sync of row `r` inside `viol_rows` (200x faster at m = 50,000!).
     #[inline]
@@ -491,6 +496,7 @@ pub fn feasibility_jump(
         lp.mul_a(&x, &mut act);
         weights.fill(1.0);
         tabu_until.fill(0);
+        seen.fill(usize::MAX);
         let mut cur_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
         let mut cur_viol: f64 = (0..m).map(|i| row_viol(act[i], lp.lc[i], lp.uc[i])).sum();
 
@@ -536,7 +542,7 @@ pub fn feasibility_jump(
         }
 
         for step in 0..steps_per_start {
-            if step & 127 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+            if (has_hub || step & 127 == 0) && deadline.is_some_and(|d| Instant::now() >= d) {
                 break;
             }
             let feasible = viol_rows.is_empty();
@@ -544,7 +550,7 @@ pub fn feasibility_jump(
             let mut best_move: Option<(usize, f64, f64)> = None; // (var, new_val, delta_score)
             let sample_count = if feasible { n.min(48) } else { 0 };
 
-            let check_var =
+            let mut check_var =
                 |j: usize, cands: &mut Vec<f64>, best_move: &mut Option<(usize, f64, f64)>| {
                     let s = lp.col_ptr[j];
                     let e = lp.col_ptr[j + 1];
@@ -553,10 +559,19 @@ pub fn feasibility_jump(
                     if hi - lo <= 1e-12 {
                         return;
                     }
+                    let hub = e - s >= SWEEP_DEGREE;
+                    if hub {
+                        if seen[j] == step {
+                            return;
+                        }
+                        seen[j] = step;
+                    }
                     let xj = x[j];
                     cands.clear();
                     if lp.is_int[j] && hi - lo <= 1.5 {
                         cands.push(if xj < 0.5 { hi } else { lo });
+                    } else if hub {
+                        sweep.candidates(lp, j, xj, &act, &weights, obj_weight, cands);
                     } else {
                         // Exact 1D breakpoints from incident constraints.
                         for k in s..e {
