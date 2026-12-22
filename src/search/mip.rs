@@ -2509,6 +2509,10 @@ pub(crate) fn solve_profiled(
         })
         .or_else(|| {
             construction::hop_design::solve(orig_lp, until, remaining).map(|r| (r, "hop-design"))
+        })
+        .or_else(|| {
+            construction::guards::solve(orig_lp, until, remaining, seed)
+                .map(|r| (r, "private-guards"))
         });
     let (mut channel, method) = if let Some((result, method)) = special {
         remaining -= result.nodes;

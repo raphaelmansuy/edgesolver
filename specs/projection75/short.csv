@@ -1,0 +1,9 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.03503,619.0,2.0,0.0,7,rpdhg-mip,base,base0
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.027984,619.0,2.0,0.0,7,rpdhg-mip,edge,edge1
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.028375,619.0,2.0,0.0,7,rpdhg-mip,edge,edge2
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.040185,619.0,2.0,0.0,7,rpdhg-mip,base,base3
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.03696,619.0,2.0,0.0,7,rpdhg-mip,base,base4
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.03031,619.0,2.0,0.0,7,rpdhg-mip,edge,edge5
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.024686,619.0,2.0,0.0,7,rpdhg-mip,edge,edge6
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,edge,Feasible,2.039051,619.0,2.0,0.0,7,rpdhg-mip,base,base7

@@ -321,6 +321,10 @@ impl Cover {
         seed
     }
 
+    fn reduced(&self, j: usize, c: f64, y: &[f64]) -> f64 {
+        self.matrix[j].iter().fold(c, |v, &(i, a)| v - a * y[i])
+    }
+
     fn advance(
         &self,
         j: usize,
@@ -330,7 +334,7 @@ impl Cover {
         x: &mut [f64],
         act: &mut [f64],
     ) -> f64 {
-        let r = self.matrix[j].iter().fold(c, |v, &(i, a)| v - a * y[i]);
+        let r = self.reduced(j, c, y);
         let next = (x[j] - step * r).clamp(0., 1.);
         let pred = 2. * next - x[j];
         x[j] = next;
@@ -343,26 +347,40 @@ impl Cover {
     }
 
     fn price(&self, lp: &LinearProgram, end: Instant) -> (f64, Vec<f64>, u64) {
+        // Revisit the full matrix each epoch. An inactive column must
+        // be at zero. It still contributes to every certified bound.
+        const EPOCH: u64 = 256;
         let mut y = vec![0.; lp.num_cons];
+        let mut prices = y.clone();
         let mut x = vec![0.; lp.num_vars];
         let mut avg = x.clone();
         let mut act = vec![0.; lp.num_cons];
         let mut step = vec![0.; lp.num_vars];
+        let mut factor = vec![0.; lp.num_cons];
+        let mut active = self.cols.clone();
+        // Start with larger primal moves. Restore balanced steps after
+        // four epochs to reduce the long tail of dual infeasibility.
+        let mut scale = self.scale / 4.;
         for &j in &self.cols {
             let norm = self.matrix[j]
                 .iter()
                 .map(|t| t.1.abs() / self.limits[t.0].as_ref().unwrap().unit)
                 .sum::<f64>();
-            step[j] = 0.95 / (self.scale * norm.max(1.));
+            step[j] = 0.95 / (scale * norm.max(1.));
+        }
+        for &i in &self.rows {
+            let r = self.limits[i].as_ref().unwrap();
+            factor[i] = scale / (r.norm * r.unit);
         }
         let mut bound = f64::NEG_INFINITY;
-        let mut iters = 0u64;
-        for t in 1..=20000 {
+        let mut iters = 0;
+        for t in 1..=EPOCH * 384 {
             if t % 16 == 1 && Instant::now() >= end {
                 break;
             }
             act.fill(0.);
-            for &j in &self.cols {
+            let alpha = 1. / (((t - 1) % EPOCH + 1) as f64);
+            for &j in &active {
                 let next = self.advance(j, lp.c[j], step[j], &y, &mut x, &mut act);
                 avg[j] += (next - avg[j]) * (2. / (t as f64 + 1.));
             }
@@ -370,11 +388,39 @@ impl Cover {
                 let r = self.limits[i].as_ref().unwrap();
                 let lo = -lp.c[r.slack] * (1. - 1e-12);
                 let hi = if r.cover { f64::INFINITY } else { 0. };
-                y[i] = (y[i] + self.scale * (r.rhs - act[i]) / (r.norm * r.unit)).clamp(lo, hi);
+                y[i] = (y[i] + factor[i] * (r.rhs - act[i])).clamp(lo, hi);
+                prices[i] += (y[i] - prices[i]) * alpha;
             }
             iters = t;
-            if t % 128 == 0 {
+            if t % (EPOCH / 2) == 0 {
                 bound = bound.max(lp.safe_dual_bound_raw(&y, &lp.lx, &lp.ux));
+            }
+            if t % EPOCH != 0 {
+                continue;
+            }
+            bound = bound.max(lp.safe_dual_bound_raw(&prices, &lp.lx, &lp.ux));
+            if t == 4 * EPOCH {
+                for v in &mut step {
+                    *v *= scale / self.scale;
+                }
+                scale = self.scale;
+            }
+            // Averaged prices and a shrinking margin prevent repeatedly
+            // dropping columns that oscillate around zero reduced cost.
+            let margin = self.scale * (10. / t as f64).clamp(1e-4, 0.1);
+            act.fill(0.);
+            active.clear();
+            for &j in &self.cols {
+                if t < 2 * EPOCH || x[j] > 0. || self.reduced(j, lp.c[j], &prices) <= margin {
+                    active.push(j);
+                    for &(i, a) in &self.matrix[j] {
+                        act[i] += a.abs();
+                    }
+                }
+            }
+            for &i in &self.rows {
+                let r = self.limits[i].as_ref().unwrap();
+                factor[i] = scale / (act[i].max(r.unit) * r.unit);
             }
         }
         (bound, avg, iters)
@@ -491,7 +537,9 @@ impl Cover {
 pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<Proposal> {
     let model = Cover::read(lp)?;
     let now = Instant::now();
-    let (bound, guide, iters) = model.price(lp, now + end.saturating_duration_since(now) / 4);
+    let span = end.saturating_duration_since(now);
+    let pricing = (span / 4).max(span.saturating_sub(std::time::Duration::from_secs(3)));
+    let (bound, guide, iters) = model.price(lp, now + pricing);
     let point = model.plan(lp, end, &guide, rng);
     Some(Proposal {
         point,

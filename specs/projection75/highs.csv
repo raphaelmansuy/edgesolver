@@ -1,0 +1,27 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+beasleyC3,728c9616ca793393f90d6bf7780b4871e71f33add9f81eacfc12bf05976130c8,0,2,highs,Time limit reached,2.003216,765.0,729.0,3.375077994860476e-14,1,,highs,highs
+uct-subprob,64eacf24f120207d88f6c4420495bd625f043f268587097a8433c34339091248,0,2,highs,Time limit reached,2.1668,364.0,270.0,0.0,0,,highs,highs
+fastxgemm-n2r6s0t2,38fb9f03c920e05bac3337979ec6bb52a56525f5c932cc6474b6ef9a77be2bce,0,2,highs,Time limit reached,2.002495,826.9999999999998,27.00000000000003,2.220446049250313e-15,3,,highs,highs
+rococoC11-011100,56fe36c3fb9ce9a297e1f21f792f0c6b17350914495e2ff72efbe73cc8657526,0,2,highs,Time limit reached,2.002865,46210.0,14775.0,0.0,0,,highs,highs
+seymour,0b5cac17833e32f94ab267a6ca34029e30d2c55122701a1f44aafe0de74746d3,0,2,highs,Time limit reached,2.00308,425.0,408.0,0.0,0,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,2,highs,Time limit reached,2.12782,278.0,10.0,0.0,0,,highs,highs
+trento1,9540f011efd2c51173fd26145378c4319be33abe885f49cc85365e0eee236e9e,0,2,highs,Time limit reached,2.238953,2058404487.0,0.0,0.0,0,,highs,highs
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,2,highs,Time limit reached,2.006363,269.41123238391157,58.824049511858675,1.7819079545233762e-14,0,,highs,highs
+mzzv11,7f14d78667ff20777e963a66815c63a0dc4f12a6ee573eeed107d8a5d9712620,0,2,highs,Time limit reached,2.056232,,,,0,,highs,highs
+lectsched-5-obj,029507f92cc685a87502a2012a7c5b8dcd63821404460cff2dd5bd216b5b6b8b,0,2,highs,Time limit reached,2.033154,,14.0,,0,,highs,highs
+tbfp-network,f49a43cbb2b3a17929ea707926d486d1ef94aaa42ee0be6e6635ab9365d42dfe,0,2,highs,Time limit reached,3.538863,65.102777778,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,0,2,highs,Time limit reached,2.612927,,,,0,,highs,highs
+deleted,9181e30e81d0bd7d7a0ff4ebbaf2538b7637a3c513e3fd16437f32c114ea5b4c,0,2,highs,Time limit reached,3.076667,,0.0,,0,,highs,highs
+beasleyC3,728c9616ca793393f90d6bf7780b4871e71f33add9f81eacfc12bf05976130c8,0,10,highs,Time limit reached,10.003322,765.0,745.0,3.375077994860476e-14,128,,highs,highs
+uct-subprob,64eacf24f120207d88f6c4420495bd625f043f268587097a8433c34339091248,0,10,highs,Time limit reached,10.102813,346.0,273.0,0.0,1,,highs,highs
+fastxgemm-n2r6s0t2,38fb9f03c920e05bac3337979ec6bb52a56525f5c932cc6474b6ef9a77be2bce,0,10,highs,Time limit reached,10.029052,826.9999999999998,27.00000000000003,2.220446049250313e-15,486,,highs,highs
+rococoC11-011100,56fe36c3fb9ce9a297e1f21f792f0c6b17350914495e2ff72efbe73cc8657526,0,10,highs,Time limit reached,10.380957,30895.0,14897.0,8.886482000212889e-13,0,,highs,highs
+seymour,0b5cac17833e32f94ab267a6ca34029e30d2c55122701a1f44aafe0de74746d3,0,10,highs,Time limit reached,10.0019,424.0,408.0,0.0,1,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,0,10,highs,Time limit reached,10.006591,121.0,42.0,0.0,0,,highs,highs
+trento1,9540f011efd2c51173fd26145378c4319be33abe885f49cc85365e0eee236e9e,0,10,highs,Time limit reached,10.111936,5487330.003,5182758.848055611,0.0,0,,highs,highs
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,10,highs,Time limit reached,10.010924,207.83035499050843,70.42783012063819,2.7755575615628914e-15,0,,highs,highs
+mzzv11,7f14d78667ff20777e963a66815c63a0dc4f12a6ee573eeed107d8a5d9712620,0,10,highs,Time limit reached,10.773323,,,,0,,highs,highs
+lectsched-5-obj,029507f92cc685a87502a2012a7c5b8dcd63821404460cff2dd5bd216b5b6b8b,0,10,highs,Time limit reached,10.014985,,15.0,,0,,highs,highs
+tbfp-network,f49a43cbb2b3a17929ea707926d486d1ef94aaa42ee0be6e6635ab9365d42dfe,0,10,highs,Time limit reached,10.022603,65.102777778,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,0,10,highs,Time limit reached,10.011648,5132.0,0.0,0.0,0,,highs,highs
+deleted,9181e30e81d0bd7d7a0ff4ebbaf2538b7637a3c513e3fd16437f32c114ea5b4c,0,10,highs,Time limit reached,10.005626,5487330.003,5182758.848055611,0.0,1,,highs,highs

@@ -5,6 +5,7 @@ use crate::Rng;
 use std::time::{Duration, Instant};
 
 pub(super) mod blocks;
+mod bundles;
 mod chains;
 pub(super) mod channel;
 pub(super) mod circuit;
@@ -12,6 +13,7 @@ mod controls;
 mod cover;
 mod elastic;
 mod group_path;
+pub(super) mod guards;
 pub(super) mod hop_design;
 mod penalty;
 mod placement;
@@ -91,7 +93,8 @@ pub(super) fn propose(
     } else {
         end
     };
-    elastic::build(lp, &mut rng, end)
+    bundles::build(lp, &mut rng, extended)
+        .or_else(|| elastic::build(lp, &mut rng, end))
         .or_else(|| chains::build(lp, &mut rng, end))
         .or_else(|| placement::build(lp, &mut rng, end))
         .or_else(|| timetable::build(lp, &mut rng, propagation_end))

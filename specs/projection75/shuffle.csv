@@ -1,0 +1,13 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,layout,build,tag
+lectsched-5-obj,2c8ee5ead75f899270e05e06358541affa70f56e0afafe5d093498d81af95d45,0,2,edge,Feasible,2.403481,24.0,19.0,0.0,1176954,rpdhg-mip,joint75a,edge,joint75a
+lectsched-5-obj,4c0881ef3db37de19b6f4e2a963027cdc51bec46a243e325548e6e6766ca9a66,0,2,edge,Feasible,2.403287,24.0,18.0,0.0,1159575,rpdhg-mip,joint75b,edge,joint75b
+lectsched-5-obj,c3b96683bf335e27f5089c39d31d9bd046f9ea36b71750bb4dbf212b38330dad,0,2,edge,Feasible,2.077136,24.0,17.0,0.0,1225485,rpdhg-mip,joint75c,edge,joint75c
+trento1,9a39e6561d7796973fa009620d998404f3ac6be574be41f3872ed722ee19e8a8,0,2,edge,Feasible,1.692966,5387969.0,5181004.5496163005,0.0,1,rpdhg-mip,joint75a,edge,joint75a
+trento1,e8198b9824554cd684671b7e6cbfd5f5c6f9db6db1623fb66207c3084217ea70,0,2,edge,Feasible,1.694157,5387969.0,5181004.549616297,0.0,1,rpdhg-mip,joint75b,edge,joint75b
+trento1,5c404b5b91bb80b5d2631d7d0a478b1c4f2d38e179e89eddfe84a19bcf4848e7,0,2,edge,Feasible,1.697933,5387959.0,5181004.5496163005,0.0,1,rpdhg-mip,joint75c,edge,joint75c
+deleted,9ada60abcd91758e4d8b507ff9b0974e3fa53bad9304cb68908fee76591bb450,0,2,edge,Feasible,1.697463,5387977.0,5181004.549616303,0.0,1,rpdhg-mip,joint75a,edge,joint75a
+deleted,373a83ee16751ba8152a5a12fed6a996f30dbbce027da3e68b4f03d493cda92b,0,2,edge,Feasible,1.696641,5387977.0,5181004.549616302,0.0,1,rpdhg-mip,joint75b,edge,joint75b
+deleted,258397bdaeacf85b8f83eec9d54146c098b20b295e67840aec2a8a386cf89158,0,2,edge,Feasible,1.689468,5387967.0,5181004.549616297,0.0,1,rpdhg-mip,joint75c,edge,joint75c
+academictimetablesmall,8b03e26dfbc44b1ad1625814c3846c87eeb38f4d83f7e9d69e0d459b55fc969d,0,2,edge,Feasible,2.158095,2086.0,-0.0,0.0,2,rpdhg-mip,joint75a,edge,joint75a
+academictimetablesmall,46347395c8219dd6ac59cb048bb9fb81571eeca1a9f8d3581203e00e15d8f6be,0,2,edge,Feasible,2.13133,284.0,-0.0,0.0,2,rpdhg-mip,joint75b,edge,joint75b
+academictimetablesmall,6284306a9d8e471ace8e987ccdda4a2304b6a06d6bb13c9a87a2a52a3ca11007,0,2,edge,Feasible,2.14098,502.0,-0.0,0.0,2,rpdhg-mip,joint75c,edge,joint75c
