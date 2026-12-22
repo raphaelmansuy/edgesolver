@@ -9,16 +9,21 @@ mod bundles;
 mod calendar;
 mod chains;
 pub(super) mod channel;
+mod choices;
 pub(super) mod circuit;
+mod circulation;
 mod coloring;
 mod controls;
 mod cover;
 mod cumulative;
+mod cut_packing;
 mod elastic;
 mod group_path;
 pub(super) mod guards;
 pub(super) mod hop_design;
 mod hydraulic;
+mod intervals;
+mod logic;
 mod patterns;
 mod penalty;
 mod placement;
@@ -84,7 +89,12 @@ pub(super) fn propose(
                 d.saturating_duration_since(now) * 3 / 5
             })
             .min(Duration::from_secs(6));
-    if let Some(proposal) = coloring::build(lp, extended)
+    if let Some(proposal) = choices::build(lp, extended)
+        .or_else(|| circulation::build(lp, end))
+        .or_else(|| cut_packing::build(lp, extended))
+        .or_else(|| logic::build(lp, extended))
+        .or_else(|| intervals::build(lp, &mut rng, extended))
+        .or_else(|| coloring::build(lp, extended))
         .or_else(|| hydraulic::build(lp, end))
         .or_else(|| group_path::build(lp, extended))
         .or_else(|| unit_cover::build(lp, &mut rng, extended))
