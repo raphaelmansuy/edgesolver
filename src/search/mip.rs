@@ -39,6 +39,7 @@ mod polar;
 mod recourse;
 mod repeated_weights;
 mod runs;
+mod service;
 mod swaps;
 mod terminal_tree;
 mod trail;
@@ -2642,6 +2643,7 @@ pub(crate) fn solve_profiled(
         deadline,
     );
     let packing_bound = incidence::packing(orig_lp);
+    let service_bound = service::bound(orig_lp, deadline);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let clock_bound = if let Refinement::Clocks(c) = &refinement {
         c.bound(orig_lp, deadline)
@@ -2709,7 +2711,11 @@ pub(crate) fn solve_profiled(
         }
     }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
-    for lb in packing_bound.into_iter().chain(conflict_bound) {
+    for lb in packing_bound
+        .into_iter()
+        .chain(conflict_bound)
+        .chain(service_bound)
+    {
         result.retain_bound(lb);
     }
     if let Some((lower, iters)) = clock_bound {

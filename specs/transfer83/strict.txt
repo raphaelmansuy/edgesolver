@@ -1,0 +1,13 @@
+b1c1s1 [('base', ['42098.61', '39252.659999999996']), ('edge', ['41172.65', '41172.65'])]
+lotsize [('base', ['Unknown', 'Unknown']), ('edge', ['Unknown', 'Unknown'])]
+fast0507 [('base', ['226.0', '231.0']), ('edge', ['226.0', '231.0'])]
+exp-1-500-5-5 [('base', ['85559.99967127845', '85559.99967127845']), ('edge', ['85559.99967127845', '85559.99967127845'])]
+physiciansched6-2 [('base', ['Unknown', 'Unknown']), ('edge', ['Unknown', 'Unknown'])]
+map10 [('base', ['timeout', 'timeout']), ('edge', ['timeout', 'timeout'])]
+nw04 [('base', ['Unknown', 'Unknown']), ('edge', ['Unknown', 'timeout'])]
+opm2-z10-s4 [('base', ['-9935.0', '-9992.0']), ('edge', ['-9935.0', '-10080.0'])]
+triptim1 [('base', ['Unknown', 'Unknown']), ('edge', ['Unknown', 'Unknown'])]
+proteindesign121hz512p9 [('base', ['Unknown', 'Unknown']), ('edge', ['Unknown', 'Unknown'])]
+irish-electricity [('base', ['timeout', '4516160.228016548']), ('edge', ['timeout', 'Unknown'])]
+rail507 [('base', ['231.0', '234.0']), ('edge', ['230.0', '234.0'])]
+21 strict deadline points

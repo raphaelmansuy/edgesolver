@@ -1,0 +1,31 @@
+full 72 dual error, mean and median
+parent 0.382712 0.261268
+max with isolated certificate 0.367643 0.238268
+measured candidate 0.369849 0.238268
+development 8 dual error, mean and median
+parent 0.692868 0.724967
+max with isolated certificate 0.583717 0.547998
+measured candidate 0.597211 0.601471
+new 8 dual error, mean and median
+parent 0.789954 0.910806
+max with isolated certificate 0.768211 0.823835
+measured candidate 0.771739 0.823835
+new without rail 7 dual error, mean and median
+parent 0.855831 0.918693
+max with isolated certificate 0.830982 0.902919
+measured candidate 0.835014 0.902919
+repeat medians
+b1c1s1 primal 64088.635 51746.354999999996
+opm2-z10-s4 primal -9847.0 -9817.5
+b1c1s1 dual 5189.028749999905 13867.65966796875
+cost266-UUE dual 21528505.243690014 21558961.62587449
+dano3_3 dual 362.1946666659294 344.08493333277715
+graphdraw-domain dual 12766.027574255784 12769.460804880593
+opm2-z10-s4 dual -48566.0 -48669.5
+rocII-5-11 dual -16.040445317248597 -16.06017532298634
+roll3000 dual 11368.614658722783 11266.807053287037
+strict calls, points, timeouts
+all base 24 11 3
+new base 16 5 3
+all edge 24 10 4
+new edge 16 4 4
