@@ -10,12 +10,15 @@ mod calendar;
 mod chains;
 pub(super) mod channel;
 pub(super) mod circuit;
+mod coloring;
 mod controls;
 mod cover;
+mod cumulative;
 mod elastic;
 mod group_path;
 pub(super) mod guards;
 pub(super) mod hop_design;
+mod hydraulic;
 mod patterns;
 mod penalty;
 mod placement;
@@ -81,7 +84,9 @@ pub(super) fn propose(
                 d.saturating_duration_since(now) * 3 / 5
             })
             .min(Duration::from_secs(6));
-    if let Some(proposal) = group_path::build(lp, extended)
+    if let Some(proposal) = coloring::build(lp, extended)
+        .or_else(|| hydraulic::build(lp, end))
+        .or_else(|| group_path::build(lp, extended))
         .or_else(|| unit_cover::build(lp, &mut rng, extended))
         .or_else(|| cover::build(lp, &mut rng, end))
         .or_else(|| patterns::build(lp, &mut rng, extended))
@@ -89,6 +94,7 @@ pub(super) fn propose(
         .or_else(|| calendar::build(lp, &mut rng, extended))
         .or_else(|| elastic::build(lp, &mut rng, end, extended))
         .or_else(|| chains::build(lp, &mut rng, end, extended))
+        .or_else(|| cumulative::build(lp, &mut rng, end, extended))
     {
         return Some(proposal);
     }

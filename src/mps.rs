@@ -313,6 +313,17 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                 let (set, col) = match (valued, &tokens[1..]) {
                     (true, [col, _]) | (false, [col]) => ("", *col),
                     (true, [set, col, _]) | (false, [set, col]) => (*set, *col),
+                    // Some fixed-field writers pad bound cards with a
+                    // numeric field. Accept only unambiguous canonical
+                    // placeholders, preserving the short named-set form.
+                    (false, [set, col, v])
+                        if matches!(
+                            (btype, v.parse::<f64>()),
+                            ("FR" | "PL" | "MI", Ok(0.)) | ("BV", Ok(1.))
+                        ) =>
+                    {
+                        (*set, *col)
+                    }
                     _ => return Err(format!("MPS line {}: invalid {btype} bound", line_no + 1)),
                 };
                 if bound_name.get_or_insert_with(|| set.to_owned()) != set {
@@ -493,6 +504,19 @@ pub fn format_result(parsed: &ParsedMps, res: crate::mip::MipResult) -> MpsSolut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_bound_cards_preserve_domains() {
+        let src = "NAME TEST\nROWS\n N OBJ\n L R\nCOLUMNS\n X R 1\n Y R 1\nRHS\n B R 2\nBOUNDS\n FR B X .000000\n BV B Y 1.000000\nENDATA\n";
+        let lp = parse(src).unwrap().lp;
+        assert_eq!(lp.lx, [f64::NEG_INFINITY, 0.]);
+        assert_eq!(lp.ux, [f64::INFINITY, 1.]);
+        assert_eq!(lp.is_int, [false, true]);
+        for bad in ["NaN", "2", "bad"] {
+            assert!(parse(&src.replace("1.000000", bad)).is_err());
+        }
+        assert!(parse(&src.replace("X .000000", "X 1")).is_err());
+    }
 
     #[test]
     fn parses_and_solves_standard_mps_milp() {
