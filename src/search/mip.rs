@@ -2498,14 +2498,30 @@ pub(crate) fn solve_profiled(
     if let Some(result) = lifted::solve(orig_lp, deadline, &mut remaining) {
         return (result, "lifted-assignment");
     }
-    let channel = construction::channel::search(orig_lp, deadline, &mut remaining);
-    if channel
-        .as_ref()
-        .is_some_and(|r| r.status == Status::Optimal || remaining == 0)
-    {
-        let mut result = channel.unwrap();
+    // Keep the original tree available if an enumerator only supplies a
+    // point or bound. Debit every completed design against the caller's limit.
+    let now = Instant::now();
+    let until = deadline.map(|d| now + d.saturating_duration_since(now) * 2 / 3);
+    let special = construction::circuit::solve(orig_lp, until, remaining)
+        .map(|r| (r, "budgeted-circuit"))
+        .or_else(|| {
+            construction::ternary::solve(orig_lp, until, remaining).map(|r| (r, "signed-products"))
+        })
+        .or_else(|| {
+            construction::hop_design::solve(orig_lp, until, remaining).map(|r| (r, "hop-design"))
+        });
+    let (mut channel, method) = if let Some((result, method)) = special {
+        remaining -= result.nodes;
+        (Some(result), method)
+    } else {
+        (
+            construction::channel::search(orig_lp, deadline, &mut remaining),
+            "integer-channel",
+        )
+    };
+    if let Some(mut result) = channel.take_if(|r| r.status == Status::Optimal || remaining == 0) {
         result.nodes = max_nodes - remaining;
-        return (result, "integer-channel");
+        return (result, method);
     }
     let now = Instant::now();
     let share = deadline.map_or(std::time::Duration::from_secs(1), |d| {
@@ -2534,7 +2550,7 @@ pub(crate) fn solve_profiled(
     let max_nodes = remaining;
     let proposal = channel
         .map(|r| construction::Proposal {
-            point: Some(r.x),
+            point: (r.status == Status::Feasible).then_some(r.x),
             bound: r.dual_bound,
             iters: 0,
         })

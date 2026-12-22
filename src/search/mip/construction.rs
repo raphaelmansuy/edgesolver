@@ -7,15 +7,18 @@ use std::time::{Duration, Instant};
 pub(super) mod blocks;
 mod chains;
 pub(super) mod channel;
+pub(super) mod circuit;
 mod controls;
 mod cover;
 mod elastic;
 mod group_path;
+pub(super) mod hop_design;
 mod penalty;
 mod placement;
 mod routes;
 pub(super) mod segments;
 pub(super) mod survivable;
+pub(super) mod ternary;
 mod timetable;
 mod unit_cover;
 
