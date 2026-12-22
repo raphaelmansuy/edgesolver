@@ -16,6 +16,7 @@ mod elastic;
 mod group_path;
 pub(super) mod guards;
 pub(super) mod hop_design;
+mod patterns;
 mod penalty;
 mod placement;
 mod routes;
@@ -83,6 +84,7 @@ pub(super) fn propose(
     if let Some(proposal) = group_path::build(lp, extended)
         .or_else(|| unit_cover::build(lp, &mut rng, extended))
         .or_else(|| cover::build(lp, &mut rng, end))
+        .or_else(|| patterns::build(lp, &mut rng, extended))
         .or_else(|| penalty::build(lp, &mut rng, extended))
         .or_else(|| calendar::build(lp, &mut rng, extended))
     {

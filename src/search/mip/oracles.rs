@@ -131,7 +131,7 @@ fn both_flow_orientations_match_edge_subset_reachability() {
         assert_eq!(method, "directed-terminal-tree");
         assert_eq!((r.primal_obj, r.dual_bound), (opt, opt));
         lp.ux[0] = 2.;
-        assert!(terminal_tree::solve(&lp, None).is_none());
+        assert!(terminal_tree::solve(&lp, None, &mut 1).is_none());
     }
 }
 
@@ -1117,7 +1117,7 @@ fn fixed_charge_forest_matches_all_bounded_flows() {
                 best = best.min(z);
             }
         }
-        let r = terminal_tree::solve(&lp, None).unwrap();
+        let r = terminal_tree::solve(&lp, None, &mut 1).unwrap();
         assert_eq!((r.primal_obj, r.dual_bound), (best, best));
     }
 }
@@ -2129,4 +2129,91 @@ fn dual_coordinate_prices_are_safe_on_signed_rows() {
             }
         }
     }
+}
+
+#[test]
+fn priced_terminal_cuts_match_optional_vertex_enumeration() {
+    // Twelve required vertices exceed the subset DP cutoff. Exhaust the
+    // remaining vertex subsets, then find their MST by Kruskal's algorithm.
+    let mut rng = crate::Rng(977);
+    let mut solved = 0;
+    for trial in 0..32 {
+        let mut edges = vec![];
+        for v in 1..16 {
+            for u in 0..v {
+                if u + 1 == v || rng.index(6) == 0 {
+                    edges.push((1 + rng.index(20), u, v));
+                }
+            }
+        }
+        edges.sort_unstable();
+        let mut best = usize::MAX;
+        for mask in 0usize..16 {
+            let mut label: [usize; 16] = std::array::from_fn(|i| i);
+            let mut price = 0;
+            let set = (mask << 12) | 4095;
+            for &(w, u, v) in &edges {
+                if (set >> u) & (set >> v) & 1 == 0 || label[u] == label[v] {
+                    continue;
+                }
+                price += w;
+                let (a, b) = (label[u], label[v]);
+                for id in &mut label {
+                    if *id == a {
+                        *id = b;
+                    }
+                }
+            }
+            if (0..16).all(|i| set >> i & 1 == 0 || label[i] == label[0]) {
+                best = best.min(price);
+            }
+        }
+        let n = 2 * edges.len();
+        let sign = if trial % 2 == 0 { 1. } else { -1. };
+        let mut hi = vec![0.; 16 + n];
+        hi[..12].fill(sign);
+        hi[0] = -11. * sign;
+        let mut lo = hi.clone();
+        lo[16..].fill(-INF);
+        let mut upper = vec![1.; 2 * n];
+        upper[..n].fill(11.);
+        let mut ints = vec![false; 2 * n];
+        ints[n..].fill(true);
+        let mut c = vec![0.; 2 * n];
+        let mut terms = vec![];
+        for (p, &(w, a, b)) in edges.iter().enumerate() {
+            for (i, u, v) in [(2 * p, a, b), (2 * p + 1, b, a)] {
+                c[n + i] = w as f64;
+                terms.extend([
+                    (u, i, -1.),
+                    (v, i, 1.),
+                    (16 + i, i, 1.),
+                    (16 + i, n + i, -11.),
+                ]);
+            }
+        }
+        let mut lp = LinearProgram::from_triplets(
+            2 * n,
+            16 + n,
+            0.,
+            c,
+            vec![0.; 2 * n],
+            upper,
+            lo,
+            hi,
+            ints,
+            vec![],
+            terms,
+        );
+        let mut budget = 4096;
+        if let Some(r) = terminal_tree::solve(&lp, None, &mut budget) {
+            assert_eq!((r.primal_obj, r.dual_bound), (best as f64, best as f64));
+            assert_eq!(r.nodes + budget, 4096);
+            solved += 1;
+        }
+        assert!(terminal_tree::solve(&lp, None, &mut 1).is_none());
+        lp.c[n] += 1.;
+        assert!(terminal_tree::solve(&lp, None, &mut budget).is_none());
+    }
+    assert!(solved >= 24, "closed {solved} of 32 networks");
 }

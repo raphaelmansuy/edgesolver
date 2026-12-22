@@ -2468,6 +2468,7 @@ pub(crate) fn solve_profiled(
             default_method(orig_lp),
         );
     }
+    let mut remaining = max_nodes;
     if deadline.is_none_or(|d| Instant::now() < d) {
         if let Some(result) = construction::segments::solve(orig_lp, deadline) {
             return (result, "weighted-intervals");
@@ -2477,9 +2478,6 @@ pub(crate) fn solve_profiled(
         }
         if let Some(result) = league::solve(orig_lp, deadline) {
             return (result, "league-matching");
-        }
-        if let Some(result) = terminal_tree::solve(orig_lp, deadline) {
-            return (result, "directed-terminal-tree");
         }
         if let Some(result) = parity::solve(orig_lp, deadline, max_nodes) {
             return (result, "parity-enumeration");
@@ -2493,9 +2491,12 @@ pub(crate) fn solve_profiled(
         if let Some(result) = packing::solve(orig_lp, deadline) {
             return (result, "binary-packing-mitm");
         }
+        if let Some(result) = terminal_tree::solve(orig_lp, deadline, &mut remaining) {
+            return (result, "directed-terminal-tree");
+        }
     }
-    let mut remaining = max_nodes;
-    if let Some(result) = lifted::solve(orig_lp, deadline, &mut remaining) {
+    if let Some(mut result) = lifted::solve(orig_lp, deadline, &mut remaining) {
+        result.nodes = max_nodes - remaining;
         return (result, "lifted-assignment");
     }
     // Keep the original tree available if an enumerator only supplies a
