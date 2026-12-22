@@ -1,0 +1,38 @@
+neos-820879 40 integer cuts, lower 24994 covers 3 of 3
+neos-820879 2 leaves
+rentacar 300 leaves
+neos-820879 102 integer cuts, lower 25138 covers 3 of 3
+aflow40b 45 outflow cuts 46 leaves 1045
+drayage-100-12 3246 tightened columns 91134.07608032222
+physiciansched6-1 82550 tightened columns 8100.0
+neos-820879 lower 25138.0 covers 20 of 20
+manna81 6105 components, lower -13164 covers 3 of 3
+manna81 lower -13164.0 covers 20 of 20
+neos-4760493-puerua lower 1908.2426333249796 covers 18 of 18
+uccase8 lower 11142.163195428784 covers 20 of 20
+triptim2 lower -1.8940000000000001 covers 18 of 18
+bmoipr2 lower -46628940.784453414 covers 18 of 18
+nursesched-sprint-hidden09 lower 220.0 covers 18 of 18
+nursesched-sprint-late03 lower 35.0 covers 2 of 2
+nursesched-sprint02 lower 55.0 covers 2 of 2
+nursesched-medium-hint03 lower 34.0 covers 2 of 2
+nursesched-medium04 lower 233.0 covers 2 of 2
+rentacar lower 30356760.98368484 covers 2 of 2
+dg012142 lower 757818.3587731164 covers 2 of 2
+loopha13 lower 6.27541730445906 covers 2 of 2
+Test3 263 rounded inequalities, lower 2672992.428594547 covers 3 of 3
+Test3 lower 2672992.428594547 covers 2 of 2
+blend2 2217 leaves, exact lower 8555696503598497/1125899906842624 approx 7.598985 covers 3 claims
+3 exact primal matches
+blend2 lower 7.598985 covers 2 of 2
+f2gap40400 lower 20772.0 covers 2 of 2
+map06 lower -406.181173236552 covers 2 of 2
+usAbbrv-8-25_70 lower 95.0 covers 2 of 2
+aflow40b lower 1045.0 covers 2 of 2
+drayage-100-12 lower 91134.07608032222 covers 2 of 2
+ab72-40-100 lower -11608837352.0 covers 2 of 2
+lectsched-1 lower 0.0 covers 2 of 2
+satellites2-25 lower -30.0 covers 2 of 2
+physiciansched6-1 lower 8100.0 covers 2 of 2
+neos-565672 lower 43884.63889723864 covers 2 of 2
+170 of 170 finite bounds in 170 candidate calls

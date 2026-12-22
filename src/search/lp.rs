@@ -55,6 +55,88 @@ pub struct LpSolution {
     pub iterations: usize,
 }
 
+/// Checkpoints are local to one matrix, objective and node box. A maximum
+/// survives interrupted factorization, but is never used with another
+/// iterate's reduced costs. Only the original model can certify a price.
+pub(super) struct DualRecord<'a> {
+    lp: &'a LinearProgram,
+    lx: &'a [f64],
+    ux: &'a [f64],
+    best: f64,
+    prices: Vec<f64>,
+    scratch: Vec<f64>,
+}
+
+impl<'a> DualRecord<'a> {
+    pub fn new(lp: &'a LinearProgram, lx: &'a [f64], ux: &'a [f64]) -> Self {
+        Self {
+            lp,
+            lx,
+            ux,
+            best: f64::NEG_INFINITY,
+            prices: vec![],
+            scratch: vec![],
+        }
+    }
+
+    pub fn observe(&mut self, y: &[f64], scale: Option<&[f64]>) {
+        if y.len() != self.lp.num_cons || scale.is_some_and(|v| v.len() != y.len()) {
+            return;
+        }
+        self.scratch.clear();
+        for (i, &yi) in y.iter().enumerate() {
+            let v = scale.map_or(yi, |s| yi / s[i]);
+            if !v.is_finite() {
+                return;
+            }
+            self.scratch
+                .push(clamp_dual(v, self.lp.lc[i], self.lp.uc[i]));
+        }
+        let mut value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
+        if value == f64::NEG_INFINITY {
+            // Outward rounding can straddle zero on an open column.
+            // Try one interior price and keep the actual witness with it.
+            for v in &mut self.scratch {
+                *v *= 1. - 1e-11;
+            }
+            value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
+        }
+        if value.is_finite() && value > self.best {
+            self.best = value;
+            std::mem::swap(&mut self.prices, &mut self.scratch);
+        }
+    }
+    pub fn retain(&self, terminal: f64) -> f64 {
+        if self.best > terminal && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            eprintln!("lp checkpoint terminal={terminal} retained={}", self.best);
+        }
+        self.best.max(terminal)
+    }
+    /// Numerical breakdown invalidates the basis, primal and cuts. Preserve
+    /// only independently repriced evidence for the next LP method.
+    pub fn interrupted(self, iterations: usize) -> Option<LpSolution> {
+        if !self.best.is_finite() {
+            return None;
+        }
+        Some(LpSolution {
+            status: LpStatus::IterationLimit,
+            x: self
+                .lx
+                .iter()
+                .zip(self.ux)
+                .map(|(&l, &u)| 0f64.max(l).min(u))
+                .collect(),
+            y: self.prices,
+            primal_obj: f64::INFINITY,
+            dual_obj: self.best,
+            safe_dual_bound: self.best,
+            primal_res: f64::INFINITY,
+            dual_res: f64::INFINITY,
+            iterations,
+        })
+    }
+}
+
 pub type LinearRow = (Vec<(usize, f64)>, f64, f64);
 
 /// Enclose a sum from below without a heuristic error margin. TwoSum
@@ -115,6 +197,79 @@ fn product_down(a: f64, b: f64) -> f64 {
     }
 }
 
+type Entry = (usize, usize, f64);
+
+/// Scatter column-ordered input into consecutive row buckets. Within each
+/// bucket columns are already sorted. Preserve the old reduction order on
+/// repeated coordinates because floating-point addition is not associative.
+fn ordered_columns(rows: usize, entries: &[Entry]) -> Option<Vec<Entry>> {
+    let mut next = vec![0usize; rows];
+    for &(r, _, _) in entries {
+        next[r] += 1;
+    }
+    let mut offset = 0;
+    for count in &mut next {
+        let size = *count;
+        *count = offset;
+        offset += size;
+    }
+    let mut out = vec![(usize::MAX, 0, 0.0); entries.len()];
+    for &(r, j, v) in entries {
+        let pos = next[r];
+        if pos != 0 && out[pos - 1].0 == r && out[pos - 1].1 == j {
+            return None;
+        }
+        out[pos] = (r, j, v);
+        next[r] += 1;
+    }
+    Some(out)
+}
+
+fn canonical_entries(rows: usize, mut triplets: Vec<Entry>) -> Vec<Entry> {
+    if triplets
+        .windows(2)
+        .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+    {
+        triplets.retain(|&(_, _, v)| v != 0.0 && v.is_finite());
+        return triplets;
+    }
+    if triplets.windows(2).all(|w| w[0].1 <= w[1].1)
+        && let Some(mut ordered) = ordered_columns(rows, &triplets)
+    {
+        ordered.retain(|&(_, _, v)| v != 0.0 && v.is_finite());
+        return ordered;
+    }
+    triplets.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut merged: Vec<(usize, usize, f64)> = Vec::with_capacity(triplets.len());
+    for (r, col, v) in triplets {
+        if v == 0.0 || !v.is_finite() {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.0 == r
+            && last.1 == col
+        {
+            last.2 += v;
+            continue;
+        }
+        merged.push((r, col, v));
+    }
+    merged.retain(|&(_, _, v)| v != 0.0);
+
+    merged
+}
+
+/// A sign flip per row (or per column) makes the operator nonnegative.
+fn uniform_signs(ptr: &[usize], vals: &[f64]) -> bool {
+    ptr.windows(2).all(|w| {
+        let group = &vals[w[0]..w[1]];
+        group.is_empty()
+            || group
+                .iter()
+                .all(|x| x.is_sign_negative() == group[0].is_sign_negative())
+    })
+}
+
 impl LinearProgram {
     /// Build a sparse LP from COO triplets `(row, col, val)`, merging duplicate entries.
     #[allow(clippy::too_many_arguments)]
@@ -129,24 +284,9 @@ impl LinearProgram {
         uc: Vec<f64>,
         is_int: Vec<bool>,
         var_names: Vec<String>,
-        mut triplets: Vec<(usize, usize, f64)>,
+        triplets: Vec<(usize, usize, f64)>,
     ) -> Self {
-        triplets.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut merged: Vec<(usize, usize, f64)> = Vec::with_capacity(triplets.len());
-        for (r, col, v) in triplets {
-            if v == 0.0 || !v.is_finite() {
-                continue;
-            }
-            if let Some(last) = merged.last_mut()
-                && last.0 == r
-                && last.1 == col
-            {
-                last.2 += v;
-                continue;
-            }
-            merged.push((r, col, v));
-        }
-        merged.retain(|&(_, _, v)| v != 0.0);
+        let merged = canonical_entries(num_cons, triplets);
 
         let mut row_ptr = vec![0usize; num_cons + 1];
         let mut col_ptr = vec![0usize; num_vars + 1];
@@ -519,6 +659,9 @@ impl LinearProgram {
         let mut row_norm = vec![0.0f64; m];
         let mut col_norm = vec![0.0f64; n];
         for _ in 0..10 {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
             row_norm.fill(0.0);
             col_norm.fill(0.0);
             for i in 0..m {
@@ -592,9 +735,16 @@ impl LinearProgram {
         let slc: Vec<f64> = (0..m).map(|i| self.lc[i] / dr[i]).collect();
         let suc: Vec<f64> = (0..m).map(|i| self.uc[i] / dr[i]).collect();
 
-        // Estimate spectral norm ||A_s||_2 via 20 power iterations.
+        // For row/column absolute sums r,c, weighted Cauchy-Schwarz
+        // gives ||diag(r)^(-1/2) A diag(c)^(-1/2)|| <= 1. Ignoring
+        // tiny sums in the scaling above only decreases this bound.
+        // With consistent signs and full scaling, sqrt(c) (possibly
+        // sign-flipped) attains it. Save 40 sparse products on large LPs.
         let mut norm_est = 1.0f64;
-        {
+        let unit_bound = self.row_val.len() >= 80_000
+            && (uniform_signs(&self.row_ptr, &self.row_val)
+                || uniform_signs(&self.col_ptr, &self.col_val));
+        if !unit_bound {
             let mut v: Vec<f64> = (0..n)
                 .map(|j| ((j.wrapping_mul(2654435761) & 1023) as f64 + 1.0) / 1024.0)
                 .collect();
@@ -606,6 +756,9 @@ impl LinearProgram {
                 }
             }
             for _ in 0..20 {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    break;
+                }
                 for (i, ui) in u.iter_mut().enumerate().take(m) {
                     let mut acc = 0.0;
                     for k in self.row_ptr[i]..self.row_ptr[i + 1] {
@@ -696,7 +849,20 @@ impl LinearProgram {
         let mut orig_x = vec![0.0; n];
         let mut orig_y = vec![0.0; m];
         let mut best_y = vec![0.0; m];
+        // Keep the first priced iterate on a tie with the box. Its
+        // multipliers can still guide a subsequent coordinate sweep.
         let mut best_safe_dual = f64::NEG_INFINITY;
+        if let Some((wx, wy)) = warm
+            && wx.len() == n
+            && wy.len() == m
+            && wy.iter().all(|v| v.is_finite())
+        {
+            let initial = self.safe_dual_bound_raw(wy, lx, ux);
+            if initial.is_finite() && initial > self.zero_dual_bound(lx, ux) {
+                best_safe_dual = initial;
+                best_y.copy_from_slice(wy);
+            }
+        }
         let mut best_x = vec![0.0; n];
         let mut best_pres = f64::INFINITY;
         let mut best_pobj = f64::INFINITY;
@@ -810,12 +976,29 @@ impl LinearProgram {
         let reflection = 0.8;
         let mut x_bar = vec![0.0; n];
 
+        let poll_interval = (500_000 / self.row_val.len().max(1)).clamp(1, 32);
         for iter in 1..=max_iters {
             iters_done = iter;
-            if iter & 127 == 0
+            // A fixed 128-step batch can exceed a short deadline on
+            // large sparse matrices. Bound the work between clock reads.
+            if (iter == 1 || iter.is_multiple_of(poll_interval))
                 && let Some(dl) = deadline
                 && Instant::now() >= dl
             {
+                // The clock and KKT tests run on different periods. Check both
+                // live iterates before abandoning the last partial epoch.
+                for live in [&y, &y_avg] {
+                    for i in 0..m {
+                        orig_y[i] = clamp_dual(live[i] / dr[i], self.lc[i], self.uc[i]);
+                    }
+                    let bound = self.safe_dual_bound(&orig_y, lx, ux);
+                    if bound.is_finite() {
+                        // An interrupted epoch contributes a scalar only.
+                        // Keep the last full KKT checkpoint as the starting
+                        // price for crossover and coordinate refinement.
+                        best_safe_dual = best_safe_dual.max(bound);
+                    }
+                }
                 status = LpStatus::TimeLimit;
                 break;
             }
@@ -1096,6 +1279,9 @@ impl LinearProgram {
             }
         }
 
+        if best_safe_dual == f64::NEG_INFINITY {
+            best_safe_dual = self.zero_dual_bound(lx, ux);
+        }
         LpSolution {
             status,
             x: best_x,
@@ -1211,6 +1397,35 @@ pub fn make_deadline(limit: Option<Duration>) -> Option<Instant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn column_scatter_matches_canonical_order_and_falls_back_for_duplicates() {
+        let mut entries = Vec::new();
+        for j in (0..43).step_by(2) {
+            for k in 0..17 {
+                let i = (11 * k + j) % 19;
+                entries.push((i, j, (i * j) as f64));
+            }
+        }
+        entries.push((21, 43, f64::NAN));
+        let mut expected = entries.clone();
+        expected.retain(|&(_, _, v)| v.is_finite() && v != 0.);
+        expected.sort_by_key(|e| (e.0, e.1));
+        assert_eq!(canonical_entries(25, entries.clone()), expected);
+        assert_eq!(canonical_entries(25, expected.clone()), expected);
+        entries.reverse();
+        assert_eq!(canonical_entries(25, entries), expected);
+        let repeats = vec![(1, 0, 3.), (2, 0, 1.), (1, 0, -3.)];
+        assert!(ordered_columns(3, &repeats).is_none());
+        assert_eq!(canonical_entries(3, repeats), vec![(2, 0, 1.)]);
+    }
+
+    #[test]
+    fn consistent_signs_allow_empty_groups_and_sign_reversals() {
+        let ptr = [0, 0, 2, 3, 3];
+        assert!(uniform_signs(&ptr, &[-2., -1., 1.]));
+        assert!(!uniform_signs(&ptr, &[-2., 1., 1.]));
+    }
 
     #[test]
     fn stale_warm_start_falls_back_to_cold_after_adding_a_cut() {

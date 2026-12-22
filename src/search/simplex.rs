@@ -86,6 +86,18 @@ pub struct SimplexResult {
     pub farkas_y: Option<Vec<f64>>,
 }
 
+pub(super) fn interrupted(
+    record: super::lp::DualRecord<'_>,
+    pivots: usize,
+) -> Option<SimplexResult> {
+    Some(SimplexResult {
+        sol: record.interrupted(pivots)?,
+        basis: None,
+        gmi_cuts: vec![],
+        farkas_y: None,
+    })
+}
+
 /// Solve an LP relaxation with Exact Revised Dual Simplex (supporting warm-start basis from parent B&B node!)
 /// and optionally extract exact Gomory Mixed-Integer (GMI) cuts from the optimal fractional tableau.
 #[allow(clippy::too_many_arguments)]
@@ -175,18 +187,21 @@ pub fn solve_dual_simplex(
 
     let cost_orig = cost.clone();
     // Helper: compute y = c_B^T B^{-1} and all non-basic reduced costs rc[j] = c_j - y^T a_j.
-    let recompute_duals =
-        |c_vec: &[f64], basis: &[usize], b_inv: &[f64], y: &mut [f64], rc: &mut [f64]| {
-            y.fill(0.0);
-            for r in 0..m {
-                let cb = c_vec[basis[r]];
-                if cb != 0.0 {
-                    let row = &b_inv[r * m..(r + 1) * m];
-                    for c_idx in 0..m {
-                        y[c_idx] += cb * row[c_idx];
-                    }
+    let prices = |c_vec: &[f64], basis: &[usize], b_inv: &[f64], y: &mut [f64]| {
+        y.fill(0.0);
+        for r in 0..m {
+            let cb = c_vec[basis[r]];
+            if cb != 0.0 {
+                let row = &b_inv[r * m..(r + 1) * m];
+                for c_idx in 0..m {
+                    y[c_idx] += cb * row[c_idx];
                 }
             }
+        }
+    };
+    let recompute_duals =
+        |c_vec: &[f64], basis: &[usize], b_inv: &[f64], y: &mut [f64], rc: &mut [f64]| {
+            prices(c_vec, basis, b_inv, y);
             for j in 0..n {
                 let mut ya = 0.0;
                 for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
@@ -307,8 +322,13 @@ pub fn solve_dual_simplex(
     let mut perturbed = false;
     let mut farkas_y: Option<Vec<f64>> = None;
 
+    let mut record = super::lp::DualRecord::new(lp, lx_in, ux_in);
     for iter in 1..=max_pivots {
-        if iter & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+        if iter.is_multiple_of(64) {
+            prices(&cost_orig, &basis, &b_inv, &mut y);
+            record.observe(&y, None);
+        }
+        if iter & 7 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
             lp_status = LpStatus::TimeLimit;
             break;
         }
@@ -343,7 +363,7 @@ pub fn solve_dual_simplex(
                 perturbed = false;
                 zero_steps = 0;
                 if since_refac > 0 && !refactorize(lp, &basis, &mut b_inv) {
-                    return None;
+                    return interrupted(record, pivots);
                 }
                 since_refac = 0;
                 recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
@@ -371,7 +391,7 @@ pub fn solve_dual_simplex(
             // Re-verify primal & dual after clean refactorization if drifted!
             if since_refac > 0 {
                 if !refactorize(lp, &basis, &mut b_inv) {
-                    return None;
+                    return interrupted(record, pivots);
                 }
                 recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
                 recompute_primal(&status, &b_inv, &mut rhs, &mut x_b);
@@ -510,7 +530,7 @@ pub fn solve_dual_simplex(
                 since_refac = 0;
                 continue;
             }
-            return None; // numerically ill-conditioned -> fall back cleanly to rPDHG
+            return interrupted(record, pivots); // numerically ill-conditioned -> fall back cleanly to rPDHG
         }
 
         // 5. Execute basis exchange & Sherman-Morrison update of B^{-1}, x_B, rc!
@@ -605,7 +625,7 @@ pub fn solve_dual_simplex(
         since_refac += 1;
         if since_refac >= 64 {
             if !refactorize(lp, &basis, &mut b_inv) {
-                return None;
+                return interrupted(record, pivots);
             }
             recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
             recompute_primal(&status, &b_inv, &mut rhs, &mut x_b);
@@ -649,6 +669,8 @@ pub fn solve_dual_simplex(
         gmi_cuts = extract_gmi_cuts(lp, &basis, &status, &b_inv, &x_b, &lo, &hi, 12);
     }
 
+    let optimal = lp_status == LpStatus::Optimal;
+    let residual = if optimal { 0. } else { f64::INFINITY };
     Some(SimplexResult {
         sol: LpSolution {
             status: lp_status,
@@ -656,12 +678,12 @@ pub fn solve_dual_simplex(
             y,
             primal_obj,
             dual_obj: safe_dual,
-            safe_dual_bound: safe_dual,
-            primal_res: 0.0,
-            dual_res: 0.0,
+            safe_dual_bound: record.retain(safe_dual),
+            primal_res: residual,
+            dual_res: residual,
             iterations: pivots,
         },
-        basis: Some(BasisState { basis, status }),
+        basis: optimal.then_some(BasisState { basis, status }),
         gmi_cuts,
         farkas_y,
     })

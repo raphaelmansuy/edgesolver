@@ -1,0 +1,9 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+f2gap40400,400,40,800,f2gap,easy,20772,0
+manna81,3321,6480,12960,–,easy,-13164,0
+bmoipr2,20503,13897,54649,–,easy,-46416168.298,0
+neos-820879,9522,361,72356,neos-pseudoapplication-23,easy,25468,1
+uccase8,37413,53709,214625,uccase,easy,11167.74532,1
+nursesched-sprint-hidden09,11650,4872,208050,nursescheduling,easy,338,1
+map06,164547,328818,549920,map,easy,-289,1
+triptim2,27326,14427,521898,triptim,hard,12.0051,1

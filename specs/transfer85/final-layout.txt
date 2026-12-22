@@ -1,0 +1,6 @@
+k1mushroom ['Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal']
+splice1k1 ['Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal']
+hypothyroid-k1 ['Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal', 'Optimal']
+nw04 ['Optimal', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+eilA101-2 ['Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible', 'Feasible']
+30 points verified

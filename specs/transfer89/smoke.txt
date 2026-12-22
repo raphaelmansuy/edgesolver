@@ -1,0 +1,10 @@
+release 35cb3d8bc088b0459030a57c20d4b8674374222caf5c90d08921c4ade624e3c0
+ab69-40-100 0 primal -9500831141.0 repeat True
+ab69-40-100 1 primal -9500831141.0 repeat True
+ab69-40-100 2 primal -9500831141.0 repeat True
+biella1 0 primal 3368982.2 repeat True
+biella1 1 primal 3311179.88 repeat True
+biella1 2 primal 3343638.89 repeat True
+maxgasflow 0 dual -53404233.90039505 repeat True
+maxgasflow 1 dual -53404233.90039505 repeat True
+maxgasflow 2 dual -53404233.90039505 repeat True

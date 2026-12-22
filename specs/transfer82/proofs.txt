@@ -1,0 +1,8 @@
+decomp2 box floor -160 checked objectives [-160.0, -160.0, -160.0, -160.0, -160.0, -160.0, -160.0]
+nursesched-sprint02 box floor 0 checked objectives [96.0, 98.0, 98.0, 96.0, 97.0]
+rococoB10-011000 box floor 0 checked objectives [59549.0]
+mcsched reported and reoptimized after fixing integers [(236665.0, 236665.0), (239620.0, 239620.0), (238629.0, 238629.0), (237710.0, 237710.0), (236665.0, 236665.0), (236665.0, 236665.0), (236665.0, 236665.0)]
+exp-1-500-5-5 reported and reoptimized after fixing integers [(85559.999671, 85560.0), (85559.999671, 85560.0), (88894.999471, 88895.0), (85559.999671, 85560.0), (70894.998682, 70895.0), (73072.999144, 73073.0), (79617.998942, 79618.0)]
+uccase9 reported and reoptimized after fixing integers [(28571.344793, 28571.344793), (28571.344793, 28571.344793), (28571.344793, 28571.344793), (24294.352703, 24294.352703), (25621.423127, 25621.423127), (25003.796454, 25003.796454), (25750.314097, 25750.314097)]
+traininstance2 reported and reoptimized after fixing integers [(81520.0, 81520.0)]
+sing44 reported and reoptimized after fixing integers [(352516842.457816, 352516842.457816)]

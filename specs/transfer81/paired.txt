@@ -1,0 +1,31 @@
+panel 56 2 seconds
+edge points, optimal, finite dual, >110% time 44 14 56 3
+primal 1%,5%,10%,mean clipped 18 25 26 0.3836
+dual 1%,5%,10%,mean clipped 20 25 28 0.2775
+base points, optimal, finite dual, >110% time 45 14 56 2
+primal 1%,5%,10%,mean clipped 19 25 27 0.3849
+dual 1%,5%,10%,mean clipped 20 25 27 0.2903
+retain points, optimal, finite dual, >110% time 44 14 56 4
+primal 1%,5%,10%,mean clipped 18 25 27 0.4007
+dual 1%,5%,10%,mean clipped 20 25 27 0.2844
+edge vs base 2/39/3/0/1/11 12/42/2/0/0/0
+edge vs retain 5/36/3/0/0/12 7/45/4/0/0/0
+base within wall 15
+retain within wall 15
+edge within wall 15
+panel 8 2 seconds
+edge points, optimal, finite dual, >110% time 2 0 8 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.8924
+dual 1%,5%,10%,mean clipped 1 2 4 0.3483
+base points, optimal, finite dual, >110% time 2 0 8 0
+primal 1%,5%,10%,mean clipped 0 0 0 0.8924
+dual 1%,5%,10%,mean clipped 1 2 3 0.3612
+retain points, optimal, finite dual, >110% time 2 0 8 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.8924
+dual 1%,5%,10%,mean clipped 1 2 3 0.3557
+edge vs base 0/2/0/0/0/6 2/5/1/0/0/0
+edge vs retain 0/2/0/0/0/6 2/5/1/0/0/0
+base within wall 0
+retain within wall 0
+edge within wall 0
+139 assignments from 174 calls

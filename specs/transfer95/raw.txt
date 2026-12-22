@@ -1,0 +1,7 @@
+historical status parent 0 Infeasible
+historical status separate 0 Infeasible
+historical status separate 1 Infeasible
+historical status parent 1 Infeasible
+historical status parent 2 Infeasible
+historical status separate 2 Infeasible
+3 verified original model plans

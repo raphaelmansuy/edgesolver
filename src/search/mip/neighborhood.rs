@@ -272,7 +272,8 @@ impl Repair {
                 sub.ux[j] = sub.lx[j];
             }
         }
-        let candidate = super::solve_mip_with_ub(&sub, false, 0, end, budget, f64::INFINITY, 0);
+        let candidate =
+            super::solve_mip_with_ub(&sub, false, 0, end, budget, f64::INFINITY, 0, false);
         r.nodes += candidate.nodes;
         r.lp_iters += candidate.lp_iters;
         r.fj_moves += candidate.fj_moves;
@@ -349,6 +350,7 @@ pub(super) fn kernel(
         5000.min(nodes / 3),
         f64::INFINITY,
         0,
+        false,
     );
     k.dual_bound = k.dual_bound.min(cutoff);
     Some(k)

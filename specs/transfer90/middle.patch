@@ -1,0 +1,318 @@
+--- a/src/search/crossover.rs
++++ b/src/search/crossover.rs
+@@ -27,6 +27,19 @@
+ /// Convert an IPM optimal solution into a certified basic vertex solution (`SimplexResult`)
+ /// complete with `BasisState` and optional Sparse BTRAN GMI cuts!
+ pub fn ipm_crossover_to_basis(
++    lp: &LinearProgram,
++    lx_override: Option<&[f64]>,
++    ux_override: Option<&[f64]>,
++    ipm_sol: &LpSolution,
++    want_gmi: bool,
++    deadline: Option<Instant>,
++) -> Option<SimplexResult> {
++    attempt(lp, lx_override, ux_override, ipm_sol, want_gmi, deadline)
++        .filter(|sr| matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible))
++}
++
++// Internal callers can also salvage a certified bound without a basis.
++pub(super) fn attempt(
+     lp: &LinearProgram,
+     lx_override: Option<&[f64]>,
+     ux_override: Option<&[f64]>,
+@@ -400,7 +413,7 @@
+     // 5. Hand the clean vertex `BasisState` straight into Sparse Dual Simplex for exact polish & GMI cuts!
+     let warm_basis = BasisState { basis, status };
+     let max_cleanup = (4 * m).clamp(4_000, 30_000);
+-    let sr = solve_sparse_dual_simplex(
++    solve_sparse_dual_simplex(
+         lp,
+         lx_override,
+         ux_override,
+@@ -408,12 +421,7 @@
+         max_cleanup,
+         want_gmi,
+         deadline,
+-    )?;
+-    if matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
+-        Some(sr)
+-    } else {
+-        None
+-    }
++    )
+ }
+ 
+ #[cfg(test)]
+--- a/src/search/gpu.rs
++++ b/src/search/gpu.rs
+@@ -3,7 +3,10 @@
+ //! sibling `edgesolver-cuda` -> `edgesolver-wgpu` -> `edgesolver-metal`), streams large LPs over
+ //! raw binary IPC in < 2 ms, runs fused GPU HPR-LP 2.0 with mixed-precision `f32`/`f64` refinement,
+ //! and independently certifies exact `f64` primal residuals and Neumaier–Shcherbina safe dual bounds on CPU!
+-use super::lp::{LinearProgram, LpSolution, LpStatus};
++use super::{
++    lp::{LinearProgram, LpSolution, LpStatus},
++    mip::History,
++};
+ use std::{
+     io::{Read, Write},
+     path::PathBuf,
+@@ -301,9 +304,11 @@
+         return None;
+     }
+ 
++    let mut history = History::default();
+     // Fast f64 warm-started CPU polish if f32 residual exceeds target `tol`!
+     if rel_viol > tol || rel_gap > tol {
+         let polished = lp.solve_rpdhg(Some(lx), Some(ux), Some((&x, &y)), tol, 160, deadline);
++        history.include(&polished);
+         if polished.safe_dual_bound.is_finite() && polished.primal_res <= max_viol {
+             x = polished.x;
+             y = polished.y;
+@@ -352,7 +357,7 @@
+     }
+ 
+     let primal_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
+-    let safe_dual = lp.safe_dual_bound(&y, lx, ux);
++    let safe_dual = safe_dual.max(lp.safe_dual_bound(&y, lx, ux));
+     let rel_gap = (primal_obj - safe_dual).abs() / (1.0 + primal_obj.abs() + safe_dual.abs());
+ 
+     let gpu_sol = LpSolution {
+@@ -371,21 +376,18 @@
+         iterations: iters,
+     };
+ 
+-    // Live GPU -> Simplex Vertex Crossover (`EDGESOLVER_GPU_CROSSOVER=1` on medium/large LPs):
+-    // Converts GPU HPR-LP interior solution into an exact `1e-12` basic vertex solution!
++    let mut active = history.fallback(gpu_sol);
+     if gpu_crossover_enabled() && m <= 10_000 {
+-        if let Some(cr) = super::crossover::ipm_crossover_to_basis(
+-            lp,
+-            Some(lx),
+-            Some(ux),
+-            &gpu_sol,
+-            false,
+-            deadline,
+-        ) && cr.sol.status == LpStatus::Optimal
+-            && cr.sol.safe_dual_bound
+-                >= gpu_sol.safe_dual_bound - 1e-4 * (1.0 + gpu_sol.safe_dual_bound.abs())
++        if let Some(cr) =
++            super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
+         {
+-            return Some(cr.sol);
++            let accept = cr.sol.status == LpStatus::Optimal
++                && cr.sol.safe_dual_bound
++                    >= active.safe_dual_bound - 1e-4 * (1. + active.safe_dual_bound.abs());
++            History::merge(&mut active, cr.sol, accept);
++            if accept {
++                return Some(active);
++            }
+         }
+         if let Some(sr) = super::sparse_simplex::solve_sparse_dual_simplex(
+             lp,
+@@ -395,27 +397,24 @@
+             25_000,
+             false,
+             deadline,
+-        ) && sr.sol.status == LpStatus::Optimal
+-        {
+-            return Some(sr.sol);
+-        }
+-        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline)
+-            && ipm_s.status == LpStatus::Optimal
+-        {
+-            if let Some(cr) = super::crossover::ipm_crossover_to_basis(
+-                lp,
+-                Some(lx),
+-                Some(ux),
+-                &ipm_s,
+-                false,
+-                deadline,
+-            ) && cr.sol.status == LpStatus::Optimal
++        ) {
++            let accept = sr.sol.status == LpStatus::Optimal;
++            History::merge(&mut active, sr.sol, accept);
++            if accept {
++                return Some(active);
++            }
++        }
++        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline) {
++            let accept = ipm_s.status == LpStatus::Optimal;
++            History::merge(&mut active, ipm_s, accept);
++            if accept
++                && let Some(cr) =
++                    super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
+             {
+-                return Some(cr.sol);
+-            }
+-            return Some(ipm_s);
+-        }
+-    }
+-
+-    Some(gpu_sol)
++                let vertex = cr.sol.status == LpStatus::Optimal;
++                History::merge(&mut active, cr.sol, vertex);
++            }
++        }
++    }
++    Some(active)
+ }
+--- a/src/search/mip/exchange.rs
++++ b/src/search/mip/exchange.rs
+@@ -386,7 +386,8 @@
+ pub(super) fn has_recourse(lp: &LinearProgram) -> bool {
+     lp.num_vars <= 30_000
+         && lp.is_int.contains(&true)
+-        && (0..lp.num_vars).any(|j| !lp.is_int[j] && lp.c[j] > 0. && !lp.ux[j].is_finite())
++        && (0..lp.num_vars)
++            .any(|j| !lp.is_int[j] && lp.c[j] > 0. && lp.lx[j].is_finite() && !lp.ux[j].is_finite())
+ }
+ 
+ /// Try decreasing expensive continuous quantities. Geometric steps allow
+--- a/src/search/mip/relaxation.rs
++++ b/src/search/mip/relaxation.rs
+@@ -4,20 +4,34 @@
+ use super::lp::{LpSolution, LpStatus};
+ 
+ #[derive(Default)]
+-pub(super) struct History {
++pub(in crate::search) struct History {
+     lower: Option<f64>,
+     spent: usize,
+ }
+ 
+ impl History {
+-    pub(super) fn after(sol: &LpSolution) -> Self {
+-        Self {
+-            lower: sol
+-                .safe_dual_bound
+-                .is_finite()
+-                .then_some(sol.safe_dual_bound),
+-            spent: sol.iterations,
++    pub(in crate::search) fn after(sol: &LpSolution) -> Self {
++        let mut history = Self::default();
++        history.include(sol);
++        history
++    }
++
++    /// Keep the chosen point, preserve both certificates and charge both attempts.
++    pub(in crate::search) fn merge(active: &mut LpSolution, mut attempt: LpSolution, accept: bool) {
++        if accept {
++            std::mem::swap(active, &mut attempt);
+         }
++        Self::after(&attempt).apply(active);
++    }
++
++    /// Record work from an optional attempt without replacing the active
++    /// iterate. The caller must supply an unaccumulated solution.
++    pub(in crate::search) fn include(&mut self, sol: &LpSolution) {
++        let v = sol.safe_dual_bound;
++        if v.is_finite() {
++            self.lower = Some(self.lower.map_or(v, |old| old.max(v)));
++        }
++        self.spent += sol.iterations;
+     }
+ 
+     pub(super) fn finished(&mut self, sol: &mut LpSolution) -> bool {
+@@ -29,7 +43,7 @@
+         false
+     }
+ 
+-    pub(super) fn fallback(self, mut sol: LpSolution) -> LpSolution {
++    pub(in crate::search) fn fallback(self, mut sol: LpSolution) -> LpSolution {
+         self.apply(&mut sol);
+         sol
+     }
+@@ -73,11 +87,22 @@
+         let out = h.fallback(LpSolution {
+             iterations: 5,
+             safe_dual_bound: -4.,
+-            ..weak
++            ..weak.clone()
+         });
+         assert_eq!((out.safe_dual_bound, out.iterations), (-3., 18));
+         assert_eq!(out.status, LpStatus::IterationLimit);
+         assert_eq!(out.y, [7.]);
++        let mut optional = History::default();
++        optional.include(&out);
++        let mut rejected = out.clone();
++        rejected.safe_dual_bound = f64::INFINITY;
++        optional.include(&rejected);
++        let mut retained = optional.fallback(weak);
++        assert_eq!((retained.safe_dual_bound, retained.iterations), (-3., 49));
++        History::merge(&mut retained, s.clone(), false);
++        assert_eq!((retained.y[0], retained.iterations), (7., 52));
++        History::merge(&mut retained, s.clone(), true);
++        assert_eq!((retained.y[0], retained.iterations), (2., 55));
+         assert_eq!(out.x, [0.]);
+         let vertex = History::after(&s).fallback(LpSolution {
+             status: LpStatus::Optimal,
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -18,7 +18,7 @@
+ mod dispatch;
+ mod dual_sweep;
+ mod relaxation;
+-use relaxation::History;
++pub(super) use relaxation::History;
+ mod exchange;
+ mod flow_mir;
+ mod gate_bound;
+@@ -49,7 +49,7 @@
+ mod work;
+ use super::{
+     clauses::WatchedClauseDb,
+-    crossover::ipm_crossover_to_basis,
++    crossover,
+     cuts::{
+         filter_cuts, separate_aggregated_cmir_cuts, separate_clique_cuts, separate_cmir_cuts,
+         separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
+@@ -3037,12 +3037,13 @@
+     }
+     if lp.num_cons <= 10_000
+         && lp.row_val.len() <= 160_000
+-        && let Some(cr) = ipm_crossover_to_basis(lp, Some(lx), Some(ux), sol, false, deadline)
+-        && cr.sol.status == LpStatus::Optimal
+-        && eval_primal(lp, &cr.sol.x).0 <= 1e-7
++        && let Some(cr) = crossover::attempt(lp, Some(lx), Some(ux), sol, false, deadline)
+     {
+-        *sol = History::after(sol).fallback(cr.sol);
+-        return;
++        let accept = cr.sol.status == LpStatus::Optimal && eval_primal(lp, &cr.sol.x).0 <= 1e-7;
++        History::merge(sol, cr.sol, accept);
++        if accept {
++            return;
++        }
+     }
+     let mut x = sol.x.clone();
+     for (j, v) in x.iter_mut().enumerate() {
+@@ -3484,8 +3485,12 @@
+                 && cur_lp.num_cons <= 10_000
+                 && cur_lp.row_val.len() <= 160_000
+                 && let Some(mut cr) =
+-                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
++                    crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
+             {
++                if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
++                    History::merge(&mut ipm_sol, cr.sol, false);
++                    return (ipm_sol, None, vec![], None);
++                }
+                 cr.sol = History::after(&ipm_sol).fallback(cr.sol);
+                 return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+             }
+@@ -3754,10 +3759,14 @@
+             }
+             let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false);
+             total_lp_iters += sol.iterations as u64;
++            // The auxiliary basis is disposable even on a time limit.
++            // The rows remain valid for the original integer problem.
++            if sol.safe_dual_bound.is_finite() {
++                discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
++            }
+             if sol.status != LpStatus::Optimal {
+                 break;
+             }
+-            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
+             if trace {
+                 eprintln!(
+                     "mip auxiliary cuts rows={} lb={discarded_cut_lb}",

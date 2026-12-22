@@ -1,0 +1,6 @@
+instance,columns,rows,nnz,class,reference
+k1mushroom,8211,16419,1697950,easy,-3288
+splice1k1,3253,6505,1761020,hard,-394
+savsched1,328575,295989,1770510,easy,3217.7
+highschool1-aigio,320404,92568,1562170,hard,0
+co-100,48417,2187,1995820,easy,2639942.06

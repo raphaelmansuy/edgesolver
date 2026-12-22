@@ -1,0 +1,9 @@
+instance,columns,rows,nnz,group,class,reference,overlap
+noswot,128,182,735,–,easy,-41.00000885,0
+bley_xs2,2515,2257,20861,bley_x,easy,1051266.38,0
+lectsched-4-obj,7901,14163,82428,lectsched,easy,4,1
+comp08-2idx,11554,12536,51608,coursetimetabling,easy,37,1
+neos-4724674-aorere,94145,137123,376775,neos-pseudoapplication-30,easy,8609.1960886,1
+gasprod2-1,29568,73448,282846,gasprod,easy,1628548.2968,1
+supportcase34,17879,15170,748887,–,easy,83.99999986,1
+satellites3-25,81681,44804,698176,satellites,hard,-25,1

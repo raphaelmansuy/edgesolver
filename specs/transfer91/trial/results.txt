@@ -1,0 +1,68 @@
+HiGHS gap stop blend2 7.305142800099614e-05
+HiGHS gap stop manna81 7.597052343690648e-05
+held out
+edge points, optimal, finite dual, >110% time 5 1 8 2
+primal 1%,5%,10%,mean clipped 2 2 2 0.6797
+dual 1%,5%,10%,mean clipped 3 4 4 0.4366
+base points, optimal, finite dual, >110% time 5 1 8 2
+primal 1%,5%,10%,mean clipped 2 2 2 0.6797
+dual 1%,5%,10%,mean clipped 3 4 4 0.4366
+highs points, optimal, finite dual, >110% time 5 1 6 2
+primal 1%,5%,10%,mean clipped 2 2 2 0.6743
+dual 1%,5%,10%,mean clipped 3 4 4 0.5014
+scip points, optimal, finite dual, >110% time 5 2 6 0
+primal 1%,5%,10%,mean clipped 2 2 2 0.75
+dual 1%,5%,10%,mean clipped 3 3 3 0.6182
+edge vs base 0/4/1/0/0/3 0/7/1/0/0/0
+edge vs highs 1/1/2/1/1/2 0/3/3/2/0/0
+edge vs scip 0/3/1/1/1/2 2/2/2/2/0/0
+three seeds held out
+primal edge 0.679668 without f2gap40400 0.7767634
+primal base 0.679668 without f2gap40400 0.7767634
+dual edge 0.4371041 without nursesched-sprint-hidden09 0.4334726
+dual base 0.4383597 without nursesched-sprint-hidden09 0.4334988
+edge plans 15 calls 24 wall over 110% 14
+base plans 17 calls 24 wall over 110% 12
+development
+edge points, optimal, finite dual, >110% time 5 1 6 2
+primal 1%,5%,10%,mean clipped 3 3 4 0.3444
+dual 1%,5%,10%,mean clipped 2 3 3 0.2817
+base points, optimal, finite dual, >110% time 5 0 6 0
+primal 1%,5%,10%,mean clipped 2 3 3 0.5059
+dual 1%,5%,10%,mean clipped 1 3 3 0.3231
+highs points, optimal, finite dual, >110% time 4 0 5 1
+primal 1%,5%,10%,mean clipped 3 3 3 0.5
+dual 1%,5%,10%,mean clipped 2 4 4 0.2839
+scip points, optimal, finite dual, >110% time 4 2 5 1
+primal 1%,5%,10%,mean clipped 2 3 3 0.5044
+dual 1%,5%,10%,mean clipped 3 4 4 0.2805
+edge vs base 3/1/1/0/0/1 3/2/1/0/0/0
+edge vs highs 1/2/1/1/0/1 1/0/4/1/0/0
+edge vs scip 2/2/0/1/0/1 0/1/4/1/0/0
+three seeds regression subset
+primal edge 0.3443641 without neos-4760493-puerua 0.4000392
+primal base 0.5076174 without neos-4760493-puerua 0.4091408
+dual edge 0.2875319 without neos-4760493-puerua 0.1926885
+dual base 0.3300474 without neos-4760493-puerua 0.1960569
+edge plans 15 calls 18 wall over 110% 7
+base plans 15 calls 18 wall over 110% 6
+no historical family overlap
+primal edge 0.3333333 without f2gap40400 0.5
+primal base 0.3333333 without f2gap40400 0.5
+dual edge 0.0048046 without f2gap40400 0.0072069
+dual base 0.0048046 without f2gap40400 0.0072069
+edge plans 9 calls 9 wall over 110% 2
+base plans 9 calls 9 wall over 110% 0
+rentacar edge 30356760.984148603 29181689.18464728
+rentacar base 30356760.984148603 29181689.18464728
+dg012142 edge 23640775.890624966 508347.24317387166
+dg012142 base 23640775.890624966 497366.57885073713
+loopha13 edge inf 5.557245663891872
+loopha13 base inf 5.557245663891872
+Test3 edge 2674094.88772933 2672906.200348761
+Test3 base 2673936.4808270633 2671516.9200491887
+blend2 edge 7.598985 7.598984999999992
+blend2 base 7.964074999999999 7.462899419284121
+neos-4760493-puerua edge 2841.348122907436 635.04931640625
+neos-4760493-puerua base 36641.790106480315 0.0
+80 assignments from 112 calls

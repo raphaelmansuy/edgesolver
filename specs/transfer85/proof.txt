@@ -1,0 +1,6 @@
+k1mushroom
+8123 priced binaries 86 unique choices 404 states, lower bound -3288.0
+splice1k1
+3003 priced binaries 248 unique choices 27629 states, lower bound -394.0
+hypothyroid-k1
+2503 priced binaries 84 unique choices 3823 states, lower bound -2851.0

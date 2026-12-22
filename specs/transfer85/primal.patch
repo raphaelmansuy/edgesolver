@@ -1,0 +1,26 @@
+--- a/src/search/mip/construction/closure.rs
++++ b/src/search/mip/construction/closure.rs
+@@ -1,3 +1,3 @@
+-//! Search signed coverage by closing a set of binary choices. The optional
+-//! lower bound uses separately validated implications.
+-mod bound;
++//! Search signed coverage by closing a set of binary choices. Only a
++//! primal proposal is exported. The ordinary original-space checks decide
++//! feasibility, including any side constraints omitted by this projection.
+@@ -221 +221 @@
+-pub(super) fn build(lp: &LinearProgram, end: Instant, remaining: &mut u64) -> Option<Proposal> {
++pub(super) fn build(lp: &LinearProgram, end: Instant) -> Option<Proposal> {
+@@ -226,7 +226 @@
+-    let (violation, cost) = super::super::eval_primal(lp, &x);
+-    valid(violation <= 1e-7)?;
+-    let bound = if violation == 0. {
+-        bound::prove(lp, &system, cost, end, remaining).unwrap_or(f64::NEG_INFINITY)
+-    } else {
+-        f64::NEG_INFINITY
+-    };
++    valid(super::super::eval_primal(lp, &x).0 <= 1e-7)?;
+@@ -235 +229 @@
+-        bound,
++        bound: f64::NEG_INFINITY,
+@@ -239 +232,0 @@
+-

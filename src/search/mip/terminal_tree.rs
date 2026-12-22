@@ -4,6 +4,7 @@
 //! arc can carry their sum. With nonnegative activation costs and zero unit
 //! costs the two optima coincide. Small general
 //! networks use the forest recurrence below.
+mod cuts;
 use super::{LinearProgram, MipResult, checked_optimum};
 use std::{cmp::Reverse, collections::BinaryHeap, time::Instant};
 
@@ -14,7 +15,11 @@ enum Step {
     Arc(usize, usize),
 }
 
-pub(super) fn solve(lp: &LinearProgram, deadline: Option<Instant>) -> Option<MipResult> {
+pub(super) fn solve(
+    lp: &LinearProgram,
+    deadline: Option<Instant>,
+    remaining: &mut u64,
+) -> Option<MipResult> {
     let n = lp.num_vars;
     let m = lp.num_cons;
     if !(4..=60_000).contains(&n)
@@ -125,7 +130,9 @@ pub(super) fn solve(lp: &LinearProgram, deadline: Option<Instant>) -> Option<Mip
         (pos[0], neg)
     };
     if terminals.len() > 10 {
-        return None;
+        return cuts::solve(
+            lp, &incoming, &switch, source, terminals, deadline, remaining,
+        );
     }
     let masks = 1usize << terminals.len();
     if masks * m > 1_200_000 || 3usize.pow(terminals.len() as u32) * m > 30_000_000 {

@@ -1,0 +1,2 @@
+mip root bound=19 fractional=82 iterations=1251
+mip cut round=0 rows=64 nnz=1440 old=19 new=19 accepted=true elapsed_us=293177

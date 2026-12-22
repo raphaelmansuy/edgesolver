@@ -1,0 +1,11 @@
+2club200v15p5scn base plans 3 median primal -45.0 dual -121.0
+2club200v15p5scn edge plans 3 median primal -69.0 dual -120.0
+ab69-40-100 base plans 3 median primal -8357529002.0 dual -2953097157363.0
+ab69-40-100 edge plans 3 median primal -8223428802.0 dual -13479694141.0
+biella1 base plans 3 median primal 3428116.35 dual 3059418.1850629277
+biella1 edge plans 3 median primal 3428704.95 dual 3059418.1850629277
+dolom1 base plans 3 median primal 87182658.0 dual 6494735.62400561
+dolom1 edge plans 3 median primal 77176917.0 dual 6494735.62400561
+maxgasflow base plans 1 median primal -31180022.3674875 dual -62517158.23389531
+maxgasflow edge plans 3 median primal -33354545.550587248 dual -62589918.23389531
+28 assignments from 30 calls

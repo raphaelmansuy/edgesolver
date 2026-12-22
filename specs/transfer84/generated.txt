@@ -1,0 +1,2 @@
+base points 24 optimal 24 of 24
+edge points 24 optimal 24 of 24

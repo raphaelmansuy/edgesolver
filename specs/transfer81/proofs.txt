@@ -1,0 +1,5 @@
+sct2 IPM 27 -231.11764915545388 Optimal scale delta 0.0 exact -231.1176491554537 HiGHS LP -231.11696381946675
+sct2 crossover 2342 -493.1471148000002 Optimal -231.11696381937682
+thor50dday IPM 15 4000.688341078473 IterationLimit scale delta 0.0 exact 4000.6883410784735 HiGHS LP 4174.489795918367
+sorrell3 47 disjoint cliques 1021 variables 14864 checked edges, lower -50
+satellites2-60-fs 30 disjoint cliques 520 variables 5290 checked edges, lower -31

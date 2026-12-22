@@ -1,0 +1,6 @@
+edge optimal statuses 84 residual <= 1e-6 87
+highs optimal statuses 87 residual <= 1e-6 87
+outside common set cod105 [('edge', 'Feasible', '0.0'), ('highs', 'Time limit reached', ''), ('highs', 'Time limit reached', ''), ('edge', 'Feasible', '0.0'), ('edge', 'Feasible', '0.0'), ('highs', 'Time limit reached', '')]
+outside common set ns1208400 [('edge', 'Unknown', ''), ('edge', 'Unknown', ''), ('edge', 'Unknown', '')]
+outside common set qap10 [('highs', 'Time limit reached', ''), ('edge', 'Unknown', ''), ('edge', 'Unknown', ''), ('highs', 'Time limit reached', ''), ('highs', 'Time limit reached', ''), ('edge', 'Unknown', '')]
+common 28 Edge faster 10 median Edge / HiGHS 1.513

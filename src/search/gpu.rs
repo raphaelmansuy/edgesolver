@@ -3,7 +3,10 @@
 //! sibling `edgesolver-cuda` -> `edgesolver-wgpu` -> `edgesolver-metal`), streams large LPs over
 //! raw binary IPC in < 2 ms, runs fused GPU HPR-LP 2.0 with mixed-precision `f32`/`f64` refinement,
 //! and independently certifies exact `f64` primal residuals and Neumaier–Shcherbina safe dual bounds on CPU!
-use super::lp::{LinearProgram, LpSolution, LpStatus};
+use super::{
+    lp::{LinearProgram, LpSolution, LpStatus},
+    mip::History,
+};
 use std::{
     io::{Read, Write},
     path::PathBuf,
@@ -301,9 +304,11 @@ pub(super) fn try_solve_lp_gpu(
         return None;
     }
 
+    let mut history = History::default();
     // Fast f64 warm-started CPU polish if f32 residual exceeds target `tol`!
     if rel_viol > tol || rel_gap > tol {
         let polished = lp.solve_rpdhg(Some(lx), Some(ux), Some((&x, &y)), tol, 160, deadline);
+        history.include(&polished);
         if polished.safe_dual_bound.is_finite() && polished.primal_res <= max_viol {
             x = polished.x;
             y = polished.y;
@@ -352,7 +357,7 @@ pub(super) fn try_solve_lp_gpu(
     }
 
     let primal_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
-    let safe_dual = lp.safe_dual_bound(&y, lx, ux);
+    let safe_dual = safe_dual.max(lp.safe_dual_bound(&y, lx, ux));
     let rel_gap = (primal_obj - safe_dual).abs() / (1.0 + primal_obj.abs() + safe_dual.abs());
 
     let gpu_sol = LpSolution {
@@ -371,21 +376,18 @@ pub(super) fn try_solve_lp_gpu(
         iterations: iters,
     };
 
-    // Live GPU -> Simplex Vertex Crossover (`EDGESOLVER_GPU_CROSSOVER=1` on medium/large LPs):
-    // Converts GPU HPR-LP interior solution into an exact `1e-12` basic vertex solution!
+    let mut active = history.fallback(gpu_sol);
     if gpu_crossover_enabled() && m <= 10_000 {
-        if let Some(cr) = super::crossover::ipm_crossover_to_basis(
-            lp,
-            Some(lx),
-            Some(ux),
-            &gpu_sol,
-            false,
-            deadline,
-        ) && cr.sol.status == LpStatus::Optimal
-            && cr.sol.safe_dual_bound
-                >= gpu_sol.safe_dual_bound - 1e-4 * (1.0 + gpu_sol.safe_dual_bound.abs())
+        if let Some(cr) =
+            super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
         {
-            return Some(cr.sol);
+            let accept = cr.sol.status == LpStatus::Optimal
+                && cr.sol.safe_dual_bound
+                    >= active.safe_dual_bound - 1e-4 * (1. + active.safe_dual_bound.abs());
+            History::merge(&mut active, cr.sol, accept);
+            if accept {
+                return Some(active);
+            }
         }
         if let Some(sr) = super::sparse_simplex::solve_sparse_dual_simplex(
             lp,
@@ -395,27 +397,24 @@ pub(super) fn try_solve_lp_gpu(
             25_000,
             false,
             deadline,
-        ) && sr.sol.status == LpStatus::Optimal
-        {
-            return Some(sr.sol);
-        }
-        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline)
-            && ipm_s.status == LpStatus::Optimal
-        {
-            if let Some(cr) = super::crossover::ipm_crossover_to_basis(
-                lp,
-                Some(lx),
-                Some(ux),
-                &ipm_s,
-                false,
-                deadline,
-            ) && cr.sol.status == LpStatus::Optimal
-            {
-                return Some(cr.sol);
+        ) {
+            let accept = sr.sol.status == LpStatus::Optimal;
+            History::merge(&mut active, sr.sol, accept);
+            if accept {
+                return Some(active);
             }
-            return Some(ipm_s);
+        }
+        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline) {
+            let accept = ipm_s.status == LpStatus::Optimal;
+            History::merge(&mut active, ipm_s, accept);
+            if accept
+                && let Some(cr) =
+                    super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
+            {
+                let vertex = cr.sol.status == LpStatus::Optimal;
+                History::merge(&mut active, cr.sol, vertex);
+            }
         }
     }
-
-    Some(gpu_sol)
+    Some(active)
 }

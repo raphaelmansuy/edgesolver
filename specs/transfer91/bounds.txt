@@ -1,0 +1,14 @@
+rentacar lower 30231092.037381977 covers 3 of 3
+dg012142 lower 757818.3587731164 covers 3 of 3
+loopha13 lower 6.27541730445906 covers 3 of 3
+Test3 lower 2669532.58906751 covers 0 of 3
+neos-4760493-puerua lower 1908.2426333249796 covers 3 of 3
+f2gap40400 lower 20772.0 covers 3 of 3
+manna81 lower -13297.0 covers 0 of 3
+bmoipr2 lower -46628940.784453414 covers 3 of 3
+neos-820879 lower 24875.0 covers 0 of 3
+uccase8 lower 11142.163195428784 covers 3 of 3
+nursesched-sprint-hidden09 lower 220.0 covers 3 of 3
+map06 lower -406.181173236552 covers 3 of 3
+triptim2 lower -1.8940000000000001 covers 3 of 3
+30 of 39 claims excluding blend2

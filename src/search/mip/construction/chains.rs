@@ -1,9 +1,15 @@
 //! For chains z[k] >= z[k-1] + x[k] - 1, nonnegative minimum
 //! slacks encode a prefix AND. Selecting the zeroes of x is a p-median
 //! problem. Cache the first and second cheapest choice for each chain.
-use super::{Instant, LinearProgram, Rng, row};
+mod median;
+use super::{Instant, LinearProgram, Proposal, Rng, row, unique_columns};
 
-pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<Vec<f64>> {
+pub(super) fn build(
+    lp: &LinearProgram,
+    rng: &mut Rng,
+    end: Instant,
+    extended: Instant,
+) -> Option<Proposal> {
     if lp.num_cons == 0
         || lp.num_vars != lp.num_cons + lp.is_int.iter().filter(|&&b| b).count() - 1
         || lp.c.iter().any(|&c| c <= 0.)
@@ -60,6 +66,9 @@ pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<V
     if chains.is_empty() || chains.len() > 512 {
         return None;
     }
+    // Each charged column must occur in exactly one prefix. Without this
+    // check two roots could charge the same auxiliary twice.
+    let mut charged = pos.iter().map(|&v| v != usize::MAX).collect::<Vec<_>>();
     let mut costs = vec![];
     for chain in &mut chains {
         let mut next = chain[1].1?;
@@ -70,6 +79,11 @@ pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<V
         let mut cost = vec![f64::INFINITY; n];
         let mut sum = 0.;
         for &(a, z) in chain.iter() {
+            if let Some(j) = z
+                && std::mem::replace(&mut charged[j], true)
+            {
+                return None;
+            }
             cost[a] = cost[a].min(sum);
             sum += z.map_or(0., |j| lp.c[j]);
         }
@@ -152,5 +166,27 @@ pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<V
             }
         }
     }
-    Some(x)
+    // Integer data and a cap on their sum keep all scaled prices, sums,
+    // and the final upward rounding exact. A continuous prefix is at least
+    // its 0/1 product, so the relaxation's minimum is integral too.
+    let bound = if lp.c0 == 0.
+        && lp.uc[eq] == (n - p) as f64
+        && vars.iter().all(|&j| lp.lx[j] >= 0. && lp.ux[j] <= 1.)
+        && lp.lx.iter().all(|&x| x >= 0.)
+        && lp.c.iter().all(|v| v.fract() == 0.)
+        && lp.c.iter().sum::<f64>() <= 1e9
+        && charged.iter().all(|&v| v)
+        && unique_columns(lp)
+    {
+        let site = vars.iter().map(|&j| lp.c[j] as i64).collect::<Vec<_>>();
+        let cap = best as i64 + site.iter().sum::<i64>();
+        median::bound(&costs, site, p, cap, extended)
+    } else {
+        f64::NEG_INFINITY
+    };
+    Some(Proposal {
+        point: Some(x),
+        bound,
+        iters: 0,
+    })
 }

@@ -4,6 +4,7 @@
 //! projection has lower endpoint -p in both cases. All dual prices
 //! are evaluated on the original matrix, including ignored rows.
 use super::super::eval_primal;
+use super::super::work::Plan;
 use super::{Instant, LinearProgram, Proposal, Rng, row, valid};
 
 struct Limit {
@@ -321,6 +322,10 @@ impl Cover {
         seed
     }
 
+    fn reduced(&self, j: usize, c: f64, y: &[f64]) -> f64 {
+        self.matrix[j].iter().fold(c, |v, &(i, a)| v - a * y[i])
+    }
+
     fn advance(
         &self,
         j: usize,
@@ -330,7 +335,7 @@ impl Cover {
         x: &mut [f64],
         act: &mut [f64],
     ) -> f64 {
-        let r = self.matrix[j].iter().fold(c, |v, &(i, a)| v - a * y[i]);
+        let r = self.reduced(j, c, y);
         let next = (x[j] - step * r).clamp(0., 1.);
         let pred = 2. * next - x[j];
         x[j] = next;
@@ -343,26 +348,44 @@ impl Cover {
     }
 
     fn price(&self, lp: &LinearProgram, end: Instant) -> (f64, Vec<f64>, u64) {
+        // Revisit the full matrix each epoch. An inactive column must
+        // be at zero. It still contributes to every certified bound.
+        const EPOCH: u64 = 256;
         let mut y = vec![0.; lp.num_cons];
+        let mut prices = y.clone();
         let mut x = vec![0.; lp.num_vars];
         let mut avg = x.clone();
         let mut act = vec![0.; lp.num_cons];
         let mut step = vec![0.; lp.num_vars];
+        let mut factor = vec![0.; lp.num_cons];
+        let mut active = self.cols.clone();
+        // Start with larger primal moves. Restore balanced steps after
+        // four epochs to reduce the long tail of dual infeasibility.
+        let mut scale = self.scale / 4.;
         for &j in &self.cols {
             let norm = self.matrix[j]
                 .iter()
                 .map(|t| t.1.abs() / self.limits[t.0].as_ref().unwrap().unit)
                 .sum::<f64>();
-            step[j] = 0.95 / (self.scale * norm.max(1.));
+            step[j] = 0.95 / (scale * norm.max(1.));
+        }
+        for &i in &self.rows {
+            let r = self.limits[i].as_ref().unwrap();
+            factor[i] = scale / (r.norm * r.unit);
         }
         let mut bound = f64::NEG_INFINITY;
-        let mut iters = 0u64;
-        for t in 1..=20000 {
+        let mut iters = 0;
+        let epochs = Plan::new(lp).price_epochs as u64;
+        // Freeze guidance at a fixed prefix. Further pricing only strengthens
+        // the certificate and cannot reshuffle the primal trajectory.
+        let mut guide = None;
+        for t in 1..=EPOCH * epochs {
             if t % 16 == 1 && Instant::now() >= end {
                 break;
             }
             act.fill(0.);
-            for &j in &self.cols {
+            let alpha = 1. / (((t - 1) % EPOCH + 1) as f64);
+            for &j in &active {
                 let next = self.advance(j, lp.c[j], step[j], &y, &mut x, &mut act);
                 avg[j] += (next - avg[j]) * (2. / (t as f64 + 1.));
             }
@@ -370,14 +393,45 @@ impl Cover {
                 let r = self.limits[i].as_ref().unwrap();
                 let lo = -lp.c[r.slack] * (1. - 1e-12);
                 let hi = if r.cover { f64::INFINITY } else { 0. };
-                y[i] = (y[i] + self.scale * (r.rhs - act[i]) / (r.norm * r.unit)).clamp(lo, hi);
+                y[i] = (y[i] + factor[i] * (r.rhs - act[i])).clamp(lo, hi);
+                prices[i] += (y[i] - prices[i]) * alpha;
             }
             iters = t;
-            if t % 128 == 0 {
+            if t % (EPOCH / 2) == 0 {
                 bound = bound.max(lp.safe_dual_bound_raw(&y, &lp.lx, &lp.ux));
             }
+            if t % EPOCH != 0 {
+                continue;
+            }
+            bound = bound.max(lp.safe_dual_bound_raw(&prices, &lp.lx, &lp.ux));
+            if t == EPOCH * epochs.min(16) {
+                guide = Some(avg.clone());
+            }
+            if t == 4 * EPOCH {
+                for v in &mut step {
+                    *v *= scale / self.scale;
+                }
+                scale = self.scale;
+            }
+            // Averaged prices and a shrinking margin prevent repeatedly
+            // dropping columns that oscillate around zero reduced cost.
+            let margin = self.scale * (10. / t as f64).clamp(1e-4, 0.1);
+            act.fill(0.);
+            active.clear();
+            for &j in &self.cols {
+                if t < 2 * EPOCH || x[j] > 0. || self.reduced(j, lp.c[j], &prices) <= margin {
+                    active.push(j);
+                    for &(i, a) in &self.matrix[j] {
+                        act[i] += a.abs();
+                    }
+                }
+            }
+            for &i in &self.rows {
+                let r = self.limits[i].as_ref().unwrap();
+                factor[i] = scale / (act[i].max(r.unit) * r.unit);
+            }
         }
-        (bound, avg, iters)
+        (bound, guide.unwrap_or(avg), iters)
     }
 
     fn toggle(&self, lp: &LinearProgram, act: &mut [f64], j: usize, d: f64) -> f64 {
@@ -410,16 +464,29 @@ impl Cover {
             .collect();
 
         let now = Instant::now();
-        let mut seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
-        for attempt in 0..1000 {
+        let seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
+        let trace = std::env::var_os("EDGESOLVER_TRACE_MIP").is_some();
+        for attempt in 0..Plan::new(lp).repairs {
             if Instant::now() >= end {
                 break;
             }
             x.fill(0.);
             act.fill(0.);
-            if let Some(start) = seed.take() {
+            // A common random threshold preserves the order of the averaged
+            // relaxation. Use it for periodic restarts, then repair uncovered
+            // rows. Keep the projected start when one is available.
+            let start = if attempt == 0
+                && let Some(v) = seed.as_ref()
+            {
+                Some((v.as_slice(), 0.5))
+            } else if attempt % 8 == 0 && guide.iter().any(|&v| v > 0.) {
+                Some((guide, 0.25 + 0.5 * rng.unit()))
+            } else {
+                None
+            };
+            if let Some((start, cutoff)) = start {
                 for &j in &self.cols {
-                    if start[j] <= 0.5 {
+                    if start[j] <= cutoff {
                         continue;
                     }
                     x[j] = 1.;
@@ -471,7 +538,7 @@ impl Cover {
                 }
             }
             repair.improve(&mut x, &mut act, 1);
-            if attempt == 0 {
+            if attempt % 64 == 0 {
                 repair.improve(&mut x, &mut act, 2)
             }
             for &i in &self.rows {
@@ -480,6 +547,9 @@ impl Cover {
             }
             let (v, obj) = eval_primal(lp, &x);
             if v <= 1e-7 && obj < best {
+                if trace {
+                    eprintln!("mip cover attempt={} obj={obj}", attempt + 1);
+                }
                 best = obj;
                 point = Some(x.clone())
             }
@@ -491,7 +561,15 @@ impl Cover {
 pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<Proposal> {
     let model = Cover::read(lp)?;
     let now = Instant::now();
-    let (bound, guide, iters) = model.price(lp, now + end.saturating_duration_since(now) / 4);
+    let span = end.saturating_duration_since(now);
+    let pricing = (span * 2 / 5).max(span.saturating_sub(std::time::Duration::from_secs(3)));
+    let (bound, guide, iters) = model.price(lp, now + pricing);
+    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        eprintln!(
+            "mip cover price iters={iters} bound={bound} plan={:?}",
+            Plan::new(lp)
+        );
+    }
     let point = model.plan(lp, end, &guide, rng);
     Some(Proposal {
         point,

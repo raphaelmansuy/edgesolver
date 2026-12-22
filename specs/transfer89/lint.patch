@@ -1,0 +1,12 @@
+--- a/src/search/mip/gate_bound.rs
++++ b/src/search/mip/gate_bound.rs
+@@ -79,8 +79,7 @@
+         }
+     }
+     let mut z = p.c0;
+-    for j in 0..p.num_vars {
+-        let h = mate[j];
++    for (j, &h) in mate.iter().enumerate() {
+         if h < j {
+             continue;
+         }

@@ -4883,3 +4883,29 @@ pub fn solve_cp_portfolio(
         }
     }
 }
+
+/// Signed, one-based CNF interface for projected binary MILPs. Interruption
+/// is distinct from an exhausted search. The caller validates any lift.
+pub(super) fn projected_cnf(
+    n: usize,
+    clauses: &[Vec<i32>],
+    deadline: Instant,
+) -> Option<Option<Vec<bool>>> {
+    let mut solver = CdclSolver::new();
+    for _ in 0..n {
+        solver.new_var(None);
+    }
+    for c in clauses {
+        let mut lits = Vec::with_capacity(c.len());
+        for &l in c {
+            let j = (l.unsigned_abs() as usize).checked_sub(1)?;
+            if j >= n {
+                return None;
+            }
+            lits.push(if l > 0 { pos_lit(j) } else { neg_lit(j) });
+        }
+        solver.add_clause(lits, false, 0);
+    }
+    let sat = solver.solve(Some(deadline))?;
+    Some(sat.then(|| solver.assigns.iter().map(|&v| v == TRUE).collect()))
+}

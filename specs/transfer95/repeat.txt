@@ -1,0 +1,5 @@
+opt1217 edge optimal 3 medians time/primal/dual 0.023137 -16.0 -16.0
+opt1217-rows edge optimal 3 medians time/primal/dual 0.025026 -16.0 -16.0
+opt1217-columns edge optimal 3 medians time/primal/dual 0.022868 -16.0 -16.0
+bley_xs2 base optimal 0 medians time/primal/dual 2.000638 3338989.0800000005 71395.6412911449
+bley_xs2 edge optimal 0 medians time/primal/dual 2.001276 3322488.5700000008 72665.50242327174

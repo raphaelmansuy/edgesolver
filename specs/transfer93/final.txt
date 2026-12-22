@@ -1,0 +1,21 @@
+68 points checked in 82 calls
+targets
+edge points, optimal, finite dual, >110% time 6 1 7 0
+primal 1%,5%,10%,mean clipped 1 2 4 0.2334
+dual 1%,5%,10%,mean clipped 2 4 4 0.3079
+controls
+edge points, optimal, finite dual, >110% time 10 3 11 0
+primal 1%,5%,10%,mean clipped 4 4 4 0.4841
+dual 1%,5%,10%,mean clipped 4 5 6 0.3003
+fresh
+edge points, optimal, finite dual, >110% time 6 1 8 0
+primal 1%,5%,10%,mean clipped 1 1 1 0.6797
+dual 1%,5%,10%,mean clipped 1 1 1 0.4514
+overall
+edge points, optimal, finite dual, >110% time 22 5 26 0
+primal 1%,5%,10%,mean clipped 6 7 9 0.4768
+dual 1%,5%,10%,mean clipped 7 10 11 0.3488
+2 0 overruns among 40 max 1.971945 []
+1 0 overruns among 14 max 0.956534 []
+0.5 0 overruns among 14 max 0.459805 []
+0.25 0 overruns among 14 max 0.212598 []

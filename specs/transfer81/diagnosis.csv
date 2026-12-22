@@ -1,0 +1,9 @@
+instance,integer,rows,equalities,lp_status,lp,ref,fractional,violated_rows,repair,repaired_cost,core_status,core_cost,released,expanded_status,expanded_cost
+mcsched,1745,2107,202,Optimal,193774.7537066,211913,1397,27,Infeasible,,Time limit reached,460331.0,311,Time limit reached,455282.0
+exp-1-500-5-5,250,550,250,Optimal,28427.0484046,65887,134,134,Infeasible,,Time limit reached,65916.0,0,Time limit reached,65916.0
+roll3000,738,2295,174,Optimal,11097.1276769,12889.999992,201,366,Infeasible,,Infeasible,,420,Infeasible,
+peg-solitaire-a3,4552,4587,1367,Optimal,1.0,1,627,72,Infeasible,,Infeasible,,2321,Infeasible,
+decomp2,14387,10765,470,Optimal,-160.0,-160,390,160,Infeasible,,Infeasible,,2062,Infeasible,
+germanrr,10574,10779,239,Optimal,45980135.4163988,47095869.649,215,259,Infeasible,,Infeasible,,10359,Time limit reached,
+nursesched-sprint02,10250,3522,1002,Optimal,54.4166667,58,290,277,Infeasible,,Infeasible,,6442,Optimal,69.0
+uccase9,8064,49565,11879,Optimal,10819.5829966,10993.131409,422,672,Infeasible,,Optimal,23605.1650393,154,Optimal,23605.0757308

@@ -1,0 +1,1554 @@
+--- a/src/search/crossover.rs
++++ b/src/search/crossover.rs
+@@ -27,6 +27,19 @@
+ /// Convert an IPM optimal solution into a certified basic vertex solution (`SimplexResult`)
+ /// complete with `BasisState` and optional Sparse BTRAN GMI cuts!
+ pub fn ipm_crossover_to_basis(
++    lp: &LinearProgram,
++    lx_override: Option<&[f64]>,
++    ux_override: Option<&[f64]>,
++    ipm_sol: &LpSolution,
++    want_gmi: bool,
++    deadline: Option<Instant>,
++) -> Option<SimplexResult> {
++    attempt(lp, lx_override, ux_override, ipm_sol, want_gmi, deadline)
++        .filter(|sr| matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible))
++}
++
++// Internal callers can also salvage a certified bound without a basis.
++pub(super) fn attempt(
+     lp: &LinearProgram,
+     lx_override: Option<&[f64]>,
+     ux_override: Option<&[f64]>,
+@@ -400,7 +413,7 @@
+     // 5. Hand the clean vertex `BasisState` straight into Sparse Dual Simplex for exact polish & GMI cuts!
+     let warm_basis = BasisState { basis, status };
+     let max_cleanup = (4 * m).clamp(4_000, 30_000);
+-    let sr = solve_sparse_dual_simplex(
++    solve_sparse_dual_simplex(
+         lp,
+         lx_override,
+         ux_override,
+@@ -408,12 +421,7 @@
+         max_cleanup,
+         want_gmi,
+         deadline,
+-    )?;
+-    if matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
+-        Some(sr)
+-    } else {
+-        None
+-    }
++    )
+ }
+ 
+ #[cfg(test)]
+--- a/src/search/gpu.rs
++++ b/src/search/gpu.rs
+@@ -3,7 +3,10 @@
+ //! sibling `edgesolver-cuda` -> `edgesolver-wgpu` -> `edgesolver-metal`), streams large LPs over
+ //! raw binary IPC in < 2 ms, runs fused GPU HPR-LP 2.0 with mixed-precision `f32`/`f64` refinement,
+ //! and independently certifies exact `f64` primal residuals and Neumaier–Shcherbina safe dual bounds on CPU!
+-use super::lp::{LinearProgram, LpSolution, LpStatus};
++use super::{
++    lp::{LinearProgram, LpSolution, LpStatus},
++    mip::History,
++};
+ use std::{
+     io::{Read, Write},
+     path::PathBuf,
+@@ -301,9 +304,11 @@
+         return None;
+     }
+ 
++    let mut history = History::default();
+     // Fast f64 warm-started CPU polish if f32 residual exceeds target `tol`!
+     if rel_viol > tol || rel_gap > tol {
+         let polished = lp.solve_rpdhg(Some(lx), Some(ux), Some((&x, &y)), tol, 160, deadline);
++        history.include(&polished);
+         if polished.safe_dual_bound.is_finite() && polished.primal_res <= max_viol {
+             x = polished.x;
+             y = polished.y;
+@@ -352,7 +357,7 @@
+     }
+ 
+     let primal_obj = lp.c0 + (0..n).map(|j| lp.c[j] * x[j]).sum::<f64>();
+-    let safe_dual = lp.safe_dual_bound(&y, lx, ux);
++    let safe_dual = safe_dual.max(lp.safe_dual_bound(&y, lx, ux));
+     let rel_gap = (primal_obj - safe_dual).abs() / (1.0 + primal_obj.abs() + safe_dual.abs());
+ 
+     let gpu_sol = LpSolution {
+@@ -371,21 +376,18 @@
+         iterations: iters,
+     };
+ 
+-    // Live GPU -> Simplex Vertex Crossover (`EDGESOLVER_GPU_CROSSOVER=1` on medium/large LPs):
+-    // Converts GPU HPR-LP interior solution into an exact `1e-12` basic vertex solution!
++    let mut active = history.fallback(gpu_sol);
+     if gpu_crossover_enabled() && m <= 10_000 {
+-        if let Some(cr) = super::crossover::ipm_crossover_to_basis(
+-            lp,
+-            Some(lx),
+-            Some(ux),
+-            &gpu_sol,
+-            false,
+-            deadline,
+-        ) && cr.sol.status == LpStatus::Optimal
+-            && cr.sol.safe_dual_bound
+-                >= gpu_sol.safe_dual_bound - 1e-4 * (1.0 + gpu_sol.safe_dual_bound.abs())
++        if let Some(cr) =
++            super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
+         {
+-            return Some(cr.sol);
++            let accept = cr.sol.status == LpStatus::Optimal
++                && cr.sol.safe_dual_bound
++                    >= active.safe_dual_bound - 1e-4 * (1. + active.safe_dual_bound.abs());
++            History::merge(&mut active, cr.sol, accept);
++            if accept {
++                return Some(active);
++            }
+         }
+         if let Some(sr) = super::sparse_simplex::solve_sparse_dual_simplex(
+             lp,
+@@ -395,27 +397,24 @@
+             25_000,
+             false,
+             deadline,
+-        ) && sr.sol.status == LpStatus::Optimal
+-        {
+-            return Some(sr.sol);
+-        }
+-        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline)
+-            && ipm_s.status == LpStatus::Optimal
+-        {
+-            if let Some(cr) = super::crossover::ipm_crossover_to_basis(
+-                lp,
+-                Some(lx),
+-                Some(ux),
+-                &ipm_s,
+-                false,
+-                deadline,
+-            ) && cr.sol.status == LpStatus::Optimal
++        ) {
++            let accept = sr.sol.status == LpStatus::Optimal;
++            History::merge(&mut active, sr.sol, accept);
++            if accept {
++                return Some(active);
++            }
++        }
++        if let Some(ipm_s) = super::ipm::solve_ipm(lp, Some(lx), Some(ux), 1e-9, 50, deadline) {
++            let accept = ipm_s.status == LpStatus::Optimal;
++            History::merge(&mut active, ipm_s, accept);
++            if accept
++                && let Some(cr) =
++                    super::crossover::attempt(lp, Some(lx), Some(ux), &active, false, deadline)
+             {
+-                return Some(cr.sol);
+-            }
+-            return Some(ipm_s);
+-        }
+-    }
+-
+-    Some(gpu_sol)
++                let vertex = cr.sol.status == LpStatus::Optimal;
++                History::merge(&mut active, cr.sol, vertex);
++            }
++        }
++    }
++    Some(active)
+ }
+--- a/src/search/ipm.rs
++++ b/src/search/ipm.rs
+@@ -266,7 +266,23 @@
+     let mut iters = 0usize;
+     let mut status = LpStatus::IterationLimit;
+ 
++    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
++    let mut y_s = vec![0.; m];
++    let map_prices = |y: &[f64], y_s: &mut [f64]| {
++        for (i, &(r_lo, r_hi)) in orig_con_rows.iter().enumerate() {
++            y_s[i] = match (r_lo, r_hi) {
++                (Some(rl), Some(rh)) if rl == rh => y[rl],
++                (Some(rl), None) => y[rl].max(0.0),
++                (None, Some(rh)) => y[rh].min(0.0),
++                _ => 0.0,
++            };
++        }
++    };
+     for iter in 1..=max_iters {
++        if iter > 1 {
++            map_prices(&y, &mut y_s);
++            record.observe(&y_s, Some(&eq.row_scale));
++        }
+         if deadline.is_some_and(|d| Instant::now() >= d) {
+             status = LpStatus::TimeLimit;
+             break;
+@@ -584,16 +600,7 @@
+             VarMap::Free { pos, neg } => z[pos] - z[neg],
+         };
+     }
+-    let mut y_s = vec![0.0; m];
+-    for (i, &(r_lo, r_hi)) in orig_con_rows.iter().enumerate() {
+-        y_s[i] = match (r_lo, r_hi) {
+-            (Some(rl), Some(rh)) if rl == rh => y[rl],
+-            (Some(rl), None) => y[rl].max(0.0),
+-            (None, Some(rh)) => y[rh].min(0.0),
+-            _ => 0.0,
+-        };
+-    }
+-
++    map_prices(&y, &mut y_s);
+     let mut x_orig = eq.unscale_x(&x_s);
+     let mut y_orig = eq.unscale_y(&y_s);
+     for j in 0..n {
+@@ -645,7 +652,7 @@
+         y: y_orig,
+         primal_obj,
+         dual_obj: safe_dual,
+-        safe_dual_bound: safe_dual,
++        safe_dual_bound: record.retain(safe_dual),
+         primal_res,
+         dual_res: 0.0,
+         iterations: iters,
+--- a/src/search/lp.rs
++++ b/src/search/lp.rs
+@@ -53,6 +53,88 @@
+     pub primal_res: f64,
+     pub dual_res: f64,
+     pub iterations: usize,
++}
++
++/// Checkpoints are local to one matrix, objective and node box. A maximum
++/// survives interrupted factorization, but is never used with another
++/// iterate's reduced costs. Only the original model can certify a price.
++pub(super) struct DualRecord<'a> {
++    lp: &'a LinearProgram,
++    lx: &'a [f64],
++    ux: &'a [f64],
++    best: f64,
++    prices: Vec<f64>,
++    scratch: Vec<f64>,
++}
++
++impl<'a> DualRecord<'a> {
++    pub fn new(lp: &'a LinearProgram, lx: &'a [f64], ux: &'a [f64]) -> Self {
++        Self {
++            lp,
++            lx,
++            ux,
++            best: f64::NEG_INFINITY,
++            prices: vec![],
++            scratch: vec![],
++        }
++    }
++
++    pub fn observe(&mut self, y: &[f64], scale: Option<&[f64]>) {
++        if y.len() != self.lp.num_cons || scale.is_some_and(|v| v.len() != y.len()) {
++            return;
++        }
++        self.scratch.clear();
++        for (i, &yi) in y.iter().enumerate() {
++            let v = scale.map_or(yi, |s| yi / s[i]);
++            if !v.is_finite() {
++                return;
++            }
++            self.scratch
++                .push(clamp_dual(v, self.lp.lc[i], self.lp.uc[i]));
++        }
++        let mut value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
++        if value == f64::NEG_INFINITY {
++            // Outward rounding can straddle zero on an open column.
++            // Try one interior price and keep the actual witness with it.
++            for v in &mut self.scratch {
++                *v *= 1. - 1e-11;
++            }
++            value = self.lp.safe_dual_bound_raw(&self.scratch, self.lx, self.ux);
++        }
++        if value.is_finite() && value > self.best {
++            self.best = value;
++            std::mem::swap(&mut self.prices, &mut self.scratch);
++        }
++    }
++    pub fn retain(&self, terminal: f64) -> f64 {
++        if self.best > terminal && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++            eprintln!("lp checkpoint terminal={terminal} retained={}", self.best);
++        }
++        self.best.max(terminal)
++    }
++    /// Numerical breakdown invalidates the basis, primal and cuts. Preserve
++    /// only independently repriced evidence for the next LP method.
++    pub fn interrupted(self, iterations: usize) -> Option<LpSolution> {
++        if !self.best.is_finite() {
++            return None;
++        }
++        Some(LpSolution {
++            status: LpStatus::IterationLimit,
++            x: self
++                .lx
++                .iter()
++                .zip(self.ux)
++                .map(|(&l, &u)| 0f64.max(l).min(u))
++                .collect(),
++            y: self.prices,
++            primal_obj: f64::INFINITY,
++            dual_obj: self.best,
++            safe_dual_bound: self.best,
++            primal_res: f64::INFINITY,
++            dual_res: f64::INFINITY,
++            iterations,
++        })
++    }
+ }
+ 
+ pub type LinearRow = (Vec<(usize, f64)>, f64, f64);
+@@ -761,7 +843,20 @@
+         let mut orig_x = vec![0.0; n];
+         let mut orig_y = vec![0.0; m];
+         let mut best_y = vec![0.0; m];
++        // Keep the first priced iterate on a tie with the box. Its
++        // multipliers can still guide a subsequent coordinate sweep.
+         let mut best_safe_dual = f64::NEG_INFINITY;
++        if let Some((wx, wy)) = warm
++            && wx.len() == n
++            && wy.len() == m
++            && wy.iter().all(|v| v.is_finite())
++        {
++            let initial = self.safe_dual_bound_raw(wy, lx, ux);
++            if initial.is_finite() && initial > self.zero_dual_bound(lx, ux) {
++                best_safe_dual = initial;
++                best_y.copy_from_slice(wy);
++            }
++        }
+         let mut best_x = vec![0.0; n];
+         let mut best_pres = f64::INFINITY;
+         let mut best_pobj = f64::INFINITY;
+@@ -881,6 +976,20 @@
+                 && let Some(dl) = deadline
+                 && Instant::now() >= dl
+             {
++                // The clock and KKT tests run on different periods. Check both
++                // live iterates before abandoning the last partial epoch.
++                for live in [&y, &y_avg] {
++                    for i in 0..m {
++                        orig_y[i] = clamp_dual(live[i] / dr[i], self.lc[i], self.uc[i]);
++                    }
++                    let bound = self.safe_dual_bound(&orig_y, lx, ux);
++                    if bound.is_finite() {
++                        // An interrupted epoch contributes a scalar only.
++                        // Keep the last full KKT checkpoint as the starting
++                        // price for crossover and coordinate refinement.
++                        best_safe_dual = best_safe_dual.max(bound);
++                    }
++                }
+                 status = LpStatus::TimeLimit;
+                 break;
+             }
+@@ -1161,6 +1270,9 @@
+             }
+         }
+ 
++        if best_safe_dual == f64::NEG_INFINITY {
++            best_safe_dual = self.zero_dual_bound(lx, ux);
++        }
+         LpSolution {
+             status,
+             x: best_x,
+--- a/src/search/mip/exchange.rs
++++ b/src/search/mip/exchange.rs
+@@ -380,3 +380,55 @@
+     }
+     best.filter(|x| eval_primal(p, x).0 <= 1e-7)
+ }
++
++/// Interleaved production and capacity models can pay for continuous
++/// shortage even when the integer pattern cannot move on its own.
++pub(super) fn has_recourse(lp: &LinearProgram) -> bool {
++    lp.num_vars <= 30_000
++        && lp.is_int.contains(&true)
++        && (0..lp.num_vars)
++            .any(|j| !lp.is_int[j] && lp.c[j] > 0. && lp.lx[j].is_finite() && !lp.ux[j].is_finite())
++}
++
++/// Try decreasing expensive continuous quantities. Geometric steps allow
++/// partial transfers when a full move saturates a downstream row.
++pub(super) fn continuous(
++    lp: &LinearProgram,
++    start: &[f64],
++    obj: f64,
++    end: Option<Instant>,
++) -> Option<Move> {
++    if end.is_some_and(|d| Instant::now() >= d) || start.len() != lp.num_vars {
++        return None;
++    }
++    let mut active: Vec<_> = (0..lp.num_vars)
++        .filter(|&j| {
++            !lp.is_int[j] && lp.c[j] > 0. && lp.lx[j].is_finite() && start[j] > lp.lx[j] + 1e-7
++        })
++        .collect();
++    if active.is_empty() {
++        return None;
++    }
++    let weight = |j: usize| lp.c[j] * (start[j] - lp.lx[j]);
++    active.sort_by(|&a, &b| weight(b).total_cmp(&weight(a)));
++    let mut state = Exchange::new(lp, start, end);
++    for depth in [4, 5, 6] {
++        for &j in &active {
++            for fraction in [1., 0.5, 0.25, 0.125, 0.0625] {
++                if state.expired() {
++                    break;
++                }
++                let amount = (state.x[j] - lp.lx[j]) * fraction;
++                state.visit(j, -amount, 0., depth);
++                if !state.best.is_empty() {
++                    state.commit();
++                }
++            }
++            if state.expired() {
++                break;
++            }
++        }
++    }
++    let (v, z) = eval_primal(lp, &state.x);
++    (v <= 1e-7 && z < obj - 1e-8).then_some((state.x, z))
++}
+--- a/src/search/mip/gate_bound.rs
++++ b/src/search/mip/gate_bound.rs
+@@ -29,55 +29,14 @@
+         return None;
+     }
+     let mut upper = p.ux.clone();
+-    let mut passes = 0;
+-    'passes: for _ in 0..Plan::new(p).gate_passes {
+-        passes += 1;
+-        let mut changed = false;
+-        for (t, &j) in columns.iter().enumerate() {
+-            if t % 256 == 0 && end.is_some_and(|d| Instant::now() >= d) {
+-                break 'passes;
+-            }
+-            for k in p.col_ptr[j]..p.col_ptr[j + 1] {
+-                let i = p.row_idx[k];
+-                let row = p.row_ptr[i]..p.row_ptr[i + 1];
+-                if row.len() > 32 {
+-                    continue;
+-                }
+-                let a = p.col_val[k];
+-                let mut rhs = if a > 0. { p.uc[i] } else { -p.lc[i] };
+-                if a == 0. || !rhs.is_finite() {
+-                    continue;
+-                }
+-                // Residual of the oriented inequality, rounded up after
+-                // each fused operation. Other occurrences of j are zero
+-                // in the minimum for positive terms, otherwise use U.
+-                let mut skipped = false;
+-                for r in row {
+-                    let h = p.col_idx[r];
+-                    if h == mate[j] {
+-                        continue;
+-                    }
+-                    if !skipped && h == j && p.row_val[r] == a {
+-                        skipped = true;
+-                        continue;
+-                    }
+-                    let c = p.row_val[r] * a.signum();
+-                    let x = if c > 0. { p.lx[h] } else { upper[h] };
+-                    rhs = (-c).mul_add(x, rhs).next_up();
+-                }
+-                if skipped && rhs.is_finite() {
+-                    let u = (rhs / a.abs()).next_up().max(0.);
+-                    if u < upper[j] {
+-                        upper[j] = u;
+-                        changed = true;
+-                    }
+-                }
+-            }
+-        }
+-        if !changed {
+-            break;
+-        }
+-    }
++    let passes = propagate_upper(
++        p,
++        &mut upper,
++        &columns,
++        Some(&mate),
++        Plan::new(p).gate_passes,
++        end,
++    );
+     let mut z = p.c0;
+     for (j, &h) in mate.iter().enumerate() {
+         if h < j {
+@@ -105,3 +64,133 @@
+     }
+     z.is_finite().then_some(z)
+ }
++
++/// Bound columns on a restricted domain. A matched column has a
++/// complementary mate known to be zero on its positive branch.
++fn propagate_upper(
++    p: &LinearProgram,
++    upper: &mut [f64],
++    columns: &[usize],
++    mate: Option<&[usize]>,
++    limit: usize,
++    end: Option<Instant>,
++) -> usize {
++    let mut passes = 0;
++    'passes: for _ in 0..limit {
++        passes += 1;
++        let mut changed = false;
++        for (t, &j) in columns.iter().enumerate() {
++            if t % 256 == 0 && end.is_some_and(|d| Instant::now() >= d) {
++                break 'passes;
++            }
++            for k in p.col_ptr[j]..p.col_ptr[j + 1] {
++                let i = p.row_idx[k];
++                let row = p.row_ptr[i]..p.row_ptr[i + 1];
++                if row.len() > 32 {
++                    continue;
++                }
++                let a = p.col_val[k];
++                let mut rhs = if a > 0. { p.uc[i] } else { -p.lc[i] };
++                if a == 0. || !rhs.is_finite() {
++                    continue;
++                }
++                // Residual of the oriented inequality, rounded up after
++                // each fused operation. Other occurrences of j are zero
++                // in the minimum for positive terms, otherwise use U.
++                let mut skipped = false;
++                for r in row {
++                    let h = p.col_idx[r];
++                    if mate.is_some_and(|m| h == m[j]) {
++                        continue;
++                    }
++                    if !skipped && h == j && p.row_val[r] == a {
++                        skipped = true;
++                        continue;
++                    }
++                    let c = p.row_val[r] * a.signum();
++                    let x = if c > 0. { p.lx[h] } else { upper[h] };
++                    rhs = (-c).mul_add(x, rhs).next_up();
++                }
++                if skipped && rhs.is_finite() {
++                    let u = (rhs / a.abs()).next_up().max(p.lx[j]);
++                    if u < upper[j] {
++                        upper[j] = u;
++                        changed = true;
++                    }
++                }
++            }
++        }
++        if !changed {
++            break;
++        }
++    }
++    passes
++}
++
++/// A single priced variable often models a completion time or peak load.
++/// Restrict to objective <= T. Outside this set the objective exceeds T,
++/// so min(T, certified bound on the restricted set) is globally valid.
++/// Only the scalar can escape. No conditional box or price is reused.
++pub(super) fn sublevel(
++    p: &LinearProgram,
++    guide: f64,
++    deadline: Option<Instant>,
++    iters: &mut u64,
++) -> Option<f64> {
++    if !guide.is_finite()
++        || p.row_val.len() > 200_000
++        || p.num_vars < 128
++        || p.lx.iter().any(|v| !v.is_finite())
++    {
++        return None;
++    }
++    let mut priced = p.c.iter().enumerate().filter(|&(_, c)| *c != 0.);
++    let (j, &c) = priced.next()?;
++    if c <= 0. || p.is_int[j] || priced.next().is_some() || p.ux[j].is_finite() {
++        return None;
++    }
++    let base = c.mul_add(p.lx[j], p.c0);
++    if guide <= base || !base.is_finite() {
++        return None;
++    }
++    let now = Instant::now();
++    let limit = std::time::Duration::from_millis(200);
++    let end = now + deadline.map_or(limit, |d| (d.saturating_duration_since(now) / 6).min(limit));
++    if now >= end {
++        return None;
++    }
++    let columns: Vec<_> = (0..p.num_vars).rev().filter(|&h| !p.is_int[h]).collect();
++    let mut upper = p.ux.clone();
++    // The guide may be infeasible. It only seeds a search interval.
++    // A failed trial supplies no upper bound on the optimum.
++    let (mut low, mut high) = (base, guide);
++    let mut best = f64::NEG_INFINITY;
++    for _ in 0..4 {
++        let cap = low.midpoint(high);
++        if !cap.is_finite() || Instant::now() >= end {
++            break;
++        }
++        upper.copy_from_slice(&p.ux);
++        upper[j] = ((cap - p.c0).next_up() / c).next_up().max(p.lx[j]);
++        propagate_upper(p, &mut upper, &columns, None, 128, Some(end));
++        if Instant::now() >= end || upper.iter().any(|v| !v.is_finite()) {
++            break;
++        }
++        let s = p.solve_rpdhg(None, Some(&upper), None, 1e-6, 320, Some(end));
++        *iters += s.iterations as u64;
++        let z = p.safe_dual_bound(&s.y, &p.lx, &upper);
++        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++            eprintln!("mip sublevel guide={guide} cap={cap} conditional={z}");
++        }
++        if z.is_finite() {
++            best = best.max(z.min(cap));
++        }
++        if z >= cap {
++            low = cap;
++        } else {
++            high = cap;
++            low = low.max(best);
++        }
++    }
++    best.is_finite().then_some(best)
++}
+--- a/src/search/mip/oracles.rs
++++ b/src/search/mip/oracles.rs
+@@ -2569,3 +2569,191 @@
+     assert_eq!(prerequisites::construct(&p, None), Some(vec![0.; n]));
+     assert_eq!(plan, work::Plan::new(&p));
+ }
++
++#[test]
++fn dual_checkpoints_survive_deterioration_and_basis_failure() {
++    // min 1 + x, x >= 3. A multiplier of one proves four.
++    let p = LinearProgram::from_triplets(
++        1,
++        1,
++        1.,
++        vec![1.],
++        vec![0.],
++        vec![10.],
++        vec![3.],
++        vec![INF],
++        vec![false],
++        vec![],
++        vec![(0, 0, 1.)],
++    );
++    let mut record = lp::DualRecord::new(&p, &p.lx, &p.ux);
++    record.observe(&[2.], Some(&[2.]));
++    record.observe(&[0.], None);
++    record.observe(&[f64::NAN], None);
++    record.observe(&[1., 2.], None);
++    record.observe(&[1.], Some(&[0.]));
++    let best = record.retain(1.);
++    assert!((4. - 1e-12..=4.).contains(&best));
++    assert_eq!(record.retain(4.), 4.);
++    let stopped = super::super::simplex::interrupted(record, 257).unwrap();
++    assert_eq!(stopped.sol.status, LpStatus::IterationLimit);
++    assert_eq!(stopped.sol.iterations, 257);
++    assert_eq!(stopped.sol.safe_dual_bound, best);
++    assert_eq!(p.safe_dual_bound_raw(&stopped.sol.y, &p.lx, &p.ux), best);
++    assert!(stopped.basis.is_none() && stopped.farkas_y.is_none() && stopped.gmi_cuts.is_empty());
++    assert!(!stopped.sol.primal_res.is_finite());
++    let fresh = lp::DualRecord::new(&p, &p.lx, &p.ux);
++    assert!(fresh.interrupted(0).is_none());
++    // Even a perfect checkpoint cannot transfer across a different box.
++    let mut child = lp::DualRecord::new(&p, &[7.], &p.ux);
++    child.observe(&[0.], None);
++    assert!(child.retain(0.) > 7.99);
++    assert!(best <= 4.);
++    let w = p.solve_rpdhg(None, None, Some((&[3.], &[1.])), 1e-7, 0, None);
++    assert_eq!(w.safe_dual_bound, best);
++}
++
++#[test]
++fn unbounded_columns_reject_wrong_sign_checkpoints() {
++    let p = LinearProgram::from_triplets(
++        1,
++        1,
++        -2.,
++        vec![2.],
++        vec![0.],
++        vec![INF],
++        vec![2.],
++        vec![INF],
++        vec![false],
++        vec![],
++        vec![(0, 0, 1.)],
++    );
++    let mut h = lp::DualRecord::new(&p, &p.lx, &p.ux);
++    h.observe(&[3.], None);
++    assert_eq!(h.retain(-INF), -INF);
++    h.observe(&[1.5], None);
++    h.observe(&[3.], None);
++    assert!((0.99..=1.).contains(&h.retain(-INF)));
++}
++
++#[test]
++fn conditional_price_never_exceeds_the_unrestricted_optimum() {
++    // t >= x >= 3. Deliberately give the probe infeasible estimates
++    // both below and above the exact optimum, including a nonzero offset.
++    let n = 128;
++    let mut c = vec![0.; n];
++    c[0] = 2.;
++    let mut l = vec![0.; n];
++    l[1] = 3.;
++    let mut u = vec![1.; n];
++    u[0] = INF;
++    u[1] = INF;
++    let mut discrete = vec![true; n];
++    discrete[0] = false;
++    discrete[1] = false;
++    let p = LinearProgram::from_triplets(
++        n,
++        1,
++        -1.,
++        c,
++        l,
++        u,
++        vec![0.],
++        vec![INF],
++        discrete,
++        vec![],
++        vec![(0, 0, 1.), (0, 1, -1.)],
++    );
++    let mut iters = 0;
++    for guide in [2., 5., 10., 40.] {
++        let b = gate_bound::sublevel(&p, guide, None, &mut iters).unwrap();
++        assert!(b <= 5. && b <= guide && b.is_finite());
++    }
++    assert!(iters > 0);
++    assert_eq!(
++        gate_bound::sublevel(&p, 8., Some(Instant::now()), &mut iters),
++        None
++    );
++    assert_eq!(&p.ux[..2], &[INF, INF]);
++}
++
++#[test]
++fn recourse_exchanges_repair_an_equality_without_changing_the_bound() {
++    let p = LinearProgram::from_triplets(
++        3,
++        2,
++        0.,
++        vec![10., 1., 0.],
++        vec![0.; 3],
++        vec![INF, 4., 1.],
++        vec![6., -INF],
++        vec![6., 0.],
++        vec![false, false, true],
++        vec![],
++        vec![(0, 0, 1.), (0, 1, 1.), (1, 1, 1.), (1, 2, -4.)],
++    );
++    let x = [6., 0., 1.];
++    assert!(exchange::has_recourse(&p));
++    let (plan, z) = exchange::continuous(&p, &x, 60., None).unwrap();
++    assert!((24. ..60.).contains(&z));
++    assert_eq!(eval_primal(&p, &plan), (0., z));
++    assert!(exchange::continuous(&p, &x, 60., Some(Instant::now())).is_none());
++}
++
++#[test]
++fn interrupted_simplex_never_publishes_a_phase_one_basis() {
++    let p = LinearProgram::from_triplets(
++        1,
++        1,
++        0.,
++        vec![2.],
++        vec![0.],
++        vec![10.],
++        vec![3.],
++        vec![INF],
++        vec![false],
++        vec![],
++        vec![(0, 0, 1.)],
++    );
++    for r in [
++        solve_dual_simplex(&p, None, None, None, 0, true, None),
++        solve_sparse_dual_simplex(&p, None, None, None, 0, true, None),
++        solve_sparse_primal_simplex(&p, None, None, None, 0, true, None),
++        solve_sparse_primal_simplex(&p, None, None, None, 100, true, Some(Instant::now())),
++    ] {
++        let r = r.unwrap();
++        assert!(matches!(
++            r.sol.status,
++            LpStatus::IterationLimit | LpStatus::TimeLimit
++        ));
++        assert!(r.basis.is_none() && r.farkas_y.is_none() && r.gmi_cuts.is_empty());
++        assert!(!r.sol.primal_res.is_finite());
++        assert!(r.sol.safe_dual_bound <= 6.);
++    }
++}
++
++#[test]
++fn open_endpoint_checkpoint_keeps_the_repriced_witness() {
++    let p = LinearProgram::from_triplets(
++        1,
++        1,
++        0.,
++        vec![2.],
++        vec![0.],
++        vec![INF],
++        vec![3.],
++        vec![INF],
++        vec![false],
++        vec![],
++        vec![(0, 0, 1.)],
++    );
++    let mut h = lp::DualRecord::new(&p, &p.lx, &p.ux);
++    h.observe(&[2.], None);
++    h.observe(&[0.], None);
++    let stopped = h.interrupted(64).unwrap();
++    assert!((5.999999..=6.).contains(&stopped.safe_dual_bound));
++    assert_eq!(
++        stopped.safe_dual_bound,
++        p.safe_dual_bound_raw(&stopped.y, &p.lx, &p.ux)
++    );
++}
+--- a/src/search/mip/relaxation.rs
++++ b/src/search/mip/relaxation.rs
+@@ -4,20 +4,34 @@
+ use super::lp::{LpSolution, LpStatus};
+ 
+ #[derive(Default)]
+-pub(super) struct History {
++pub(in crate::search) struct History {
+     lower: Option<f64>,
+     spent: usize,
+ }
+ 
+ impl History {
+-    pub(super) fn after(sol: &LpSolution) -> Self {
+-        Self {
+-            lower: sol
+-                .safe_dual_bound
+-                .is_finite()
+-                .then_some(sol.safe_dual_bound),
+-            spent: sol.iterations,
++    pub(in crate::search) fn after(sol: &LpSolution) -> Self {
++        let mut history = Self::default();
++        history.include(sol);
++        history
++    }
++
++    /// Keep the chosen point, preserve both certificates and charge both attempts.
++    pub(in crate::search) fn merge(active: &mut LpSolution, mut attempt: LpSolution, accept: bool) {
++        if accept {
++            std::mem::swap(active, &mut attempt);
+         }
++        Self::after(&attempt).apply(active);
++    }
++
++    /// Record work from an optional attempt without replacing the active
++    /// iterate. The caller must supply an unaccumulated solution.
++    pub(in crate::search) fn include(&mut self, sol: &LpSolution) {
++        let v = sol.safe_dual_bound;
++        if v.is_finite() {
++            self.lower = Some(self.lower.map_or(v, |old| old.max(v)));
++        }
++        self.spent += sol.iterations;
+     }
+ 
+     pub(super) fn finished(&mut self, sol: &mut LpSolution) -> bool {
+@@ -29,7 +43,7 @@
+         false
+     }
+ 
+-    pub(super) fn fallback(self, mut sol: LpSolution) -> LpSolution {
++    pub(in crate::search) fn fallback(self, mut sol: LpSolution) -> LpSolution {
+         self.apply(&mut sol);
+         sol
+     }
+@@ -73,11 +87,22 @@
+         let out = h.fallback(LpSolution {
+             iterations: 5,
+             safe_dual_bound: -4.,
+-            ..weak
++            ..weak.clone()
+         });
+         assert_eq!((out.safe_dual_bound, out.iterations), (-3., 18));
+         assert_eq!(out.status, LpStatus::IterationLimit);
+         assert_eq!(out.y, [7.]);
++        let mut optional = History::default();
++        optional.include(&out);
++        let mut rejected = out.clone();
++        rejected.safe_dual_bound = f64::INFINITY;
++        optional.include(&rejected);
++        let mut retained = optional.fallback(weak);
++        assert_eq!((retained.safe_dual_bound, retained.iterations), (-3., 49));
++        History::merge(&mut retained, s.clone(), false);
++        assert_eq!((retained.y[0], retained.iterations), (7., 52));
++        History::merge(&mut retained, s.clone(), true);
++        assert_eq!((retained.y[0], retained.iterations), (2., 55));
+         assert_eq!(out.x, [0.]);
+         let vertex = History::after(&s).fallback(LpSolution {
+             status: LpStatus::Optimal,
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -18,7 +18,7 @@
+ mod dispatch;
+ mod dual_sweep;
+ mod relaxation;
+-use relaxation::History;
++pub(super) use relaxation::History;
+ mod exchange;
+ mod flow_mir;
+ mod gate_bound;
+@@ -49,7 +49,7 @@
+ mod work;
+ use super::{
+     clauses::WatchedClauseDb,
+-    crossover::ipm_crossover_to_basis,
++    crossover,
+     cuts::{
+         filter_cuts, separate_aggregated_cmir_cuts, separate_clique_cuts, separate_cmir_cuts,
+         separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
+@@ -2693,7 +2693,17 @@
+     let cardinality_point = exchange::walk(orig_lp, deadline);
+     let gate_bound = gate_bound::bound(orig_lp, deadline);
+     let cone_bound = dual_sweep::cone_bound(orig_lp, deadline);
+-    let search_deadline = deadline.map(|d| refinement.search_deadline(d));
++    // Leave room for a bounded original-space repair after reconstruction.
++    let repair = exchange::has_recourse(orig_lp);
++    let search_deadline = deadline.map(|d| {
++        let end = refinement.search_deadline(d);
++        if repair {
++            end - (end.saturating_duration_since(Instant::now()) / 32)
++                .min(std::time::Duration::from_millis(55))
++        } else {
++            end
++        }
++    });
+     let mut result = solve_mip_with_ub(
+         orig_lp,
+         integer_obj,
+@@ -2755,6 +2765,12 @@
+         result.offer(orig_lp, x);
+     }
+     exchange::sweep(orig_lp, &mut result);
++    if repair
++        && result.status == Status::Feasible
++        && let Some((x, _)) = exchange::continuous(orig_lp, &result.x, result.primal_obj, deadline)
++    {
++        result.offer(orig_lp, x);
++    }
+     if let Some(plan) = independent {
+         if let Some((obj, x)) = plan.incumbent
+             && (obj < result.primal_obj
+@@ -3021,12 +3037,13 @@
+     }
+     if lp.num_cons <= 10_000
+         && lp.row_val.len() <= 160_000
+-        && let Some(cr) = ipm_crossover_to_basis(lp, Some(lx), Some(ux), sol, false, deadline)
+-        && cr.sol.status == LpStatus::Optimal
+-        && eval_primal(lp, &cr.sol.x).0 <= 1e-7
++        && let Some(cr) = crossover::attempt(lp, Some(lx), Some(ux), sol, false, deadline)
+     {
+-        *sol = History::after(sol).fallback(cr.sol);
+-        return;
++        let accept = cr.sol.status == LpStatus::Optimal && eval_primal(lp, &cr.sol.x).0 <= 1e-7;
++        History::merge(sol, cr.sol, accept);
++        if accept {
++            return;
++        }
+     }
+     let mut x = sol.x.clone();
+     for (j, v) in x.iter_mut().enumerate() {
+@@ -3383,6 +3400,14 @@
+         }
+     };
+ 
++    // When the continuous block dominates, the root basis also provides
++    // a cheap fixed-integer completion. Keep it alive until that trial.
++    let few_integers = !cutoff_ub.is_finite()
++        && original.is_some()
++        && lp.num_cons > 128
++        && lp.num_cons <= 4000
++        && n <= 8000
++        && lp.is_int.iter().filter(|&&b| b).count() * 16 <= n;
+     let gated_root = !cutoff_ub.is_finite() && original.is_some_and(|(p, _)| trail::all_gates(p));
+ 
+     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
+@@ -3435,6 +3460,11 @@
+         if wb.is_none()
+             && wx.is_none()
+             && cur_lp.num_cons > 1_500
++            // A sparse basis is cheaper than normal equations on thin
++            // matrices with open columns. Preserve time for dual pivots.
++            && !(cur_lp.num_cons <= 6_000 && cur_lp.row_val.len() <= 120_000
++                && cur_lp.row_val.len() <= 8 * cur_lp.num_vars
++                && cur_lp.ux.contains(&f64::INFINITY))
+             && cur_lp.num_cons <= 80_000
+             && cur_lp.num_vars <= 200_000
+             && let Some(mut ipm_sol) = solve_ipm(
+@@ -3455,8 +3485,12 @@
+                 && cur_lp.num_cons <= 10_000
+                 && cur_lp.row_val.len() <= 160_000
+                 && let Some(mut cr) =
+-                    ipm_crossover_to_basis(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
++                    crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
+             {
++                if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
++                    History::merge(&mut ipm_sol, cr.sol, false);
++                    return (ipm_sol, None, vec![], None);
++                }
+                 cr.sol = History::after(&ipm_sol).fallback(cr.sol);
+                 return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+             }
+@@ -3509,7 +3543,9 @@
+         if d <= now {
+             now
+         } else {
+-            now + if gated_root {
++            now + if few_integers {
++                d.duration_since(now) / 2
++            } else if gated_root {
+                 d.duration_since(now) * 2 / 5
+             } else if lp.num_cons > 2 * n
+                 && n >= 5000
+@@ -3583,6 +3619,14 @@
+ 
+     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+     let mut discarded_cut_lb = f64::NEG_INFINITY;
++    if !cutoff_ub.is_finite()
++        && original.is_some()
++        && root_lp.status != LpStatus::Optimal
++        && let Some(bound) =
++            gate_bound::sublevel(lp, root_lp.primal_obj, deadline, &mut total_lp_iters)
++    {
++        discarded_cut_lb = tighten_lb(bound);
++    }
+     let gap_tol = if integer_obj { 0.5 } else { 1e-7 };
+     if trace {
+         let fractional = root_lp
+@@ -3603,6 +3647,31 @@
+     } else {
+         None
+     };
++    if few_integers
++        && root_lp.status == LpStatus::Optimal
++        && let Some(basis) = root_basis.as_ref()
++    {
++        let end = deadline.map(|d| {
++            let now = Instant::now();
++            now + d.saturating_duration_since(now) / 4
++        });
++        if let Some((x, _, z)) = lp_support_polish(
++            lp,
++            &root_lx,
++            &root_ux,
++            &root_lp.x,
++            Some(basis),
++            &mut total_lp_iters,
++            end,
++        ) {
++            if trace {
++                eprintln!("mip warm support={z}");
++            }
++            support
++                .get_or_insert_with(|| MipResult::unknown(n))
++                .offer(lp, x);
++        }
++    }
+     // Substitution can merge complementary columns. Cancel in original
+     // space and verify the projection again, including symmetry cuts.
+     if !is_restart
+@@ -3690,10 +3759,14 @@
+             }
+             let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false);
+             total_lp_iters += sol.iterations as u64;
++            // The auxiliary basis is disposable even on a time limit.
++            // The rows remain valid for the original integer problem.
++            if sol.safe_dual_bound.is_finite() {
++                discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
++            }
+             if sol.status != LpStatus::Optimal {
+                 break;
+             }
+-            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(sol.safe_dual_bound));
+             if trace {
+                 eprintln!(
+                     "mip auxiliary cuts rows={} lb={discarded_cut_lb}",
+@@ -3838,6 +3911,9 @@
+                     root_deadline,
+                 );
+                 total_lp_iters += psol.iterations as u64;
++                if psol.safe_dual_bound.is_finite() {
++                    discarded_cut_lb = discarded_cut_lb.max(tighten_lb(psol.safe_dual_bound));
++                }
+                 if psol.status == LpStatus::Optimal
+                     && psol.safe_dual_bound
+                         >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
+@@ -3880,6 +3956,10 @@
+             false,
+             root_deadline,
+         );
++        total_lp_iters += psol.iterations as u64;
++        if psol.safe_dual_bound.is_finite() {
++            discarded_cut_lb = discarded_cut_lb.max(tighten_lb(psol.safe_dual_bound));
++        }
+         if psol.status == LpStatus::Optimal
+             && psol.safe_dual_bound
+                 >= root_lp.safe_dual_bound - 1e-3 * (1.0 + root_lp.safe_dual_bound.abs())
+@@ -3905,7 +3985,7 @@
+     {
+         discarded_cut_lb = discarded_cut_lb.max(tighten_lb(b));
+     }
+-    *independent_lb = discarded_cut_lb;
++    *independent_lb = discarded_cut_lb.max(root_lb);
+     let mut global_lb = root_lb;
+ 
+     let is_closed = |lb: f64, ub: f64, viol: f64| -> bool {
+@@ -4015,8 +4095,15 @@
+             let now = Instant::now();
+             now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(80))
+         });
+-        if let Some((sx, sv, sobj)) = lp_support_polish(lp, &root_lx, &root_ux, &root_lp.x, sup_dl)
+-            && sv <= 1e-7
++        if let Some((sx, sv, sobj)) = lp_support_polish(
++            lp,
++            &root_lx,
++            &root_ux,
++            &root_lp.x,
++            None,
++            &mut total_lp_iters,
++            sup_dl,
++        ) && sv <= 1e-7
+             && (best_viol > 1e-7 || sobj < best_obj - 1e-9)
+         {
+             best_x = sx;
+@@ -5784,6 +5871,8 @@
+     root_lx: &[f64],
+     root_ux: &[f64],
+     root_x: &[f64],
++    warm: Option<&BasisState>,
++    iters: &mut u64,
+     deadline: Option<Instant>,
+ ) -> Option<(Vec<f64>, f64, f64)> {
+     let n = lp.num_vars;
+@@ -5796,7 +5885,14 @@
+     let mut best: Option<(Vec<f64>, f64, Option<BasisState>)> = None;
+     let mut fix_lx = root_lx.to_vec();
+     let mut fix_ux = root_ux.to_vec();
+-    for &thresh in &[1e-6f64, 0.02, 0.15, 0.45] {
++    // Warm support repair changes integer bounds only. Avoid FBBT
++    // changing continuous bounds under a reusable dual-feasible basis.
++    let thresholds: &[f64] = if warm.is_some() {
++        &[0.02]
++    } else {
++        &[1e-6, 0.02, 0.15, 0.45]
++    };
++    for &thresh in thresholds {
+         if deadline.is_some_and(|d| Instant::now() >= d) {
+             break;
+         }
+@@ -5812,17 +5908,17 @@
+                 fix_ux[j] = rounded;
+             }
+         }
+-        if !fbbt(lp, &mut fix_lx, &mut fix_ux) {
++        if warm.is_none() && !fbbt(lp, &mut fix_lx, &mut fix_ux) {
+             continue;
+         }
+-        let warm_b = best.as_ref().and_then(|b| b.2.as_ref());
++        let warm_b = warm.or_else(|| best.as_ref().and_then(|b| b.2.as_ref()));
+         let sr = if lp.num_cons <= 128 {
+             solve_dual_simplex(
+                 lp,
+                 Some(&fix_lx),
+                 Some(&fix_ux),
+                 warm_b,
+-                4_000,
++                if warm.is_some() { 768 } else { 4000 },
+                 false,
+                 deadline,
+             )
+@@ -5833,11 +5929,12 @@
+                 Some(&fix_lx),
+                 Some(&fix_ux),
+                 warm_b,
+-                4_000,
++                if warm.is_some() { 768 } else { 4000 },
+                 false,
+                 deadline,
+             )
+         };
++        *iters += sr.as_ref().map_or(0, |r| r.sol.iterations as u64);
+         if let Some(res) = sr
+             && res.sol.status == LpStatus::Optimal
+         {
+@@ -5849,6 +5946,9 @@
+     }
+     // Warm-Started Greedy High-Cost Binary Drop (~3-8 dual pivots per binary!):
+     if let Some((mut bx, mut bo, mut b_basis)) = best {
++        if warm.is_some() {
++            return Some((bx, 0., bo));
++        }
+         let mut active_bins: Vec<(f64, usize)> = (0..n)
+             .filter(|&j| {
+                 lp.is_int[j]
+@@ -5899,6 +5999,7 @@
+                     deadline,
+                 )
+             };
++            *iters += sr.as_ref().map_or(0, |r| r.sol.iterations as u64);
+             if let Some(res) = sr
+                 && res.sol.status == LpStatus::Optimal
+             {
+--- a/src/search/simplex.rs
++++ b/src/search/simplex.rs
+@@ -84,6 +84,18 @@
+     /// Exact Farkas dual infeasibility ray `y` when `sol.status == LpStatus::Infeasible`
+     /// (satisfies `y^T A x` strictly contradicting row/variable bounds for 1-UIP conflict analysis!).
+     pub farkas_y: Option<Vec<f64>>,
++}
++
++pub(super) fn interrupted(
++    record: super::lp::DualRecord<'_>,
++    pivots: usize,
++) -> Option<SimplexResult> {
++    Some(SimplexResult {
++        sol: record.interrupted(pivots)?,
++        basis: None,
++        gmi_cuts: vec![],
++        farkas_y: None,
++    })
+ }
+ 
+ /// Solve an LP relaxation with Exact Revised Dual Simplex (supporting warm-start basis from parent B&B node!)
+@@ -175,18 +187,21 @@
+ 
+     let cost_orig = cost.clone();
+     // Helper: compute y = c_B^T B^{-1} and all non-basic reduced costs rc[j] = c_j - y^T a_j.
++    let prices = |c_vec: &[f64], basis: &[usize], b_inv: &[f64], y: &mut [f64]| {
++        y.fill(0.0);
++        for r in 0..m {
++            let cb = c_vec[basis[r]];
++            if cb != 0.0 {
++                let row = &b_inv[r * m..(r + 1) * m];
++                for c_idx in 0..m {
++                    y[c_idx] += cb * row[c_idx];
++                }
++            }
++        }
++    };
+     let recompute_duals =
+         |c_vec: &[f64], basis: &[usize], b_inv: &[f64], y: &mut [f64], rc: &mut [f64]| {
+-            y.fill(0.0);
+-            for r in 0..m {
+-                let cb = c_vec[basis[r]];
+-                if cb != 0.0 {
+-                    let row = &b_inv[r * m..(r + 1) * m];
+-                    for c_idx in 0..m {
+-                        y[c_idx] += cb * row[c_idx];
+-                    }
+-                }
+-            }
++            prices(c_vec, basis, b_inv, y);
+             for j in 0..n {
+                 let mut ya = 0.0;
+                 for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+@@ -307,7 +322,12 @@
+     let mut perturbed = false;
+     let mut farkas_y: Option<Vec<f64>> = None;
+ 
++    let mut record = super::lp::DualRecord::new(lp, lx_in, ux_in);
+     for iter in 1..=max_pivots {
++        if iter.is_multiple_of(64) {
++            prices(&cost_orig, &basis, &b_inv, &mut y);
++            record.observe(&y, None);
++        }
+         if iter & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+             lp_status = LpStatus::TimeLimit;
+             break;
+@@ -343,7 +363,7 @@
+                 perturbed = false;
+                 zero_steps = 0;
+                 if since_refac > 0 && !refactorize(lp, &basis, &mut b_inv) {
+-                    return None;
++                    return interrupted(record, pivots);
+                 }
+                 since_refac = 0;
+                 recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
+@@ -371,7 +391,7 @@
+             // Re-verify primal & dual after clean refactorization if drifted!
+             if since_refac > 0 {
+                 if !refactorize(lp, &basis, &mut b_inv) {
+-                    return None;
++                    return interrupted(record, pivots);
+                 }
+                 recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
+                 recompute_primal(&status, &b_inv, &mut rhs, &mut x_b);
+@@ -510,7 +530,7 @@
+                 since_refac = 0;
+                 continue;
+             }
+-            return None; // numerically ill-conditioned -> fall back cleanly to rPDHG
++            return interrupted(record, pivots); // numerically ill-conditioned -> fall back cleanly to rPDHG
+         }
+ 
+         // 5. Execute basis exchange & Sherman-Morrison update of B^{-1}, x_B, rc!
+@@ -605,7 +625,7 @@
+         since_refac += 1;
+         if since_refac >= 64 {
+             if !refactorize(lp, &basis, &mut b_inv) {
+-                return None;
++                return interrupted(record, pivots);
+             }
+             recompute_duals(&cost, &basis, &b_inv, &mut y, &mut rc);
+             recompute_primal(&status, &b_inv, &mut rhs, &mut x_b);
+@@ -649,6 +669,8 @@
+         gmi_cuts = extract_gmi_cuts(lp, &basis, &status, &b_inv, &x_b, &lo, &hi, 12);
+     }
+ 
++    let optimal = lp_status == LpStatus::Optimal;
++    let residual = if optimal { 0. } else { f64::INFINITY };
+     Some(SimplexResult {
+         sol: LpSolution {
+             status: lp_status,
+@@ -656,12 +678,12 @@
+             y,
+             primal_obj,
+             dual_obj: safe_dual,
+-            safe_dual_bound: safe_dual,
+-            primal_res: 0.0,
+-            dual_res: 0.0,
++            safe_dual_bound: record.retain(safe_dual),
++            primal_res: residual,
++            dual_res: residual,
+             iterations: pivots,
+         },
+-        basis: Some(BasisState { basis, status }),
++        basis: optimal.then_some(BasisState { basis, status }),
+         gmi_cuts,
+         farkas_y,
+     })
+--- a/src/search/sparse_simplex.rs
++++ b/src/search/sparse_simplex.rs
+@@ -7,7 +7,7 @@
+ use super::{
+     lp::{LinearProgram, LinearRow, LpSolution, LpStatus},
+     presolve::Equilibration,
+-    simplex::{BasisState, SimplexResult, VarStatus},
++    simplex::{BasisState, SimplexResult, VarStatus, interrupted},
+ };
+ use std::time::Instant;
+ 
+@@ -1406,7 +1406,22 @@
+         };
+     rebuild_infeas(&basis, &x_b, &mut infeas_list, &mut in_infeas);
+ 
++    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
++    // Long chains of updates to a scaled basis with artificial bounds
++    // amplify pivot errors. Limit growth before the next fresh factor.
++    let update_limit = if eq_ref.is_some() && (art_lo.contains(&true) || art_hi.contains(&true)) {
++        128
++    } else {
++        300
++    };
+     for iter in 1..=max_pivots {
++        if iter.is_multiple_of(64) {
++            for (dst, &j) in c_b.iter_mut().zip(&basis) {
++                *dst = cost_orig[j];
++            }
++            lu.btran(&c_b, &mut work, &mut y);
++            record.observe(&y, eq_ref.map(|eq| eq.row_scale.as_slice()));
++        }
+         if iter & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+             lp_status = LpStatus::TimeLimit;
+             break;
+@@ -1555,7 +1570,10 @@
+                 perturbed = false;
+                 zero_steps = 0;
+                 if lu.has_updates() {
+-                    lu = SparseBasis::factorize(lp, &basis)?;
++                    let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                        return interrupted(record, pivots);
++                    };
++                    lu = next;
+                 }
+                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
+                 let mut flipped = false;
+@@ -1582,7 +1600,10 @@
+                 }
+             }
+             if lu.has_updates() {
+-                lu = SparseBasis::factorize(lp, &basis)?;
++                let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                    return interrupted(record, pivots);
++                };
++                lu = next;
+                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
+                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+                 dse_w.fill(1.0);
+@@ -1807,7 +1828,10 @@
+ 
+         if infeasible || enter_j == usize::MAX {
+             if lu.has_updates() {
+-                lu = SparseBasis::factorize(lp, &basis)?;
++                let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                    return interrupted(record, pivots);
++                };
++                lu = next;
+                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
+                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+                 dse_w.fill(1.0);
+@@ -1849,14 +1873,17 @@
+                 piv_col[r] = 0.0;
+             }
+             if lu.has_updates() {
+-                lu = SparseBasis::factorize(lp, &basis)?;
++                let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                    return interrupted(record, pivots);
++                };
++                lu = next;
+                 recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
+                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+                 dse_w.fill(1.0);
+                 rebuild_infeas(&basis, &x_b, &mut infeas_list, &mut in_infeas);
+                 continue;
+             }
+-            return None;
++            return interrupted(record, pivots);
+         }
+ 
+         // Exact Forrest–Goldfarb Dual Steepest-Edge FTRAN `tau = B^{-1} rho` (only O(flops)!).
+@@ -1973,9 +2000,12 @@
+         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
+         pivots += 1;
+ 
+-        // Refactorize cleanly only on numerical trigger, 300 FT pivots, or excessive fill!
+-        if !ft_ok || lu.row_etas.len() >= 300 || lu.row_eta_nnz > 16 * m.max(64) {
+-            lu = SparseBasis::factorize(lp, &basis)?;
++        // Refactorize cleanly on numerical trouble, a full update chain or excessive fill.
++        if !ft_ok || lu.row_etas.len() >= update_limit || lu.row_eta_nnz > 16 * m.max(64) {
++            let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                return interrupted(record, pivots);
++            };
++            lu = next;
+             recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
+             recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+             dse_w.fill(1.0);
+@@ -1993,7 +2023,7 @@
+                 VarStatus::FreeZero => 0.0,
+             };
+             if (art_lo[j] && xj <= -0.9 * art_bound) || (art_hi[j] && xj >= 0.9 * art_bound) {
+-                return None; // artificial bound active -> fall back cleanly to rPDHG!
++                return interrupted(record, pivots); // artificial bound active -> fall back cleanly to rPDHG!
+             }
+         }
+     }
+@@ -2072,6 +2102,8 @@
+         }
+     });
+ 
++    let optimal = lp_status == LpStatus::Optimal;
++    let residual = if optimal { 0. } else { f64::INFINITY };
+     Some(SimplexResult {
+         sol: LpSolution {
+             status: lp_status,
+@@ -2079,12 +2111,12 @@
+             y: y_orig,
+             primal_obj,
+             dual_obj: safe_dual,
+-            safe_dual_bound: safe_dual,
+-            primal_res: 0.0,
+-            dual_res: 0.0,
++            safe_dual_bound: record.retain(safe_dual),
++            primal_res: residual,
++            dual_res: residual,
+             iterations: pivots,
+         },
+-        basis: Some(BasisState { basis, status }),
++        basis: optimal.then_some(BasisState { basis, status }),
+         gmi_cuts,
+         farkas_y,
+     })
+@@ -2429,8 +2461,10 @@
+     let mut farkas_scaled: Option<Vec<f64>> = None;
+     let mut phase1 = true;
+ 
++    let mut record = super::lp::DualRecord::new(orig_lp, lx_orig, ux_orig);
+     while pivots < max_pivots {
+         if pivots & 63 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
++            lp_status = LpStatus::TimeLimit;
+             break;
+         }
+         let mut max_pinf = 0.0f64;
+@@ -2452,6 +2486,9 @@
+             phase1, &x_b, &basis, &status, &lu, &mut c_b, &mut work, &mut y, &mut rc, 1e-7,
+         );
+ 
++        if pivots.is_multiple_of(64) && !phase1 {
++            record.observe(&y, eq_opt.as_ref().map(|eq| eq.row_scale.as_slice()));
++        }
+         // 1. Devex Steepest-Edge Entering Variable Selection!
+         let mut enter_j = usize::MAX;
+         let mut enter_dir = 0.0f64; // +1 = increase from AtLo/Free, -1 = decrease from AtHi/Free
+@@ -2485,7 +2522,10 @@
+ 
+         if enter_j == usize::MAX {
+             if lu.has_updates() {
+-                lu = SparseBasis::factorize(lp, &basis)?;
++                let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                    return interrupted(record, pivots);
++                };
++                lu = next;
+                 recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+                 expand_tol = 5e-7;
+                 let mut check_pinf = 0.0f64;
+@@ -2603,7 +2643,7 @@
+             for &r in &nz_piv {
+                 piv_col[r] = 0.0;
+             }
+-            return None; // unbounded in primal -> let dual/IPM/rPDHG handle cleanly!
++            return interrupted(record, pivots); // unbounded in primal -> let dual/IPM/rPDHG handle cleanly!
+         }
+ 
+         // Case A: Bound-flip (enter variable moves from AtLo -> AtHi or AtHi -> AtLo, basis unchanged!)
+@@ -2656,15 +2696,15 @@
+         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
+         pivots += 1;
+         if !ft_ok || lu.row_etas.len() >= 300 || lu.row_eta_nnz > 16 * m.max(64) {
+-            lu = SparseBasis::factorize(lp, &basis)?;
++            let Some(next) = SparseBasis::factorize(lp, &basis) else {
++                return interrupted(record, pivots);
++            };
++            lu = next;
+             recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
+             expand_tol = 5e-7;
+         }
+     }
+ 
+-    if !matches!(lp_status, LpStatus::Optimal | LpStatus::Infeasible) {
+-        return None;
+-    }
+     compute_rc(
+         false, &x_b, &basis, &status, &lu, &mut c_b, &mut work, &mut y, &mut rc, 1e-7,
+     );
+@@ -2717,6 +2757,8 @@
+         }
+     });
+ 
++    let optimal = lp_status == LpStatus::Optimal;
++    let residual = if optimal { 0. } else { f64::INFINITY };
+     Some(SimplexResult {
+         sol: LpSolution {
+             status: lp_status,
+@@ -2724,12 +2766,12 @@
+             y: y_orig,
+             primal_obj,
+             dual_obj: safe_dual,
+-            safe_dual_bound: safe_dual,
+-            primal_res: 0.0,
+-            dual_res: 0.0,
++            safe_dual_bound: record.retain(safe_dual),
++            primal_res: residual,
++            dual_res: residual,
+             iterations: pivots,
+         },
+-        basis: Some(BasisState { basis, status }),
++        basis: optimal.then_some(BasisState { basis, status }),
+         gmi_cuts,
+         farkas_y,
+     })

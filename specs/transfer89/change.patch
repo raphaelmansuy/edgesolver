@@ -1,0 +1,400 @@
+--- a/src/search/mip.rs
++++ b/src/search/mip.rs
+@@ -21,6 +21,7 @@
+ use relaxation::History;
+ mod exchange;
+ mod flow_mir;
++mod gate_bound;
+ mod groups;
+ mod incidence;
+ mod inventory;
+@@ -37,6 +38,7 @@
+ mod parity;
+ mod periodic;
+ mod polar;
++mod prerequisites;
+ mod recourse;
+ mod repeated_weights;
+ mod runs;
+@@ -44,6 +46,7 @@
+ mod swaps;
+ mod terminal_tree;
+ mod trail;
++mod work;
+ use super::{
+     clauses::WatchedClauseDb,
+     crossover::ipm_crossover_to_basis,
+@@ -2686,7 +2689,9 @@
+         Refinement::Pricing(_) => activation::Pricing::reserve(max_nodes),
+         _ => 0,
+     };
++    let packed = prerequisites::construct(orig_lp, deadline);
+     let cardinality_point = exchange::walk(orig_lp, deadline);
++    let gate_bound = gate_bound::bound(orig_lp, deadline);
+     let cone_bound = dual_sweep::cone_bound(orig_lp, deadline);
+     let search_deadline = deadline.map(|d| refinement.search_deadline(d));
+     let mut result = solve_mip_with_ub(
+@@ -2727,6 +2732,7 @@
+     for lb in packing_bound
+         .into_iter()
+         .chain(cone_bound)
++        .chain(gate_bound)
+         .chain(conflict_bound)
+         .chain(service_bound)
+     {
+@@ -2745,7 +2751,7 @@
+         result.retain_bound(lb);
+     }
+     result.nodes += spent_before_tree;
+-    if let Some(x) = cardinality_point {
++    for x in cardinality_point.into_iter().chain(packed) {
+         result.offer(orig_lp, x);
+     }
+     exchange::sweep(orig_lp, &mut result);
+@@ -3492,7 +3498,12 @@
+     };
+ 
+     // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
+-    let root_lp_iters = if n <= 500 { 8_000 } else { 20_000 };
++    let work = work::Plan::new(lp);
++    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
++    if trace {
++        eprintln!("mip root work={work:?}");
++    }
++    let root_lp_iters = work.root_iterations;
+     let root_deadline = deadline.map(|d| {
+         let now = Instant::now();
+         if d <= now {
+@@ -3573,7 +3584,6 @@
+     let mut root_lb = tighten_lb(root_lp.safe_dual_bound);
+     let mut discarded_cut_lb = f64::NEG_INFINITY;
+     let gap_tol = if integer_obj { 0.5 } else { 1e-7 };
+-    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
+     if trace {
+         let fractional = root_lp
+             .x
+@@ -3603,7 +3613,8 @@
+     {
+         let reduced: Vec<_> = pre.new_to_orig.iter().map(|&j| x[j]).collect();
+         if eval_primal(lp, &reduced).0 <= 1e-7 {
+-            let incumbent = support.get_or_insert_with(|| MipResult::unknown(n));
++            // Keep the refit private so it cannot redirect root fixing or restarts.
++            let incumbent = kernel.get_or_insert_with(|| MipResult::unknown(n));
+             incumbent.offer(lp, reduced);
+             if let Some(y) = trail::refit(lp, &incumbent.x, deadline, &mut total_lp_iters) {
+                 incumbent.offer(lp, y);
+@@ -3961,7 +3972,7 @@
+                 })
+                 .collect(),
+         );
+-        let fj_steps = if n <= 1_000 { 2_500 } else { 15_000 };
++        let fj_steps = work.jumps;
+         let fj_cap = if n <= 1_000 {
+             std::time::Duration::from_millis(35)
+         } else {
+@@ -3978,6 +3989,9 @@
+         feasibility_jump(lp, &seeds, seed, fj_steps, fj_deadline)
+     };
+ 
++    if trace {
++        eprintln!("mip primal jumps={fj_moves} incumbent={best_obj} violation={best_viol}");
++    }
+     if let Some(candidate) = support
+         && (best_viol > 1e-7 || candidate.primal_obj < best_obj)
+     {
+--- a/src/search/mip/dual_sweep.rs
++++ b/src/search/mip/dual_sweep.rs
+@@ -50,7 +50,7 @@
+     }
+     let mut events = vec![];
+     let mut best = f64::NEG_INFINITY;
+-    for sweep in 0..5 {
++    for sweep in 0..super::work::Plan::new(lp).sweeps {
+         for t in 0..lp.num_cons {
+             if (t % 256 == 0 || lp.num_vars >= 16 * lp.num_cons)
+                 && end.is_some_and(|d| Instant::now() >= d)
+@@ -100,6 +100,9 @@
+             break;
+         }
+         best = value;
++        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++            eprintln!("mip dual sweep={} bound={best}", sweep + 1);
++        }
+     }
+     best
+ }
+--- a/src/search/mip/exchange.rs
++++ b/src/search/mip/exchange.rs
+@@ -27,7 +27,7 @@
+             chosen: Vec::new(),
+             best: Vec::new(),
+             gain: 0.,
+-            fuel: 120_000,
++            fuel: super::work::Plan::new(lp).exchange,
+             deadline,
+         };
+         lp.mul_a(start, &mut state.activity);
+@@ -219,6 +219,12 @@
+             break;
+         }
+     }
++    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++        eprintln!(
++            "mip exchange eager={eager} visits={}",
++            super::work::Plan::new(lp).exchange - state.fuel
++        );
++    }
+     if !changed {
+         return None;
+     }
+--- a/src/search/mip/oracles.rs
++++ b/src/search/mip/oracles.rs
+@@ -2446,3 +2446,126 @@
+     p.c[0] = -2.;
+     assert!(exchange::walk(&p, None).is_none());
+ }
++
++#[test]
++fn conditional_gate_bounds_cover_every_continuous_vertex() {
++    // Disjoint rays v,w. For each binary choice the feasible set is a
++    // segment, so testing both endpoints gives the exact optimum.
++    for b in 0..3 {
++        let v = (b + 1) % 3;
++        let w = (b + 2) % 3;
++        for cap in 1..=5 {
++            for a in [-7., 0., 4.] {
++                for d in [-9., 0., 5.] {
++                    let mut costs = vec![0.; 4];
++                    costs[v] = a;
++                    costs[w] = d;
++                    costs[3] = -0.25;
++                    let mut hi = vec![INF; 4];
++                    hi[b] = 1.;
++                    hi[3] = 2.;
++                    let mut integer = vec![false; 4];
++                    integer[b] = true;
++                    let r = cap as f64;
++                    let p = LinearProgram::from_triplets(
++                        4,
++                        3,
++                        1.5,
++                        costs,
++                        vec![0.; 4],
++                        hi,
++                        vec![-INF, -INF, -2. * r],
++                        vec![0., 24., r],
++                        integer,
++                        vec![],
++                        vec![
++                            (0, v, 2.),
++                            (0, b, -16.),
++                            (1, w, 3.),
++                            (1, b, 24.),
++                            (2, v, 1.),
++                            (2, w, -1.),
++                        ],
++                    );
++                    let exact = 1. + (a * r).min(d * (2. * r).min(8.)).min(0.);
++                    let z = gate_bound::bound(&p, None).unwrap();
++                    assert!(z <= exact && exact - z < 1e-10);
++                    assert_eq!(gate_bound::bound(&p, Some(Instant::now())), None);
++                    let mut relaxed = p.clone();
++                    relaxed.is_int[b] = false;
++                    assert_eq!(gate_bound::bound(&relaxed, None), None);
++                }
++            }
++        }
++    }
++}
++
++#[test]
++fn implication_packing_rolls_back_conflicts_and_cycles() {
++    // The most profitable item requires two incompatible resources.
++    // Rejecting it must undo both the closure and its capacity debits.
++    for shift in 0..6 {
++        let id = |j: usize| (j + shift) % 6;
++        let mut c = vec![0.; 6];
++        for (j, z) in [-10., -4., 0., 0., 1., -2.].into_iter().enumerate() {
++            c[id(j)] = z;
++        }
++        let mut entries = vec![
++            (0, id(2), 2.),
++            (0, id(3), 2.),
++            (1, id(0), 1.),
++            (1, id(1), 1.),
++        ];
++        for (i, (u, v)) in [(0, 2), (0, 3), (1, 4), (4, 2), (2, 4), (5, 3)]
++            .into_iter()
++            .enumerate()
++        {
++            entries.extend([(i + 2, id(u), 1.), (i + 2, id(v), -1.)]);
++        }
++        let p = LinearProgram::from_triplets(
++            6,
++            8,
++            0.,
++            c,
++            vec![0.; 6],
++            vec![1.; 6],
++            vec![-INF; 8],
++            vec![2., 1., 0., 0., 0., 0., 0., 0.],
++            vec![true; 6],
++            vec![],
++            entries,
++        );
++        let x = prerequisites::construct(&p, None).unwrap();
++        assert_eq!(eval_primal(&p, &x), (0., -3.));
++        assert_eq!(prerequisites::construct(&p, None), Some(x));
++        assert_eq!(prerequisites::construct(&p, Some(Instant::now())), None);
++    }
++}
++
++#[test]
++fn closure_fuel_exhaustion_never_returns_a_partial_bundle() {
++    // All starts eventually collide with the last implication. Repeated
++    // walks of the suffix consume the linear work quota before the end.
++    let n = 128;
++    let mut entries = vec![(0, n - 1, 1.)];
++    for i in 1..n {
++        entries.extend([(i, i - 1, 1.), (i, i, -1.)]);
++    }
++    let p = LinearProgram::from_triplets(
++        n,
++        n,
++        0.,
++        vec![-1.; n],
++        vec![0.; n],
++        vec![1.; n],
++        vec![-INF; n],
++        vec![0.; n],
++        vec![true; n],
++        vec![],
++        entries,
++    );
++    let plan = work::Plan::new(&p);
++    assert!(plan.closure_edges < n * n / 2);
++    assert_eq!(prerequisites::construct(&p, None), Some(vec![0.; n]));
++    assert_eq!(plan, work::Plan::new(&p));
++}
+--- a/src/search/mip/trail.rs
++++ b/src/search/mip/trail.rs
+@@ -357,7 +357,7 @@
+     best
+ }
+ 
+-fn gate(p: &LinearProgram, j: usize) -> Option<(usize, usize)> {
++pub(super) fn gate(p: &LinearProgram, j: usize) -> Option<(usize, usize)> {
+     if p.lx[j] != 0. || p.ux[j] != 1. || p.col_ptr[j + 1] - p.col_ptr[j] != 2 {
+         return None;
+     }
+--- a/src/search/mip/construction/penalty.rs
++++ b/src/search/mip/construction/penalty.rs
+@@ -4,6 +4,7 @@
+ //! projection has lower endpoint -p in both cases. All dual prices
+ //! are evaluated on the original matrix, including ignored rows.
+ use super::super::eval_primal;
++use super::super::work::Plan;
+ use super::{Instant, LinearProgram, Proposal, Rng, row, valid};
+ 
+ struct Limit {
+@@ -374,7 +375,11 @@
+         }
+         let mut bound = f64::NEG_INFINITY;
+         let mut iters = 0;
+-        for t in 1..=EPOCH * 384 {
++        let epochs = Plan::new(lp).price_epochs as u64;
++        // Freeze guidance at a fixed prefix. Further pricing only strengthens
++        // the certificate and cannot reshuffle the primal trajectory.
++        let mut guide = None;
++        for t in 1..=EPOCH * epochs {
+             if t % 16 == 1 && Instant::now() >= end {
+                 break;
+             }
+@@ -399,6 +404,9 @@
+                 continue;
+             }
+             bound = bound.max(lp.safe_dual_bound_raw(&prices, &lp.lx, &lp.ux));
++            if t == EPOCH * epochs.min(16) {
++                guide = Some(avg.clone());
++            }
+             if t == 4 * EPOCH {
+                 for v in &mut step {
+                     *v *= scale / self.scale;
+@@ -423,7 +431,7 @@
+                 factor[i] = scale / (act[i].max(r.unit) * r.unit);
+             }
+         }
+-        (bound, avg, iters)
++        (bound, guide.unwrap_or(avg), iters)
+     }
+ 
+     fn toggle(&self, lp: &LinearProgram, act: &mut [f64], j: usize, d: f64) -> f64 {
+@@ -456,16 +464,29 @@
+             .collect();
+ 
+         let now = Instant::now();
+-        let mut seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
+-        for attempt in 0..1000 {
++        let seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
++        let trace = std::env::var_os("EDGESOLVER_TRACE_MIP").is_some();
++        for attempt in 0..Plan::new(lp).repairs {
+             if Instant::now() >= end {
+                 break;
+             }
+             x.fill(0.);
+             act.fill(0.);
+-            if let Some(start) = seed.take() {
++            // A common random threshold preserves the order of the averaged
++            // relaxation. Use it for periodic restarts, then repair uncovered
++            // rows. Keep the projected start when one is available.
++            let start = if attempt == 0
++                && let Some(v) = seed.as_ref()
++            {
++                Some((v.as_slice(), 0.5))
++            } else if attempt % 8 == 0 && guide.iter().any(|&v| v > 0.) {
++                Some((guide, 0.25 + 0.5 * rng.unit()))
++            } else {
++                None
++            };
++            if let Some((start, cutoff)) = start {
+                 for &j in &self.cols {
+-                    if start[j] <= 0.5 {
++                    if start[j] <= cutoff {
+                         continue;
+                     }
+                     x[j] = 1.;
+@@ -517,7 +538,7 @@
+                 }
+             }
+             repair.improve(&mut x, &mut act, 1);
+-            if attempt == 0 {
++            if attempt % 64 == 0 {
+                 repair.improve(&mut x, &mut act, 2)
+             }
+             for &i in &self.rows {
+@@ -526,6 +547,9 @@
+             }
+             let (v, obj) = eval_primal(lp, &x);
+             if v <= 1e-7 && obj < best {
++                if trace {
++                    eprintln!("mip cover attempt={} obj={obj}", attempt + 1);
++                }
+                 best = obj;
+                 point = Some(x.clone())
+             }
+@@ -538,8 +562,14 @@
+     let model = Cover::read(lp)?;
+     let now = Instant::now();
+     let span = end.saturating_duration_since(now);
+-    let pricing = (span / 4).max(span.saturating_sub(std::time::Duration::from_secs(3)));
++    let pricing = (span * 2 / 5).max(span.saturating_sub(std::time::Duration::from_secs(3)));
+     let (bound, guide, iters) = model.price(lp, now + pricing);
++    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
++        eprintln!(
++            "mip cover price iters={iters} bound={bound} plan={:?}",
++            Plan::new(lp)
++        );
++    }
+     let point = model.plan(lp, end, &guide, rng);
+     Some(Proposal {
+         point,

@@ -1,0 +1,29 @@
+2 all base mean clipped primal dual 0.483852 0.376332
+2 all edge mean clipped primal dual 0.48925 0.354389
+2 without nw04 base mean clipped primal dual 0.477479 0.371784
+2 without nw04 edge mean clipped primal dual 0.49529 0.358764
+2 without nw04 and protein base mean clipped primal dual 0.470948 0.365144
+2 without nw04 and protein edge mean clipped primal dual 0.488981 0.362256
+10 all base mean clipped primal dual 0.850818 0.487863
+10 all edge mean clipped primal dual 0.815012 0.488267
+10 without nw04 base mean clipped primal dual 0.842042 0.493299
+10 without nw04 edge mean clipped primal dual 0.862954 0.516988
+10 without nw04 and protein base mean clipped primal dual 0.83217 0.467698
+10 without nw04 and protein edge mean clipped primal dual 0.854388 0.544335
+generated base median seconds 0.28795899999999996
+generated edge median seconds 0.0145235
+sweep fast0507 4.06
+sweep nw04 3.87
+sweep rail507 1.06
+sweep proteindesign121hz512p9 5.23
+sweep eilA101-2 1.85
+repeat cost266-UUE dual median 21518517.801460877 21531760.234352946
+repeat momentum1 dual median 66223.97014300678 67697.27735366994
+repeat nursesched-sprint02 primal median 101.0 98.0
+repeat nursesched-sprint02 dual median 40.0 41.0
+repeat rococoB10-011000 dual median 3825.5 3522.0
+repeat roi2alpha3n4 primal counts 2 1
+repeat roi2alpha3n4 primal median -12.858380454999999 -8.925822453
+repeat roi2alpha3n4 dual median -91.86141611814651 -94.68911969633324
+long opm2-z10-s4 dual median -47001.5 -46989.0
+long rail507 dual median 153.40762861147232 169.64626862928515

@@ -77,10 +77,10 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
 
     let mut obj_rhs = 0.0;
     let mut obj_row: Option<String> = None;
-    let mut row_map: HashMap<String, usize> = HashMap::new();
+    let mut row_map: HashMap<&str, usize> = HashMap::new();
     let mut row_kind: Vec<RowKind> = Vec::new();
 
-    let mut col_map: HashMap<String, usize> = HashMap::new();
+    let mut col_map: HashMap<&str, usize> = HashMap::new();
     let mut col_names: Vec<String> = Vec::new();
     let mut col_int: Vec<bool> = Vec::new();
     let mut col_obj: Vec<f64> = Vec::new();
@@ -98,6 +98,11 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
     let mut bound_set: Vec<bool> = Vec::new();
 
     let mut in_int_block = false;
+    // Borrow symbol keys from the source. Reuse card storage across records,
+    // allowing long free-format cards as well as conventional two-pair ones.
+    let mut tokens = Vec::with_capacity(5);
+    let mut last_column: Option<(&str, usize)> = None;
+    let ascii = src.is_ascii() && !src.as_bytes().contains(&0x0b);
 
     for (line_no, raw) in src.lines().enumerate() {
         let line = raw.trim_end_matches('\r');
@@ -154,7 +159,12 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
             continue;
         }
 
-        let tokens: Vec<&str> = line.split_whitespace().collect();
+        tokens.clear();
+        if ascii {
+            tokens.extend(line.split_ascii_whitespace());
+        } else {
+            tokens.extend(line.split_whitespace());
+        }
         if tokens.is_empty() {
             continue;
         }
@@ -182,7 +192,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     }
                 } else {
                     let id = row_kind.len();
-                    row_map.insert(tokens[1].to_string(), id);
+                    row_map.insert(tokens[1], id);
                     row_kind.push(kind);
                 }
             }
@@ -199,19 +209,20 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     return Err(format!("MPS line {}: invalid COLUMNS entry", line_no + 1));
                 }
                 let col_name = tokens[0];
-                let j = if let Some(&id) = col_map.get(col_name) {
-                    if in_int_block {
-                        col_int[id] = true;
-                    }
+                let j = if let Some((_, id)) = last_column.filter(|&(key, _)| key == col_name) {
+                    id
+                } else if let Some(&id) = col_map.get(col_name) {
                     id
                 } else {
                     let id = col_names.len();
-                    col_map.insert(col_name.to_string(), id);
+                    col_map.insert(col_name, id);
                     col_names.push(col_name.to_string());
-                    col_int.push(in_int_block);
+                    col_int.push(false);
                     col_obj.push(0.0);
                     id
                 };
+                last_column = Some((col_name, j));
+                col_int[j] |= in_int_block;
                 let mut k = 1;
                 while k + 1 < tokens.len() {
                     let rname = tokens[k];
@@ -313,6 +324,17 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                 let (set, col) = match (valued, &tokens[1..]) {
                     (true, [col, _]) | (false, [col]) => ("", *col),
                     (true, [set, col, _]) | (false, [set, col]) => (*set, *col),
+                    // Some fixed-field writers pad bound cards with a
+                    // numeric field. Accept only unambiguous canonical
+                    // placeholders, preserving the short named-set form.
+                    (false, [set, col, v])
+                        if matches!(
+                            (btype, v.parse::<f64>()),
+                            ("FR" | "PL" | "MI", Ok(0.)) | ("BV", Ok(1.))
+                        ) =>
+                    {
+                        (*set, *col)
+                    }
                     _ => return Err(format!("MPS line {}: invalid {btype} bound", line_no + 1)),
                 };
                 if bound_name.get_or_insert_with(|| set.to_owned()) != set {
@@ -493,6 +515,33 @@ pub fn format_result(parsed: &ParsedMps, res: crate::mip::MipResult) -> MpsSolut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_bound_cards_preserve_domains() {
+        let src = "NAME TEST\nROWS\n N OBJ\n L R\nCOLUMNS\n X R 1\n Y R 1\nRHS\n B R 2\nBOUNDS\n FR B X .000000\n BV B Y 1.000000\nENDATA\n";
+        let lp = parse(src).unwrap().lp;
+        assert_eq!(lp.lx, [f64::NEG_INFINITY, 0.]);
+        assert_eq!(lp.ux, [f64::INFINITY, 1.]);
+        assert_eq!(lp.is_int, [false, true]);
+        for bad in ["NaN", "2", "bad"] {
+            assert!(parse(&src.replace("1.000000", bad)).is_err());
+        }
+        assert!(parse(&src.replace("X .000000", "X 1")).is_err());
+    }
+
+    #[test]
+    fn repeated_columns_respect_markers_and_long_cards() {
+        let src = "NAME A\nROWS\n N O\n E A\n G B\nCOLUMNS\n x O 2 B 1 A 3\n m 'MARKER' 'INTORG'\n x A 2\n e 'MARKER' 'INTEND'\n y B -1\n x O -1\nRHS\n r A 5 B 0\nENDATA";
+        for space in [" ", "\t", "\u{b}", "\u{2003}"] {
+            let lp = parse(&src.replace("x O", &format!("x{space}O")))
+                .unwrap()
+                .lp;
+            assert_eq!(lp.var_names, ["x", "y"]);
+            assert_eq!(lp.is_int, [true, false]);
+            assert_eq!(lp.row_val, [5., 1., -1.]);
+            assert_eq!(lp.c, [1., 0.]);
+        }
+    }
 
     #[test]
     fn parses_and_solves_standard_mps_milp() {

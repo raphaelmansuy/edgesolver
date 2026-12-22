@@ -1,0 +1,8 @@
+mip root bound=3483 fractional=411 iterations=1215
+mip trail incumbent=59549
+mip root bound=5 fractional=12 iterations=42
+mip cut round=0 rows=6 nnz=30 old=5 new=6 accepted=true elapsed_us=4390
+mip cut round=1 rows=7 nnz=35 old=6 new=6 accepted=true elapsed_us=4280
+mip cut round=2 rows=11 nnz=79 old=6 new=7 accepted=true elapsed_us=4252
+mip cut round=3 rows=10 nnz=51 old=7 new=12 accepted=true elapsed_us=6501
+mip cut round=4 rows=19 nnz=597 old=12 new=13 accepted=true elapsed_us=4912

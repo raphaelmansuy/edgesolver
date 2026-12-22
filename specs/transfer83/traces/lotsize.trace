@@ -1,0 +1,9 @@
+mip root bound=348385.34655063594 fractional=500 iterations=44
+mip cut round=0 rows=64 nnz=239 old=348385.34655063594 new=372349.1462834568 accepted=true elapsed_us=7754
+mip cut round=1 rows=64 nnz=199 old=372349.1462834568 new=379185.2550897847 accepted=true elapsed_us=9148
+mip cut round=2 rows=64 nnz=194 old=379185.2550897847 new=388576.5653026499 accepted=true elapsed_us=9768
+mip cut round=3 rows=64 nnz=191 old=388576.5653026499 new=407607.5870748943 accepted=true elapsed_us=10646
+mip cut round=4 rows=64 nnz=192 old=407607.5870748943 new=431303.331800715 accepted=true elapsed_us=10079
+mip cut round=5 rows=64 nnz=194 old=431303.331800715 new=460595.9619196982 accepted=true elapsed_us=11554
+mip cut round=6 rows=36 nnz=108 old=460595.9619196982 new=479271.99671333603 accepted=true elapsed_us=10777
+mip root bound=-0 fractional=43 iterations=67

@@ -1,0 +1,8 @@
+istanbul-no-cutoff above catalog 204.08170701 best bound 204.08174924144348 checked incumbent 204.08174924146223
+973 calls across 87 models
+nw04 2 witnesses
+cost 16862 checked columns 87482 integer price floor 16310666664 scale 1000000 states 24859
+no exact cover of cost at most 16861
+k1mushroom 1 witnesses
+splice1k1 1 witnesses
+hypothyroid-k1 1 witnesses

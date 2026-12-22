@@ -1,0 +1,17 @@
+runs.csv new 24 pairs
+primal {'tie': 13, 'loss': 2, 'both missing': 7, 'only parent': 2}
+loss bmoipr2 0 9001099522.9784 18028877298.644604
+loss bmoipr2 1 18895857816.981003 19770120198.880802
+loss nursesched-sprint-hidden09 1 1198.0 missing
+loss nursesched-sprint-hidden09 2 1264.0 missing
+parent on time 9 error 0.75
+current on time 9 error 0.75
+dual {'tie': 20, 'loss': 1, 'win': 3}
+loss nursesched-sprint-hidden09 0 183.0 179.0
+parent on time 12 error 0.504311
+current on time 12 error 0.504279
+runs.csv development 18 pairs
+primal {'tie': 4, 'both missing': 3, 'win': 11}
+dual {'loss': 2, 'win': 14, 'tie': 2}
+loss rentacar 0 29767148.401294667 29724437.0469551
+loss dg012142 0 523488.9367681692 511604.2047907702

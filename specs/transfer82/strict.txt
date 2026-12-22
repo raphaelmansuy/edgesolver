@@ -1,0 +1,8 @@
+mcsched [('base', ['Unknown', '472489.0', 'Unknown']), ('edge', ['236665.0', '239620.0', '238629.0'])]
+decomp2 [('base', ['-67.0', '-69.0', '-66.0']), ('edge', ['-160.0', '-160.0', '-160.0'])]
+nursesched-sprint02 [('base', ['Unknown', 'Unknown', 'Unknown']), ('edge', ['97.0', '98.0', '136.0'])]
+uccase9 [('base', ['Unknown', 'Unknown', 'Unknown']), ('edge', ['28571.344792529995', '28571.344792529995', '28571.344792529995'])]
+rococoB10-011000 [('base', ['Unknown', 'Unknown', 'Unknown']), ('edge', ['59549.0', '51758.0', '59549.0'])]
+traininstance2 [('base', ['Unknown', 'Unknown', 'Unknown']), ('edge', ['81520.0', '81520.0', '81520.0'])]
+sing44 [('base', ['Unknown', 'timeout', 'timeout']), ('edge', ['352516842.4578159', 'Unknown', 'Unknown'])]
+23 strict deadline points

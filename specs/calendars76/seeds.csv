@@ -1,0 +1,33 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail,build,tag
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,2,edge,Feasible,2.154246,49.0,-0.0,0.0,2,rpdhg-mip,base,base
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,2,edge,Feasible,2.152284,1.0,-0.0,0.0,2,rpdhg-mip,edge,edge
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,2,highs,Time limit reached,2.012925,4592.0,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,2,scip,timelimit,2.450003,,,,0,,scip,scip
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,10,edge,Feasible,10.120682,49.0,-0.0,0.0,9,rpdhg-mip,base,base
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,10,edge,Feasible,10.137478,1.0,-0.0,0.0,10,rpdhg-mip,edge,edge
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,10,highs,Time limit reached,10.134887,4592.0,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,1,10,scip,timelimit,10.001046,,0.0,,1,,scip,scip
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,2,edge,Feasible,2.053398,528.0,2.0,0.0,7,rpdhg-mip,base,base
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,2,edge,Feasible,2.061035,109.0,45.0,0.0,2,rpdhg-mip,edge,edge
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,2,highs,Time limit reached,2.004686,252.0,7.000000000000001,0.0,0,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,2,scip,timelimit,2.025705,,0.0,,1,,scip,scip
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,10,edge,Feasible,10.054985,528.0,2.0,0.0,131,rpdhg-mip,base,base
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,10,edge,Feasible,10.048893,102.0,45.0,0.0,7,rpdhg-mip,edge,edge
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,10,highs,Time limit reached,10.009187,252.0,42.0,0.0,0,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,1,10,scip,timelimit,10.00194,739.0,11.166666666666666,0.0,1,,scip,scip
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,2,edge,Feasible,2.132652,1510.0,-0.0,0.0,2,rpdhg-mip,base,base
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,2,edge,Feasible,2.141333,213.0,-0.0,0.0,2,rpdhg-mip,edge,edge
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,2,highs,Time limit reached,2.007794,5627.0,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,2,scip,timelimit,2.45276,,,,0,,scip,scip
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,10,edge,Feasible,10.132976,1310.0,-0.0,0.0,7,rpdhg-mip,base,base
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,10,edge,Feasible,10.110239,5.0,-0.0,0.0,7,rpdhg-mip,edge,edge
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,10,highs,Time limit reached,10.074928,5627.0,0.0,0.0,0,,highs,highs
+academictimetablesmall,8c1aedb6ec71b7898c1cce55c85405ee0670c3f49026ff66cd3cc69f23ce7e2c,2,10,scip,timelimit,10.000815,,0.0,,1,,scip,scip
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,2,edge,Feasible,2.055314,490.0,2.0,0.0,6,rpdhg-mip,base,base
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,2,edge,Feasible,2.069224,100.0,45.0,0.0,2,rpdhg-mip,edge,edge
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,2,highs,Time limit reached,2.005023,176.0,18.0,0.0,0,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,2,scip,timelimit,2.001645,695.0,0.0,0.0,1,,scip,scip
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,10,edge,Feasible,10.039991,490.0,2.0,0.0,235,rpdhg-mip,base,base
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,10,edge,Feasible,10.049925,94.0,45.0,0.0,27,rpdhg-mip,edge,edge
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,10,highs,Time limit reached,10.22009,176.0,44.0,0.0,0,,highs,highs
+comp21-2idx,8c87dce69951beb38d337173b0d7ea568564d63187c3029d230dd4145f3250c0,2,10,scip,timelimit,10.001727,695.0,22.499999999999996,0.0,1,,scip,scip

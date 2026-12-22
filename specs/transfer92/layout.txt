@@ -1,0 +1,9 @@
+bmoipr2 rows edge -35641398.78820075 -46630348.64634364
+bmoipr2 rows base 11723461424.721802 -46630348.64634364
+bmoipr2 columns base 17942010557.151802 -46630348.18615615
+bmoipr2 columns edge -40323130.44540176 -46630348.18615615
+nursesched-sprint-hidden09 rows base - 175.0
+nursesched-sprint-hidden09 rows edge 498.0 208.0
+nursesched-sprint-hidden09 columns edge 475.0 211.0
+nursesched-sprint-hidden09 columns base - 187.0
+6 assignments from 8 calls

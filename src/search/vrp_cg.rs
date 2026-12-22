@@ -1815,11 +1815,9 @@ pub fn cvrp_bpc_exact_bound(
     let dense_arcs = cap.saturating_mul(n * (n - 1));
     // Dense bidirectional pricing also builds backward prefix tables and
     // joins half routes. Leave single-direction and bucket seeding alone.
-    let seed_dense = !use_bucket_graph
-        && n > 60
-        && dense_arcs >= 1_000_000
-        && half_route_limit(cap, &dem).is_some()
-        && seed_routes.is_empty();
+    let dense_root =
+        !use_bucket_graph && n > 60 && dense_arcs >= 1_000_000 && seed_routes.is_empty();
+    let seed_dense = dense_root && half_route_limit(cap, &dem).is_some();
     if seed_dense {
         let mut used = vec![false; n];
         for first in 0..n {
@@ -2114,16 +2112,42 @@ pub fn cvrp_bpc_exact_bound(
                 .iter()
                 .map(|&v| (-v).max(0.0))
                 .collect();
-            let alpha = if iter < 8 {
+            // Project the geometric center onto known route half-spaces
+            // before mixing in noisy early restricted-master prices. Only
+            // the full pricing oracle below can turn this into a bound.
+            let project = dense_root
+                && iter < 8
+                && forbid.is_empty()
+                && n_force == 0
+                && global_rccs.is_empty()
+                && global_srs.is_empty();
+            let alpha = if project {
+                1.0
+            } else if iter < 8 {
                 0.50
             } else if iter < 24 {
                 0.25
             } else {
                 0.0
             };
-            let pi_p: Vec<f64> = (0..n)
+            let mut pi_p: Vec<f64> = (0..n)
                 .map(|i| alpha * pi_center[i] + (1.0 - alpha) * pi_rmp[i])
                 .collect();
+            if project {
+                for &idx in active_idx.iter().rev() {
+                    let col = &global_cols[idx];
+                    let price = col.visits.iter().map(|&(j, w)| w * pi_p[j]).sum::<f64>();
+                    if price > col.cost {
+                        // The normal is the vector of visit counts. Repeated
+                        // visits matter for non-elementary pricing columns.
+                        let norm_sq = col.visits.iter().map(|&(_, w)| w * w).sum::<f64>();
+                        let delta = (price - col.cost) / norm_sq;
+                        for &(j, w) in &col.visits {
+                            pi_p[j] = (pi_p[j] - delta * w).max(0.);
+                        }
+                    }
+                }
+            }
             let mu_p: Vec<f64> = (0..num_rccs)
                 .map(|i| alpha * mu_center[i] + (1.0 - alpha) * mu_rmp[i])
                 .collect();

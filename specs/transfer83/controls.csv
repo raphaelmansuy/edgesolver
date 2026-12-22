@@ -1,0 +1,41 @@
+instance,solver,mode,status,bound,iterations,rows,cols,cuts
+b1c1s1,highs,LP,Optimal,2866.85625,1771,,,
+b1c1s1,highs,default,Time limit reached,17538.369501371206,7961,,,
+b1c1s1,highs,no-presolve,Time limit reached,16206.991404414228,7759,,,
+b1c1s1,scip,default,timelimit,15619.444535269604,11965,2762,2654,1346
+b1c1s1,scip,no-separation,nodelimit,4236.727787193974,15897,2777,2654,0
+lotsize,highs,LP,Optimal,348385.34655072977,1485,,,
+lotsize,highs,no-presolve,Time limit reached,1101407.4179218367,9556,,,
+lotsize,highs,default,Time limit reached,1192179.015665472,8537,,,
+lotsize,scip,no-separation,nodelimit,352485.1600822633,4878,1927,2985,0
+lotsize,scip,default,timelimit,1139454.9009483056,15082,1922,2985,2963
+rococoB10-011000,highs,LP,Optimal,8350.199468479119,1334,,,
+rococoB10-011000,highs,default,Time limit reached,11631.0,7244,,,
+rococoB10-011000,highs,no-presolve,Time limit reached,12154.0,5567,,,
+rococoB10-011000,scip,default,timelimit,12863.531991287824,15875,761,3510,425
+rococoB10-011000,scip,no-separation,nodelimit,8438.94752805162,14414,977,3510,0
+nexp-150-20-8-5,highs,LP,Optimal,18.22680412371134,985,,,
+nexp-150-20-8-5,highs,no-presolve,Time limit reached,23.0,11157,,,
+nexp-150-20-8-5,highs,default,Time limit reached,24.0,11869,,,
+nexp-150-20-8-5,scip,no-separation,timelimit,0.0,1450,4240,18405,0
+nexp-150-20-8-5,scip,default,timelimit,0.0,1450,4240,18405,0
+app1-2,highs,LP,Optimal,-264.6016505517411,681,,,
+app1-2,highs,default,Time limit reached,,-1,,,
+app1-2,highs,no-presolve,Time limit reached,-264.0,631,,,
+app1-2,scip,default,timelimit,,0,52729,26446,0
+app1-2,scip,no-separation,timelimit,,0,52793,26480,0
+mushroom-best,highs,LP,Optimal,1.2682926829268284e-05,380,,,
+mushroom-best,highs,no-presolve,Time limit reached,0.008723475609962304,425,,,
+mushroom-best,highs,default,Time limit reached,0.01489858793324772,340,,,
+mushroom-best,scip,no-separation,timelimit,1.268292682926829e-05,1268,8580,8464,0
+mushroom-best,scip,default,timelimit,0.002385182926829267,1046,8580,8464,328
+netdiversion,highs,LP,Optimal,230.8,32113,,,
+netdiversion,highs,default,Time limit reached,,-1,,,
+netdiversion,highs,no-presolve,Time limit reached,0.0,-1,,,
+netdiversion,scip,default,timelimit,,0,99583,128968,0
+netdiversion,scip,no-separation,timelimit,,0,99583,128968,0
+fast0507,highs,LP,Optimal,172.14556667654884,5201,,,
+fast0507,highs,no-presolve,Time limit reached,13.0,-1,,,
+fast0507,highs,default,Time limit reached,22.0,-1,,,
+fast0507,scip,no-separation,timelimit,16.0,549,440,20676,0
+fast0507,scip,default,timelimit,16.0,1848,440,20676,0

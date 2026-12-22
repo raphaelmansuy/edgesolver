@@ -1,0 +1,5 @@
+bmoipr2 base plans 6 over budget 6 over 110% 2 max ratio 1.149
+bmoipr2 edge plans 6 over budget 0 over 110% 0 max ratio 0.985
+nursesched-sprint-hidden09 base plans 1 over budget 6 over 110% 4 max ratio 1.402
+nursesched-sprint-hidden09 edge plans 6 over budget 0 over 110% 0 max ratio 0.96
+19 points verified in 24 calls

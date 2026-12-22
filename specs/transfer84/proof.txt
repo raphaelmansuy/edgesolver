@@ -1,0 +1,2 @@
+cost 16862 checked columns 87482 integer price floor 16310666664 scale 1000000 states 24859
+no exact cover of cost at most 16861
