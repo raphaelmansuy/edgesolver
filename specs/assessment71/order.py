@@ -48,13 +48,14 @@ def variant(name, mode):
     )
 
 
-def prepare(name, modes=("rows", "columns")):
-    lines = original(name).read_bytes().splitlines(keepends=True)
+def prepare(name, modes=("rows", "columns"), source=None):
+    source = source or original(name)
+    lines = source.read_bytes().splitlines(keepends=True)
     start, middle, end = [
         next(i for i, line in enumerate(lines) if line.strip() == tag)
         for tag in (b"ROWS", b"COLUMNS", b"RHS")
     ]
-    key = signature(original(name))
+    key = signature(source)
     for mode in modes:
         rng = random.Random("9d7cace-" + mode + name)
         out = lines.copy()
