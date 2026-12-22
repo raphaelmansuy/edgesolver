@@ -87,6 +87,8 @@ pub(super) fn propose(
         .or_else(|| patterns::build(lp, &mut rng, extended))
         .or_else(|| penalty::build(lp, &mut rng, extended))
         .or_else(|| calendar::build(lp, &mut rng, extended))
+        .or_else(|| elastic::build(lp, &mut rng, end, extended))
+        .or_else(|| chains::build(lp, &mut rng, end, extended))
     {
         return Some(proposal);
     }
@@ -98,8 +100,6 @@ pub(super) fn propose(
         end
     };
     bundles::build(lp, &mut rng, extended)
-        .or_else(|| elastic::build(lp, &mut rng, end))
-        .or_else(|| chains::build(lp, &mut rng, end))
         .or_else(|| placement::build(lp, &mut rng, end))
         .or_else(|| timetable::build(lp, &mut rng, propagation_end))
         .or_else(|| routes::build(lp, end))

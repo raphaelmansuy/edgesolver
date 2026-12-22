@@ -1,0 +1,16 @@
+parent
+LB too weak on tmp/market-data/X-n106-k14.vrp: 21712/26362
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.00s
+candidate
+LB too weak on tmp/market-data/X-n106-k14.vrp: 22564/26362
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.00s
+candidate
+LB too weak on tmp/market-data/X-n106-k14.vrp: 21569/26362
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.00s
+parent
+LB too weak on tmp/market-data/X-n106-k14.vrp: 21383/26362
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.00s
+Final release
+[PHASE 25 SET-X tmp/market-data/X-n106-k14.vrp (n=105, Q=600)] LB=24500/26362 (gap=7.06%, nodes=5)
+[PHASE 25 SET-X tmp/market-data/X-n115-k10.vrp (n=114, Q=169)] LB=11356/12747 (gap=10.91%, nodes=11)
+[PHASE 25 LARGE-Q BIDIR-BUCKET (n=16, Q=1000, min_d=1)] LB=448 UB=448 nodes=1

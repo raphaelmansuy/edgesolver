@@ -1,0 +1,109 @@
+HiGHS native gap stop nu25-pr12 53905.0 53900.0
+panel 12
+edge points, optimal, finite dual, >110% time 12 5 12 4
+primal 1%,5%,10%,mean clipped 6 7 7 0.1488
+dual 1%,5%,10%,mean clipped 6 7 7 0.319
+base points, optimal, finite dual, >110% time 12 3 12 0
+primal 1%,5%,10%,mean clipped 6 7 8 0.1403
+dual 1%,5%,10%,mean clipped 4 5 5 0.4094
+highs points, optimal, finite dual, >110% time 7 0 10 2
+primal 1%,5%,10%,mean clipped 1 2 2 0.6394
+dual 1%,5%,10%,mean clipped 2 4 4 0.4678
+scip points, optimal, finite dual, >110% time 6 0 10 0
+primal 1%,5%,10%,mean clipped 1 1 1 0.818
+dual 1%,5%,10%,mean clipped 2 3 3 0.5796
+edge vs base 1/8/3/0/0/0 2/10/0/0/0/0
+edge vs highs 6/0/1/5/0/0 6/1/3/2/0/0
+edge vs scip 5/0/1/6/0/0 7/1/2/2/0/0
+panel 12
+edge points, optimal, finite dual, >110% time 12 4 12 1
+primal 1%,5%,10%,mean clipped 6 9 9 0.1982
+dual 1%,5%,10%,mean clipped 6 8 8 0.0867
+base points, optimal, finite dual, >110% time 12 4 12 0
+primal 1%,5%,10%,mean clipped 6 9 9 0.1982
+dual 1%,5%,10%,mean clipped 6 8 8 0.0864
+highs points, optimal, finite dual, >110% time 10 0 11 1
+primal 1%,5%,10%,mean clipped 1 2 2 0.7082
+dual 1%,5%,10%,mean clipped 1 3 3 0.5218
+scip points, optimal, finite dual, >110% time 7 0 8 1
+primal 1%,5%,10%,mean clipped 0 0 1 0.6575
+dual 1%,5%,10%,mean clipped 0 2 2 0.6734
+edge vs base 0/12/0/0/0/0 0/11/1/0/0/0
+edge vs highs 10/0/0/2/0/0 10/1/0/1/0/0
+edge vs scip 6/1/0/5/0/0 8/0/0/4/0/0
+panel 8
+edge points, optimal, finite dual, >110% time 1 0 8 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.9016
+dual 1%,5%,10%,mean clipped 0 0 0 0.5361
+base points, optimal, finite dual, >110% time 1 0 8 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.9016
+dual 1%,5%,10%,mean clipped 0 0 0 0.5324
+highs points, optimal, finite dual, >110% time 1 0 6 2
+primal 1%,5%,10%,mean clipped 0 0 0 0.9355
+dual 1%,5%,10%,mean clipped 0 0 0 0.6855
+scip points, optimal, finite dual, >110% time 1 0 5 1
+primal 1%,5%,10%,mean clipped 0 0 0 0.9385
+dual 1%,5%,10%,mean clipped 0 0 0 0.724
+edge vs base 0/1/0/0/0/7 0/5/3/0/0/0
+edge vs highs 1/0/0/0/0/7 1/2/3/2/0/0
+edge vs scip 1/0/0/0/0/7 2/2/1/3/0/0
+panel 32
+edge points, optimal, finite dual, >110% time 25 9 32 6
+primal 1%,5%,10%,mean clipped 12 16 16 0.3555
+dual 1%,5%,10%,mean clipped 12 15 15 0.2862
+base points, optimal, finite dual, >110% time 25 7 32 1
+primal 1%,5%,10%,mean clipped 12 16 17 0.3524
+dual 1%,5%,10%,mean clipped 10 13 13 0.319
+highs points, optimal, finite dual, >110% time 18 0 27 5
+primal 1%,5%,10%,mean clipped 2 4 4 0.7392
+dual 1%,5%,10%,mean clipped 3 7 7 0.5425
+scip points, optimal, finite dual, >110% time 14 0 23 2
+primal 1%,5%,10%,mean clipped 1 1 2 0.788
+dual 1%,5%,10%,mean clipped 2 5 5 0.6509
+edge vs base 1/21/3/0/0/7 2/26/4/0/0/0
+edge vs highs 17/0/1/7/0/7 17/4/6/5/0/0
+edge vs scip 12/1/1/11/0/7 17/3/3/9/0/0
+edge full calls within 2 seconds 10
+base full calls within 2 seconds 9
+highs full calls within 2 seconds 1
+scip full calls within 2 seconds 0
+132 checked assignments from 178 calls
+truss suffix 322446.9501860273
+truss peak 24625
+median leaves 839
+milo-v12-6-r2-40-1 seconds 11 0.403343 0.608774 0.700646
+milo-v12-6-r2-40-1 wall 11 0.429232 0.63508 0.727864
+rmatr100-p10 seconds 11 0.141764 0.155024 0.187964
+rmatr100-p10 wall 11 0.180361 0.19808 0.232634
+exact binary64-input optimum 179484906394485921/549755813888 326481.1428279898
+atlanta-ip base primal [102.00967654352, 102.00967654352, 102.00967654352, 102.00967654352] 102.00967654352
+atlanta-ip base dual [32.917437337710034, 32.917437337710034, 32.917437337710034, 32.917437337710034] 32.917437337710034
+atlanta-ip edge primal [102.00967654352, 102.00967654352, 102.00967654352, 102.00967654352] 102.00967654352
+atlanta-ip edge dual [32.917437337710034, 32.917437337710034, 32.917437337710034, 32.917437337710034] 32.917437337710034
+blp-ic98 base primal [4968.2880912, 4780.8709776000005, 4768.629428800001, 4780.8709776000005] 4780.8709776000005
+blp-ic98 base dual [4364.8103481553935, 4364.8103481553935, 4364.8103481553935, 4364.8103481553935] 4364.8103481553935
+blp-ic98 edge primal [4768.629428800001, 4853.3275056, 4768.629428800001, 4768.629428800001] 4768.629428800001
+blp-ic98 edge dual [4364.8103481553935, 4362.986972619141, 4364.8103481553935, 4364.8103481553935] 4364.8103481553935
+cost266-UUE base primal [30499561.455398478, 30499561.455398478, 30499561.455398478, 30499561.455398478] 30499561.455398478
+cost266-UUE base dual [21443948.816166326, 21443948.816166326, 21443948.816166326, 21443948.816166326] 21443948.816166326
+cost266-UUE edge primal [30499561.455398478, 30499561.455398478, 30499561.455398478, 30499561.455398478] 30499561.455398478
+cost266-UUE edge dual [21443948.816166326, 21443948.816166326, 21443948.816166326, 21443948.816166326] 21443948.816166326
+csched007 base primal [] None
+csched007 base dual [287.84806886299833, 281.35673133824093, 288.82714238354697, 0.0] 284.60240010061966
+csched007 edge primal [] None
+csched007 edge dual [281.05021455711847, 283.529071759523, 283.7330173686052, 284.96509273323545] 283.6310445640641
+dws008-01 base primal [] None
+dws008-01 base dual [7490.26463590773, 7532.576936387404, 7532.576936387404, 7543.77982454788] 7532.576936387404
+dws008-01 edge primal [] None
+dws008-01 edge dual [7490.26463590773, 7490.26463590773, 7490.26463590773, 7371.694131106509] 7490.26463590773
+nu25-pr12 base primal [53910.0, 53910.0, 54160.0, 53910.0] 53910.0
+nu25-pr12 base dual [53905.0, 53905.0, 53905.0, 53905.0] 53905.0
+nu25-pr12 edge primal [53910.0, 53910.0, 54160.0, 53910.0] 53910.0
+nu25-pr12 edge dual [53905.0, 53905.0, 53905.0, 53905.0] 53905.0
+uct-subprob base primal [321.0, 321.0, 321.0, 321.0] 321.0
+uct-subprob base dual [274.0, 274.0, 274.0, 274.0] 274.0
+uct-subprob edge primal [321.0, 321.0, 321.0, 321.0] 321.0
+uct-subprob edge dual [274.0, 274.0, 274.0, 274.0] 274.0
+40 assignments from 56 repeats
+routing 105 first 21409.246396396393 best 24501.581904770042 independent integer floor 24509
+routing 114 first 9367.528692972934 best 11357.047508732869 independent integer floor 11358

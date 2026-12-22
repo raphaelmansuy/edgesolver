@@ -2577,6 +2577,24 @@ pub(crate) fn solve_profiled(
         result.lp_iters = candidate.iters;
         return (result, "zero-cost-assignment");
     }
+    // A priced construction can already close the original problem.
+    // Recheck the witness and preserve the actual (possibly rounded)
+    // bound. Use an absolute gap here before skipping the root solve.
+    if let Some(candidate) = &proposal
+        && candidate.bound.is_finite()
+        && let Some(x) = &candidate.point
+    {
+        let mut result = MipResult::unknown(orig_lp.num_vars);
+        result.offer(orig_lp, x.clone());
+        result.retain_bound(candidate.bound);
+        if result.status == Status::Feasible && result.primal_obj - result.dual_bound <= 1e-7 {
+            result.status = Status::Optimal;
+            result.nodes = spent_before_tree;
+            result.lp_iters = candidate.iters;
+            super::lattice::tighten_optimum(orig_lp, &mut result);
+            return (result, "priced-construction");
+        }
+    }
     let packing_bound = incidence::packing(orig_lp);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let clock_bound = if let Refinement::Clocks(c) = &refinement {
