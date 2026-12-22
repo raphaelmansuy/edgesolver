@@ -239,6 +239,109 @@ impl Cover {
         })
     }
 
+    // On a fixed-cardinality face, minimizing sum x(1-x) amounts to
+    // maximizing squared norm. Linearize the concave penalty at a slow
+    // average, so only persistent selections acquire a growing bias.
+    // Tightening soft rows to equalities is ONLY a starting heuristic.
+    fn project(&self, lp: &LinearProgram, end: Instant) -> Option<Vec<f64>> {
+        let card = self.rows.iter().copied().find(|&i| {
+            let r = self.limits[i].as_ref().unwrap();
+            !r.cover
+                && r.rhs > 0.
+                && r.rhs.fract() == 0.
+                && r.rhs < self.cols.len() as f64
+                && r.norm == self.cols.len() as f64
+                && row(lp, i).all(|(j, a)| j == r.slack || a == 1.)
+        })?;
+        let mut weights = vec![0.; lp.num_cons];
+        let mut sigma = weights.clone();
+        for &i in &self.rows {
+            let r = self.limits[i].as_ref()?;
+            weights[i] = if i == card {
+                16.
+            } else if r.cover {
+                1.
+            } else {
+                4.
+            };
+            sigma[i] = weights[i] / (r.norm * r.unit);
+        }
+        let mut step = vec![0.; lp.num_vars];
+        for &j in &self.cols {
+            let norm = self.matrix[j]
+                .iter()
+                .map(|&(i, a)| weights[i] * a.abs() / self.limits[i].as_ref().unwrap().unit)
+                .sum::<f64>();
+            step[j] = 0.99 / norm.max(1.);
+        }
+        let mut x = vec![0.; lp.num_vars];
+        let mut avg = x.clone();
+        let mut y = vec![0.; lp.num_cons];
+        let mut act = y.clone();
+        let mut best = f64::INFINITY;
+        let mut seed = None;
+        for t in 0usize..6400 {
+            if t % 16 == 0 && Instant::now() >= end {
+                break;
+            }
+            let beta = t.saturating_sub(400) as f64 * 0.00008;
+            act.fill(0.);
+            for &j in &self.cols {
+                let c = lp.c[j] * (0.25 / self.scale) - beta * avg[j];
+                let next = self.advance(j, c, step[j], &y, &mut x, &mut act);
+                avg[j] = 0.98 * avg[j] + 0.02 * next;
+            }
+            for &i in &self.rows {
+                let r = self.limits[i].as_ref()?;
+                y[i] += sigma[i] * (r.rhs - act[i]);
+                if !r.cover && i != card {
+                    y[i] = y[i].min(0.);
+                }
+            }
+            if t % 100 == 99 {
+                act.fill(0.);
+                let mut score = 0.;
+                for &j in &self.cols {
+                    if x[j] > 0.5 {
+                        score += self.toggle(lp, &mut act, j, 1.);
+                    }
+                }
+                for &i in &self.rows {
+                    let r = self.limits[i].as_ref()?;
+                    if r.cover {
+                        score += self.scale * (r.rhs - act[i]).max(0.);
+                    }
+                }
+                if score < best {
+                    best = score;
+                    seed = Some(x.clone());
+                }
+            }
+        }
+        seed
+    }
+
+    fn advance(
+        &self,
+        j: usize,
+        c: f64,
+        step: f64,
+        y: &[f64],
+        x: &mut [f64],
+        act: &mut [f64],
+    ) -> f64 {
+        let r = self.matrix[j].iter().fold(c, |v, &(i, a)| v - a * y[i]);
+        let next = (x[j] - step * r).clamp(0., 1.);
+        let pred = 2. * next - x[j];
+        x[j] = next;
+        if pred != 0. {
+            for &(i, a) in &self.matrix[j] {
+                act[i] += a * pred
+            }
+        }
+        next
+    }
+
     fn price(&self, lp: &LinearProgram, end: Instant) -> (f64, Vec<f64>, u64) {
         let mut y = vec![0.; lp.num_cons];
         let mut x = vec![0.; lp.num_vars];
@@ -260,18 +363,8 @@ impl Cover {
             }
             act.fill(0.);
             for &j in &self.cols {
-                let r = self.matrix[j]
-                    .iter()
-                    .fold(lp.c[j], |v, &(i, a)| v - a * y[i]);
-                let next = (x[j] - step[j] * r).clamp(0., 1.);
-                let pred = 2. * next - x[j];
-                x[j] = next;
+                let next = self.advance(j, lp.c[j], step[j], &y, &mut x, &mut act);
                 avg[j] += (next - avg[j]) * (2. / (t as f64 + 1.));
-                if pred != 0. {
-                    for &(i, a) in &self.matrix[j] {
-                        act[i] += a * pred
-                    }
-                }
             }
             for &i in &self.rows {
                 let r = self.limits[i].as_ref().unwrap();
@@ -316,19 +409,19 @@ impl Cover {
             .filter(|&i| self.limits[i].as_ref().unwrap().cover)
             .collect();
 
-        // A binary-only row may describe a group whose support already
-        // covers many demands. Try these supports before random restarts.
-        let mut supports = (0..lp.num_cons).filter(|&i| {
-            self.limits[i].is_none() && row(lp, i).all(|(j, a)| lp.is_int[j] && a > 0.)
-        });
+        let now = Instant::now();
+        let mut seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
         for attempt in 0..1000 {
             if Instant::now() >= end {
                 break;
             }
             x.fill(0.);
             act.fill(0.);
-            if let Some(i) = supports.next() {
-                for (j, _) in row(lp, i) {
+            if let Some(start) = seed.take() {
+                for &j in &self.cols {
+                    if start[j] <= 0.5 {
+                        continue;
+                    }
                     x[j] = 1.;
                     self.toggle(lp, &mut act, j, 1.);
                 }
@@ -398,7 +491,7 @@ impl Cover {
 pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<Proposal> {
     let model = Cover::read(lp)?;
     let now = Instant::now();
-    let (bound, guide, iters) = model.price(lp, now + end.saturating_duration_since(now) / 2);
+    let (bound, guide, iters) = model.price(lp, now + end.saturating_duration_since(now) / 4);
     let point = model.plan(lp, end, &guide, rng);
     Some(Proposal {
         point,
@@ -441,4 +534,20 @@ fn prices_and_pair_repair_agree_with_enumeration() {
         changed.lx[slack] = 1.;
         assert!(Cover::read(&changed).is_none());
     }
+}
+
+#[test]
+fn projection_ignores_redundant_supports() {
+    let seed = |redundant: &str| {
+        let text = format!(
+            "Min a + b + 2 c + s + t + 10 u\nSubject To\n{redundant} a + c - s = 1\n b + c - t = 1\n a + b + c - u <= 1\nBinary a b c\nEnd"
+        );
+        let lp = crate::lp_fmt::parse(&text).unwrap().lp;
+        let model = Cover::read(&lp).unwrap();
+        let end = Instant::now() + std::time::Duration::from_secs(1);
+        let x = model.project(&lp, end).unwrap();
+        assert!(x[2] > 0.5);
+        x
+    };
+    assert_eq!(seed(""), seed(" a + b >= 0\n"));
 }

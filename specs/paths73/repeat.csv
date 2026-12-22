@@ -1,0 +1,5 @@
+instance,sha256,seed,budget,solver,status,seconds,primal,dual,violation,nodes,detail
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,10,repeat0,Unknown,10.053455,,47.42520306099191,,15,rpdhg-mip
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,10,repeat1,Unknown,10.046075,,47.42520306099191,,15,rpdhg-mip
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,10,repeat2,Unknown,10.042267,,47.42520306099191,,15,rpdhg-mip
+istanbul-no-cutoff,5eb00dd3c6bd06bd3407b37247bc07db68bdfcc7c0547543d06049aa516e0785,0,10,repeat3,Unknown,10.044694,,47.42520306099191,,15,rpdhg-mip

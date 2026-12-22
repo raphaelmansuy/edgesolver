@@ -10,12 +10,14 @@ pub(super) mod channel;
 mod controls;
 mod cover;
 mod elastic;
+mod group_path;
 mod penalty;
 mod placement;
 mod routes;
 pub(super) mod segments;
 pub(super) mod survivable;
 mod timetable;
+mod unit_cover;
 
 fn valid(ok: bool) -> Option<()> {
     ok.then_some(())
@@ -66,8 +68,16 @@ pub(super) fn propose(
             })
             .min(Duration::from_secs(2));
     let mut rng = Rng(seed ^ 0xaffe);
-    if let Some(proposal) =
-        cover::build(lp, &mut rng, end).or_else(|| penalty::build(lp, &mut rng, end))
+    let extended = now
+        + deadline
+            .map_or(Duration::from_secs(2), |d| {
+                d.saturating_duration_since(now) * 3 / 5
+            })
+            .min(Duration::from_secs(6));
+    if let Some(proposal) = group_path::build(lp, extended)
+        .or_else(|| unit_cover::build(lp, &mut rng, extended))
+        .or_else(|| cover::build(lp, &mut rng, end))
+        .or_else(|| penalty::build(lp, &mut rng, extended))
     {
         return Some(proposal);
     }
