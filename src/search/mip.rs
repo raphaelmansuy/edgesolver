@@ -7,6 +7,7 @@
 mod activation;
 mod capacity;
 mod common_resource;
+mod conflict_price;
 mod congruence;
 mod construction;
 mod cut_pool;
@@ -2602,6 +2603,13 @@ pub(crate) fn solve_profiled(
             return (result, "priced-construction");
         }
     }
+    let conflict_bound = conflict_price::bound(
+        orig_lp,
+        &orig_lp.lx,
+        &orig_lp.ux,
+        &vec![0.; orig_lp.num_cons],
+        deadline,
+    );
     let packing_bound = incidence::packing(orig_lp);
     let mut refinement = Refinement::select(orig_lp, max_nodes);
     let clock_bound = if let Refinement::Clocks(c) = &refinement {
@@ -2670,7 +2678,7 @@ pub(crate) fn solve_profiled(
         }
     }
     refinement.apply(orig_lp, &mut result, deadline, max_nodes);
-    if let Some(lb) = packing_bound {
+    for lb in packing_bound.into_iter().chain(conflict_bound) {
         result.retain_bound(lb);
     }
     if let Some((lower, iters)) = clock_bound {
@@ -3464,7 +3472,9 @@ fn solve_tree(
         active_lp = boxed;
         root_basis = reopt.basis;
         total_lp_iters += reopt.sol.iterations as u64;
+        let prior = root_lp.safe_dual_bound;
         root_lp = reopt.sol;
+        root_lp.safe_dual_bound = root_lp.safe_dual_bound.max(prior);
         gmi_pool = reopt.gmi_cuts;
     }
     let global_root_ux = root_ux.clone();
@@ -3779,6 +3789,11 @@ fn solve_tree(
     if n >= 5000 && lp.num_cons >= 5000 && lp.row_val.len() >= 100_000 && !is_restart {
         let polished = dual_sweep::bound(&active_lp, &root_lx, &root_ux, &root_lp.y, deadline);
         discarded_cut_lb = discarded_cut_lb.max(tighten_lb(polished));
+    }
+    if !is_restart
+        && let Some(b) = conflict_price::bound(&active_lp, &root_lx, &root_ux, &root_lp.y, deadline)
+    {
+        discarded_cut_lb = discarded_cut_lb.max(tighten_lb(b));
     }
     let mut global_lb = root_lb;
 
