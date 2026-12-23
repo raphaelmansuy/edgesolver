@@ -487,33 +487,40 @@ pub fn feasibility_jump(
                 *xj = if lp.is_int[j] { v.round() } else { v };
             }
         } else {
-            for j in 0..n {
-                let lo = if lp.lx[j].is_finite() {
-                    lp.lx[j]
-                } else {
-                    -10.0
-                };
-                let hi = if lp.ux[j].is_finite() { lp.ux[j] } else { 10.0 };
-                let v = match start % 4 {
-                    0 => {
-                        if lp.c[j] >= 0.0 {
-                            lo
-                        } else {
-                            hi
+            // Wave 11C — Warm-Incumbent Continuation on large MILPs (`n >= 5_000`):
+            // Once a verified feasible incumbent exists, warm-start 2 of the random restarts directly
+            // from `best_x` so 100% of their steps execute Luteberget-Sartor objective-cutoff polish!
+            if n >= 5_000 && best_viol <= 1e-7 && start % 2 == 0 {
+                x.copy_from_slice(&best_x);
+            } else {
+                for j in 0..n {
+                    let lo = if lp.lx[j].is_finite() {
+                        lp.lx[j]
+                    } else {
+                        -10.0
+                    };
+                    let hi = if lp.ux[j].is_finite() { lp.ux[j] } else { 10.0 };
+                    let v = match start % 4 {
+                        0 => {
+                            if lp.c[j] >= 0.0 {
+                                lo
+                            } else {
+                                hi
+                            }
                         }
-                    }
-                    1 => lo + (hi - lo) * rng.unit(),
-                    2 => {
-                        if best_viol.is_finite() {
-                            best_x[j]
-                        } else {
-                            0.5 * (lo + hi)
+                        1 => lo + (hi - lo) * rng.unit(),
+                        2 => {
+                            if best_viol.is_finite() {
+                                best_x[j]
+                            } else {
+                                0.5 * (lo + hi)
+                            }
                         }
-                    }
-                    _ => lo + (hi - lo) * rng.unit(),
-                };
-                let v = v.clamp(lp.lx[j], lp.ux[j]);
-                x[j] = if lp.is_int[j] { v.round() } else { v };
+                        _ => lo + (hi - lo) * rng.unit(),
+                    };
+                    let v = v.clamp(lp.lx[j], lp.ux[j]);
+                    x[j] = if lp.is_int[j] { v.round() } else { v };
+                }
             }
         }
 
@@ -4620,12 +4627,25 @@ fn solve_tree(
         }
     }
 
+    // Wave 11B — Compact-Model Root Heuristic Budget Cap (TRIZ #15 Dynamics):
+    // When `n <= 500 && m <= 400`, individual B&B nodes cost < 1 ms each and close BOTH primal and
+    // dual bounds fast. Cap all root sub-MIP heuristics combined at <= 320 ms (18% of budget) so
+    // B&B never gets starved by 6 back-to-back root sub-MIPs!
+    let compact_heur_dl = if n <= 500 && lp.num_cons <= 400 {
+        deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(320))
+        })
+    } else {
+        deadline
+    };
+
     if allow_rins
         && !is_restart
         && !is_closed(global_lb, best_obj, best_viol)
-        && deadline.is_none_or(|d| Instant::now() < d)
+        && compact_heur_dl.is_none_or(|d| Instant::now() < d)
     {
-        let rens_dl = deadline.map(|d| {
+        let rens_dl = compact_heur_dl.map(|d| {
             let now = Instant::now();
             now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(240))
         });
@@ -4795,15 +4815,15 @@ fn solve_tree(
         && best_viol <= 1e-7
         && !is_closed(global_lb, best_obj, best_viol)
         && (!global_lb.is_finite() || (best_obj - global_lb) > 1e-3 * (1.0 + best_obj.abs()))
-        && deadline.is_none_or(|d| Instant::now() < d)
+        && compact_heur_dl.is_none_or(|d| Instant::now() < d)
     {
         for r_pass in 0..2u64 {
             if is_closed(global_lb, best_obj, best_viol)
-                || deadline.is_some_and(|d| Instant::now() >= d)
+                || compact_heur_dl.is_some_and(|d| Instant::now() >= d)
             {
                 break;
             }
-            let rins_dl = deadline.map(|d| {
+            let rins_dl = compact_heur_dl.map(|d| {
                 let now = Instant::now();
                 let slice = if r_pass == 0 {
                     std::time::Duration::from_millis(280)

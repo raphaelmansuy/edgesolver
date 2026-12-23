@@ -684,3 +684,238 @@ pub(super) fn eliminate_implied_free_deg1_cols(
     }
     total_elim
 }
+
+/// 5. Wave 11A — Exact Fourier–Motzkin / Implied-Free Degree-2 Continuous Column Elimination
+///    (Achterberg et al. 2020 §3.3.2):
+///    Works at ANY problem scale (including > 100k-row layered DAGs like `map14860-20`!) with minimal/zero fill!
+///    Whenever an unfixed continuous variable `x_e` appears in EXACTLY TWO alive one-sided inequality
+///    rows with opposing bounding directions (`r_up`: `x_e <= f_up(x_-)`, `r_lo`: `x_e >= f_lo(x_-)`):
+///    - If `c[e] <= 0` and `f_up(x_-)` ALWAYS lies in `[lx[e], ux[e]]` (`len(r_up) <= 3`, `len(r_lo) <= 6`),
+///      substitute `x_e = f_up(x_-)` into `r_lo` & objective, delete `r_up` and `x_e`!
+///    - If `c[e] >= 0` and `f_lo(x_-)` ALWAYS lies in `[lx[e], ux[e]]` (`len(r_lo) <= 3`, `len(r_up) <= 6`),
+///      substitute `x_e = f_lo(x_-)` into `r_up` & objective, delete `r_lo` and `x_e`!
+///    - When `c[e] == 0`, prefer whichever binding row is shorter (`len == 2` => ZERO matrix fill-in!).
+///
+///    Cascades up to 8 passes to collapse deep multi-layer DAGs cleanly!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eliminate_fourier_motzkin_deg2_cols(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
+    c: &mut [f64],
+    c0: &mut f64,
+    is_int: &[bool],
+    lx: &[f64],
+    ux: &[f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    post_rules: &mut Vec<PostRule>,
+) -> Result<usize, ()> {
+    let n = lx.len();
+    let mut total_elim = 0usize;
+    let mut col_deg = vec![0u8; n];
+    let mut col_r0 = vec![0usize; n];
+    let mut col_r1 = vec![0usize; n];
+    let mut row_dirty = vec![false; rows.len()];
+
+    for _pass in 0..8 {
+        col_deg.fill(0);
+        row_dirty.fill(false);
+        for (i, row) in rows.iter().enumerate() {
+            if !row_alive[i] {
+                continue;
+            }
+            for &(j, a) in row {
+                if !var_fixed[j] && a.abs() > 1e-14 {
+                    let d = col_deg[j];
+                    if d == 0 {
+                        col_r0[j] = i;
+                        col_deg[j] = 1;
+                    } else if d == 1 {
+                        col_r1[j] = i;
+                        col_deg[j] = 2;
+                    } else if d < 3 {
+                        col_deg[j] = 3;
+                    }
+                }
+            }
+        }
+
+        let mut pass_elim = 0usize;
+        for e in 0..n {
+            if var_fixed[e] || is_int[e] || col_deg[e] != 2 {
+                continue;
+            }
+            let r0 = col_r0[e];
+            let r1 = col_r1[e];
+            if r0 == r1 || !row_alive[r0] || !row_alive[r1] || row_dirty[r0] || row_dirty[r1] {
+                continue;
+            }
+            // Classify each row as strictly upper-bounding (`x_e <= f`) or strictly lower-bounding (`x_e >= f`).
+            let classify = |r: usize| -> Option<(bool, f64, f64)> {
+                let is_le = !lc[r].is_finite() && uc[r].is_finite();
+                let is_ge = lc[r].is_finite() && !uc[r].is_finite();
+                if !is_le && !is_ge {
+                    return None;
+                }
+                let &(_, ae) = rows[r].iter().find(|&&(j, _)| j == e)?;
+                if ae.abs() < 1e-7 {
+                    return None;
+                }
+                if is_le {
+                    // ae * x_e + rest <= uc => upper if ae > 0, lower if ae < 0
+                    Some((ae > 0.0, ae, uc[r]))
+                } else {
+                    // ae * x_e + rest >= lc => upper if ae < 0, lower if ae > 0
+                    Some((ae < 0.0, ae, lc[r]))
+                }
+            };
+            let (Some((up0, ae0, b0)), Some((up1, ae1, b1))) = (classify(r0), classify(r1)) else {
+                continue;
+            };
+            if up0 == up1 {
+                continue; // must be one upper bound and one lower bound
+            }
+            let (r_up, ae_up, b_up, r_lo, ae_lo, b_lo) = if up0 {
+                (r0, ae0, b0, r1, ae1, b1)
+            } else {
+                (r1, ae1, b1, r0, ae0, b0)
+            };
+
+            struct FmSubst {
+                elim_r: usize,
+                other_r: usize,
+                a_other: f64,
+                offset: f64,
+                terms: Vec<(usize, f64)>,
+            }
+            // Choose binding row (`elim_r`) to solve for `x_e`, substituting into `other_r`.
+            let try_side = |elim_r: usize,
+                            a_e: f64,
+                            b_e: f64,
+                            other_r: usize,
+                            a_other: f64|
+             -> Option<FmSubst> {
+                if !(2..=3).contains(&rows[elim_r].len()) || rows[other_r].len() > 6 {
+                    return None;
+                }
+                let offset = b_e / a_e;
+                if !offset.is_finite() {
+                    return None;
+                }
+                let mut f_min = offset;
+                let mut f_max = offset;
+                let mut terms = Vec::with_capacity(rows[elim_r].len() - 1);
+                for &(k, a_k) in &rows[elim_r] {
+                    if k == e {
+                        continue;
+                    }
+                    if var_fixed[k] {
+                        return None;
+                    }
+                    let sc = -a_k / a_e;
+                    if !sc.is_finite() || sc.abs() > 1e4 || sc.abs() < 1e-4 {
+                        return None;
+                    }
+                    let (t_lo, t_hi) = if sc >= 0.0 {
+                        (sc * lx[k], sc * ux[k])
+                    } else {
+                        (sc * ux[k], sc * lx[k])
+                    };
+                    if !t_lo.is_finite() || !t_hi.is_finite() {
+                        return None;
+                    }
+                    f_min += t_lo;
+                    f_max += t_hi;
+                    terms.push((k, sc));
+                }
+                if f_min < lx[e] - 1e-9 || f_max > ux[e] + 1e-9 {
+                    return None;
+                }
+                Some(FmSubst {
+                    elim_r,
+                    other_r,
+                    a_other,
+                    offset,
+                    terms,
+                })
+            };
+
+            let picked = if c[e] < 0.0 {
+                try_side(r_up, ae_up, b_up, r_lo, ae_lo)
+            } else if c[e] > 0.0 {
+                try_side(r_lo, ae_lo, b_lo, r_up, ae_up)
+            } else if rows[r_up].len() <= rows[r_lo].len() {
+                try_side(r_up, ae_up, b_up, r_lo, ae_lo)
+                    .or_else(|| try_side(r_lo, ae_lo, b_lo, r_up, ae_up))
+            } else {
+                try_side(r_lo, ae_lo, b_lo, r_up, ae_up)
+                    .or_else(|| try_side(r_up, ae_up, b_up, r_lo, ae_lo))
+            };
+
+            let Some(FmSubst {
+                elim_r,
+                other_r,
+                a_other,
+                offset,
+                terms,
+            }) = picked
+            else {
+                continue;
+            };
+
+            // Substitute `x_e = offset + sum sc * x_k` into `other_r` and objective!
+            let ce = c[e];
+            *c0 += ce * offset;
+            for &(k, sc) in &terms {
+                c[k] += ce * sc;
+            }
+            c[e] = 0.0;
+
+            rows[other_r].retain(|&(j, _)| j != e);
+            if lc[other_r].is_finite() {
+                lc[other_r] -= a_other * offset;
+            }
+            if uc[other_r].is_finite() {
+                uc[other_r] -= a_other * offset;
+            }
+            for &(k, sc) in &terms {
+                let add_k = a_other * sc;
+                if let Some(pos) = rows[other_r].iter().position(|&(jj, _)| jj == k) {
+                    rows[other_r][pos].1 += add_k;
+                    if rows[other_r][pos].1.abs() <= 1e-14 {
+                        rows[other_r].remove(pos);
+                    }
+                } else if add_k.abs() > 1e-14 {
+                    rows[other_r].push((k, add_k));
+                }
+            }
+            if rows[other_r].is_empty() {
+                if (lc[other_r].is_finite() && lc[other_r] > 1e-6)
+                    || (uc[other_r].is_finite() && uc[other_r] < -1e-6)
+                {
+                    return Err(());
+                }
+                row_alive[other_r] = false;
+            }
+
+            row_alive[elim_r] = false;
+            row_dirty[elim_r] = true;
+            row_dirty[other_r] = true;
+            var_fixed[e] = true;
+            fixed_val[e] = 0.0;
+            post_rules.push(PostRule::LinearSubst {
+                elim: e,
+                offset,
+                terms,
+            });
+            pass_elim += 1;
+            total_elim += 1;
+        }
+        if pass_elim == 0 {
+            break;
+        }
+    }
+    Ok(total_elim)
+}

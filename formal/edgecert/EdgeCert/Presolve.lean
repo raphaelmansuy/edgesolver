@@ -151,4 +151,21 @@ theorem rins_submip_primal_sound {n : Nat}
     have h2 := hsub_hi j
     omega
 
+/-- **Theorem 16 (`fourier_motzkin_deg2_elim_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::eliminate_fourier_motzkin_deg2_cols` (Wave 11A,
+    Achterberg et al. 2020 §3.3.2):
+    If continuous `x_e` has `c_e <= 0`, appears only in upper bound `x_e <= f_up` and lower bound
+    `f_lo <= x_e`, and `f_up` ALWAYS lies inside `[lx_e, ux_e]`, then whenever `f_lo <= f_up`,
+    setting `x_e := f_up` is 100% feasible (`lx_e <= f_up <= ux_e`, `f_lo <= f_up`, `f_up <= f_up`)
+    AND dominates every feasible `x_e <= f_up` (`c_e * f_up <= c_e * x_e`)! -/
+theorem fourier_motzkin_deg2_elim_sound
+    (c_e lx_e ux_e f_lo f_up x_e : Int)
+    (hc : c_e ≤ 0)
+    (himp_lo : lx_e ≤ f_up) (himp_hi : f_up ≤ ux_e)
+    (hcomb : f_lo ≤ f_up)
+    (hfeas_up : x_e ≤ f_up) :
+    (lx_e ≤ f_up ∧ f_up ≤ ux_e ∧ f_lo ≤ f_up) ∧ c_e * f_up ≤ c_e * x_e := by
+  refine ⟨⟨himp_lo, himp_hi, hcomb⟩, ?_⟩
+  exact Int.mul_le_mul_of_nonpos_left hfeas_up hc
+
 end EdgeCert

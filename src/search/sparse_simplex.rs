@@ -47,6 +47,7 @@ pub(super) struct SparseBasis {
     u_cols: Vec<Vec<(usize, f64)>>,
     row_etas: Vec<RowEta>,
     row_eta_nnz: usize,
+    base_lu_nnz: usize,
     pub(super) etas: Vec<EtaVec>,
     pub(super) eta_nnz: usize,
 }
@@ -69,6 +70,7 @@ impl SparseBasis {
             u_cols: vec![Vec::new(); m],
             row_etas: Vec::with_capacity(256),
             row_eta_nnz: 0,
+            base_lu_nnz: m,
             etas: Vec::with_capacity(96),
             eta_nnz: 0,
         }
@@ -397,6 +399,9 @@ impl SparseBasis {
             }
         }
 
+        let base_lu_nnz: usize = l_cols.iter().map(Vec::len).sum::<usize>()
+            + u_rows.iter().map(Vec::len).sum::<usize>()
+            + m;
         Some(Self {
             m,
             p_row,
@@ -412,6 +417,7 @@ impl SparseBasis {
             u_cols,
             row_etas: Vec::with_capacity(256),
             row_eta_nnz: 0,
+            base_lu_nnz,
             etas: Vec::with_capacity(96),
             eta_nnz: 0,
         })
@@ -480,7 +486,7 @@ impl SparseBasis {
         if rhs_pairs.is_empty() {
             return;
         }
-        if m <= 160 || rhs_pairs.len() * 4 >= m {
+        if m <= 256 || rhs_pairs.len() * 4 >= m || (m <= 512 && self.base_lu_nnz >= 10 * m) {
             for &(r, v) in rhs_pairs {
                 work[r] += v;
             }
@@ -737,7 +743,7 @@ impl SparseBasis {
     ) {
         let m = self.m;
         nz_out.clear();
-        if m <= 160 {
+        if m <= 256 || (m <= 512 && self.base_lu_nnz >= 10 * m) {
             // Zero-allocation in-place unit BTRAN directly from `out` (eliminates per-pivot Vec alloc!).
             out[leave_r] = 1.0;
             for eta in self.etas.iter().rev() {

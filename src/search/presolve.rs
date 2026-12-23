@@ -653,6 +653,32 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             }
         }
 
+        // 2e. Wave 11A — Exact Fourier–Motzkin / Implied-Free Degree-2 Continuous Column Elimination:
+        //     Collapses layered continuous DAGs (`x_a <= x_e <= x_b` => `x_a <= x_b`) at ANY scale!
+        if pass >= 1 && (pass == 2 || (!changed && pass < 7)) {
+            match strengthen::eliminate_fourier_motzkin_deg2_cols(
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &lx,
+                &ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            ) {
+                Ok(elim_fm) if elim_fm > 0 => {
+                    changed = true;
+                    deg1_active = true;
+                }
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+
         // 3. Dual Dominance Fixing (only safe for variables with no active opposing constraints):
         // Check each unfixed variable's incident signs across alive rows.
         let mut can_dec = vec![true; n]; // decreasing x_j never violates any alive row
