@@ -27,8 +27,10 @@ pub use model::Model;
 pub use search::{
     Certificate, Options, Region, Solution, Status,
     bbo::{BlackBoxSolution, minimize_blackbox},
+    benders,
     bound_bus::BoundBus,
-    cdcl, certify_job_shop, clauses, crossover, cuts, fjsp, iis, ipm, ipopt_nlp, lp, mip,
+    cdcl, certify_job_shop, clauses, crossover, cuts, fjsp, hsd, iis, ipm, ipopt_nlp, lp, minlp,
+    mip,
     nlp::certify_nlp_global_bound,
     policy::BanditSelector,
     presolve, solve, sparse_ldl, sparse_simplex, vrp, vrp_cg,

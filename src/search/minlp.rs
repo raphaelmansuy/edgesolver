@@ -3899,6 +3899,38 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
     Ok(Some(("minlp-sbb", proven && is_feas)))
 }
 
+/// Wave 19G-29 — Exact Günlük–Linderoth (2010) Perspective Cut for Indicator-Linked Convex Quadratics:
+/// For the perspective epigraph `{(t, x, y) : t >= x^2 / y when y = 1, x = 0 and t >= 0 when y = 0}`
+/// (`y in {0, 1}`), separates the exact perspective outer-approximation cut at fractional `(t_bar, x_bar, y_bar)`
+/// (`y_bar > 1e-6`):
+///   `t >= (2 * x_bar / y_bar) * x - (x_bar / y_bar)^2 * y`
+///   `<=> (2 * x_bar / y_bar) * x - (x_bar / y_bar)^2 * y - t <= 0`
+/// Strictly dominates standard Big-M linearization `t >= 2*x_bar*x - x_bar^2` by factor `1 / y_bar`!
+pub fn separate_perspective_cut(
+    t_var: usize,
+    x_var: usize,
+    y_var: usize,
+    t_bar: f64,
+    x_bar: f64,
+    y_bar: f64,
+) -> Option<super::lp::LinearRow> {
+    if y_bar <= 1e-6 || !t_bar.is_finite() || !x_bar.is_finite() || !y_bar.is_finite() {
+        return None;
+    }
+    let ratio = x_bar / y_bar;
+    let viol = (x_bar * ratio) - t_bar;
+    if viol <= 1e-5 * (1.0 + t_bar.abs()) {
+        return None;
+    }
+    // `2*ratio * x - ratio^2 * y - 1.0 * t <= 0`
+    let terms = vec![
+        (x_var, 2.0 * ratio),
+        (y_var, -(ratio * ratio)),
+        (t_var, -1.0),
+    ];
+    Some((terms, f64::NEG_INFINITY, 1e-7 * (1.0 + viol)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

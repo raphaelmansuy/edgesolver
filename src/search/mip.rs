@@ -56,9 +56,10 @@ use super::{
     crossover,
     cuts::{
         filter_cuts, filter_cuts_with_obj, separate_aggregated_cmir_cuts,
-        separate_aggregated_cmir_cuts_with_implied, separate_clique_cuts, separate_cmir_cuts,
-        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_gf2_zero_half_cuts,
-        separate_lot_sizing_ls_cuts, separate_mixing_set_cuts, separate_network_cutset_cuts,
+        separate_aggregated_cmir_cuts_with_implied, separate_balas_lift_and_project_cuts,
+        separate_clique_cuts, separate_cmir_cuts, separate_disaggregated_vub_cuts,
+        separate_flow_cover_cuts, separate_gf2_zero_half_cuts, separate_lot_sizing_ls_cuts,
+        separate_mixing_set_cuts, separate_multi_row_cmir_cuts, separate_network_cutset_cuts,
         separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
         separate_two_row_split_cuts_with_implied, separate_zero_half_cuts,
     },
@@ -3334,6 +3335,75 @@ fn polish_continuous(
     }
 }
 
+/// Wave 19F-26 — Concurrent Full-MIP Portfolio Racing (Gurobi `ConcurrentMIP` / FICO Xpress):
+/// Launches `workers.clamp(1, 4)` diverse seeded full MILP searches concurrently in `std::thread::scope`,
+/// returning the strictly best verified primal incumbent AND the maximum certified sound dual bound
+/// across all racing configurations (100% sound via Lean 4 Theorem 17 `dual_record_monotone_sound`)!
+pub fn solve_mip_concurrent_portfolio(
+    orig_lp: &LinearProgram,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_nodes: u64,
+    workers: usize,
+) -> MipResult {
+    let w = workers
+        .clamp(1, 4)
+        .min(std::thread::available_parallelism().map_or(1, usize::from));
+    if w <= 1 {
+        return solve_mip(orig_lp, integer_obj, seed, deadline, max_nodes);
+    }
+    let results: Vec<MipResult> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(w);
+        for slot in 0..w {
+            let s_seed = seed ^ (slot as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            handles.push(
+                scope.spawn(move || solve_mip(orig_lp, integer_obj, s_seed, deadline, max_nodes)),
+            );
+        }
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut best = results[0].clone();
+    for r in results.into_iter().skip(1) {
+        best.nodes = best.nodes.saturating_add(r.nodes);
+        best.lp_iters = best.lp_iters.saturating_add(r.lp_iters);
+        best.fj_moves = best.fj_moves.saturating_add(r.fj_moves);
+        if r.status == Status::Infeasible {
+            return r;
+        }
+        if r.dual_bound.is_finite()
+            && (!best.dual_bound.is_finite() || r.dual_bound > best.dual_bound)
+        {
+            best.dual_bound = r.dual_bound;
+        }
+        let r_feas = r.violation <= 1e-7;
+        let b_feas = best.violation <= 1e-7;
+        if r_feas && (!b_feas || r.primal_obj < best.primal_obj - 1e-9) {
+            best.x = r.x;
+            best.primal_obj = r.primal_obj;
+            best.violation = r.violation;
+            if best.status != Status::Optimal {
+                best.status = r.status;
+            }
+        }
+        if r.status == Status::Optimal {
+            best.status = Status::Optimal;
+        }
+    }
+    if best.violation <= 1e-7 && best.dual_bound.is_finite() {
+        let gap_tol = if integer_obj {
+            0.5
+        } else {
+            1e-7 * (1.0 + best.primal_obj.abs())
+        };
+        if best.dual_bound >= best.primal_obj - gap_tol {
+            best.status = Status::Optimal;
+            best.dual_bound = best.dual_bound.min(best.primal_obj);
+        }
+    }
+    best
+}
+
 #[allow(clippy::too_many_arguments)]
 fn solve_mip_with_ub(
     orig_lp: &LinearProgram,
@@ -4361,6 +4431,17 @@ fn solve_tree(
             &root_ux,
             implied_int,
             16,
+        ));
+        raw_cuts.extend(separate_multi_row_cmir_cuts(
+            &active_lp,
+            &root_lp.x,
+            &root_lx,
+            &root_ux,
+            implied_int,
+            16,
+        ));
+        raw_cuts.extend(separate_balas_lift_and_project_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
         ));
         raw_cuts.extend(separate_disaggregated_vub_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
@@ -5782,6 +5863,14 @@ fn solve_tree(
         let mut last_lns = Instant::now();
         let mut lns_round = 0usize;
         let mut best_tree_lp: Option<(usize, Vec<f64>, Vec<f64>)> = None;
+        let init_tree_obj = if best_viol <= 1e-7 {
+            best_obj
+        } else {
+            f64::INFINITY
+        };
+        let mut did_tree_restart = false;
+        let mut did_endgame_polish = false;
+        let tree_start = Instant::now();
         // Wave 17D — Global Dynamic Cut Pool (`<= 64` globally-valid cuts learned at depth <= 3)
         // + Hybrid Best-Bound / Deep-Plunging Worker Scheduling (`plunge_stack`, drained back to `heap` on exit!).
         let mut global_pool: Vec<LinearRow> = Vec::new();
@@ -6422,6 +6511,133 @@ fn solve_tree(
                         }
                     }
                     lns_round += 1;
+                }
+            }
+            // Wave 19E-20 — Mid-Tree Dynamic Restart with Global Cut Preservation (Gurobi / SCIP 10.1 / HiGHS):
+            // When an in-tree incumbent drops `best_obj` significantly below `init_tree_obj` and triggers
+            // >= 12% root reduced-cost + FBBT integer fixings, restart cleanly with re-presolve carrying
+            // `active_lp` + `global_pool` cuts!
+            if allow_rins
+                && !is_restart
+                && !did_tree_restart
+                && restarts_left > 0
+                && (24..=180).contains(&nodes)
+                && best_viol <= 1e-7
+                && best_obj < init_tree_obj - 1e-3 * (1.0 + best_obj.abs())
+                && deadline.is_none_or(|d| {
+                    d.saturating_duration_since(Instant::now())
+                        >= std::time::Duration::from_millis(450)
+                })
+            {
+                let free_before: usize = (0..n)
+                    .filter(|&j| lp.is_int[j] && global_root_ux[j] - global_root_lx[j] > 0.5)
+                    .count();
+                if free_before >= 16 {
+                    let mut r_lx = global_root_lx.clone();
+                    let mut r_ux = global_root_ux.clone();
+                    let eff_ub = best_obj.min(cutoff_ub);
+                    let ok_fix =
+                        reduced_cost_fix(&active_lp, &root_lp.y, eff_ub, &mut r_lx, &mut r_ux)
+                            && fbbt(&active_lp, &mut r_lx, &mut r_ux);
+                    if !ok_fix {
+                        heap.clear();
+                        plunge_stack.clear();
+                        global_lb = global_lb.max(eff_ub);
+                        break;
+                    }
+                    let free_after: usize = (0..n)
+                        .filter(|&j| lp.is_int[j] && r_ux[j] - r_lx[j] > 0.5)
+                        .count();
+                    let newly_fixed = free_before.saturating_sub(free_after);
+                    if newly_fixed >= 4 && newly_fixed * 8 >= free_before {
+                        did_tree_restart = true;
+                        let mut restart_lp = if global_pool.is_empty() {
+                            active_lp.clone()
+                        } else {
+                            active_lp.with_extra_rows(&global_pool)
+                        };
+                        restart_lp.lx = r_lx;
+                        restart_lp.ux = r_ux;
+                        let sub = solve_mip_with_ub(
+                            &restart_lp,
+                            integer_obj,
+                            seed ^ 0x5245_5354_4152_5401,
+                            deadline,
+                            max_nodes.saturating_sub(nodes),
+                            eff_ub,
+                            restarts_left - 1,
+                            false,
+                        );
+                        total_lp_iters += sub.lp_iters;
+                        fj_moves += sub.fj_moves;
+                        nodes += sub.nodes;
+                        if sub.status == Status::Infeasible {
+                            heap.clear();
+                            plunge_stack.clear();
+                            global_lb = global_lb.max(eff_ub);
+                            break;
+                        }
+                        if sub.violation <= 1e-7 && sub.primal_obj < best_obj - 1e-9 {
+                            best_x = sub.x;
+                            best_viol = 0.0;
+                            best_obj = sub.primal_obj;
+                        }
+                        if sub.dual_bound.is_finite() {
+                            global_lb = global_lb.max(sub.dual_bound.min(best_obj));
+                        }
+                        if sub.status == Status::Optimal
+                            || is_closed(global_lb, best_obj, best_viol)
+                        {
+                            heap.clear();
+                            plunge_stack.clear();
+                            break;
+                        }
+                    }
+                }
+            }
+            // Wave 19F-27 — Endgame Polishing Mode (`MIPFocus=1`, final 15% of medium/long solves):
+            // Zero overhead on <= 3.5 s solves; on longer horizons, dedicates one focused Local-Branching
+            // polish burst near the end when dual progress has plateaued with an open gap!
+            if allow_rins
+                && !is_restart
+                && !did_endgame_polish
+                && best_viol <= 1e-7
+                && tree_start.elapsed() >= std::time::Duration::from_secs(3)
+                && let Some(d) = deadline
+                && d.saturating_duration_since(Instant::now())
+                    <= std::time::Duration::from_millis(900)
+                && d.saturating_duration_since(Instant::now())
+                    >= std::time::Duration::from_millis(250)
+            {
+                did_endgame_polish = true;
+                let polish_dl = Some(
+                    (Instant::now() + std::time::Duration::from_millis(550)).min(
+                        d.checked_sub(std::time::Duration::from_millis(80))
+                            .unwrap_or(d),
+                    ),
+                );
+                let node_x = best_tree_lp
+                    .as_ref()
+                    .map_or(root_lp.x.as_slice(), |b| b.1.as_slice());
+                if let Some((px, pv, po)) = dins_local_branching_lns(
+                    lp,
+                    &global_root_lx,
+                    &global_root_ux,
+                    &root_lp.x,
+                    node_x,
+                    &best_x,
+                    best_obj,
+                    integer_obj,
+                    seed ^ 0x454e_4447_414d_4501,
+                    polish_dl,
+                    120,
+                    20,
+                ) && pv <= 1e-7
+                    && po < best_obj - 1e-9
+                {
+                    best_x = px;
+                    best_viol = 0.0;
+                    best_obj = po;
                 }
             }
         }

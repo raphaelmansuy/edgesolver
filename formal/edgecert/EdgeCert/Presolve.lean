@@ -363,4 +363,83 @@ theorem mixing_set_facet_sound
   rcases h1c with rfl | rfl <;> rcases h2c with rfl | rfl <;>
     simp only [Int.mul_zero, Int.mul_one, Int.add_zero] at hc1 hc2 ⊢ <;> omega
 
+/-- **Theorem 30 (`balas_disjunctive_cut_sound`):**
+    Formalizes `src/search/cuts.rs::separate_balas_lift_and_project_cuts` (Wave 19D-14, Balas 1979 /
+    Balas–Ceria–Cornuéjols 1993):
+    For shifted nonnegative `z >= 0` and binary `xk in {0, 1}`, if `a0 * z <= b0` holds whenever
+    `xk = 0` and `a1 * z <= b1` holds whenever `xk = 1`, then for `pi = min(a0, a1)` the exact
+    Balas disjunctive cut `pi * z + (b0 - b1) * xk <= b0` holds for EVERY feasible `(z, xk)`! -/
+theorem balas_disjunctive_cut_sound
+    (a0 a1 b0 b1 z xk : Int)
+    (hz : 0 ≤ z)
+    (hx0 : 0 ≤ xk) (hx1 : xk ≤ 1)
+    (h0 : xk = 0 → a0 * z ≤ b0)
+    (h1 : xk = 1 → a1 * z ≤ b1) :
+    (if a0 ≤ a1 then a0 else a1) * z + (b0 - b1) * xk ≤ b0 := by
+  have hx : xk = 0 ∨ xk = 1 := by omega
+  rcases hx with rfl | rfl
+  · have hr := h0 rfl
+    split
+    · omega
+    · next hnot =>
+      have hle : a1 ≤ a0 := by omega
+      have hm : a1 * z ≤ a0 * z := Int.mul_le_mul_of_nonneg_right hle hz
+      omega
+  · have hr := h1 rfl
+    split
+    · next hle =>
+      have hm : a0 * z ≤ a1 * z := Int.mul_le_mul_of_nonneg_right hle hz
+      omega
+    · omega
+
+/-- **Theorem 31 (`perspective_cut_sound`):**
+    Formalizes `src/search/minlp.rs::separate_perspective_cut` (Wave 19G-29, Günlük & Linderoth 2010):
+    For `t >= 0`, `y in {0, 1}` with `y = 0 -> x = 0` and `y = 1 -> t >= x * x`, clearing the
+    denominator `yb^2` (`yb > 0`) proves the exact perspective cut `yb^2 * t >= 2*xb*yb*x - xb^2*y`! -/
+theorem perspective_cut_sound
+    (t x y xb yb : Int)
+    (ht : 0 ≤ t)
+    (hy0 : 0 ≤ y) (hy1 : y ≤ 1)
+    (h0 : y = 0 → x = 0)
+    (h1 : y = 1 → x * x ≤ t) :
+    2 * xb * yb * x - xb * xb * y ≤ yb * yb * t := by
+  have hy : y = 0 ∨ y = 1 := by omega
+  rcases hy with rfl | rfl
+  · have hx := h0 rfl
+    subst hx
+    have hsq : 0 ≤ yb * yb := Int.mul_self_nonneg yb
+    have hprod : 0 ≤ yb * yb * t := Int.mul_nonneg hsq ht
+    simp only [Int.mul_zero, Int.sub_zero]
+    exact hprod
+  · have hxt := h1 rfl
+    have hsq_nonneg : 0 ≤ (yb * x - xb) * (yb * x - xb) := Int.mul_self_nonneg (yb * x - xb)
+    have hexp : (yb * x - xb) * (yb * x - xb) = yb * yb * (x * x) - 2 * xb * yb * x + xb * xb := by
+      simp only [Int.sub_mul, Int.mul_sub, Int.mul_assoc]
+      have hcomm1 : xb * (yb * x) = yb * (x * xb) := by
+        rw [← Int.mul_assoc, Int.mul_comm xb yb, Int.mul_assoc, Int.mul_comm xb x]
+      have hcomm2 : x * (yb * x) = yb * (x * x) := by
+        rw [← Int.mul_assoc, Int.mul_comm x yb, Int.mul_assoc]
+      rw [hcomm1, hcomm2]
+      omega
+    have hmono : yb * yb * (x * x) ≤ yb * yb * t :=
+      Int.mul_le_mul_of_nonneg_left hxt (Int.mul_self_nonneg yb)
+    simp only [Int.mul_one]
+    omega
+
+/-- **Theorem 32 (`benders_opt_cut_sound`):**
+    Formalizes `src/search/benders.rs::separate_benders_block` (Wave 19G-28, Benders 1962):
+    For fixed recourse constraint `a * x + b * y >= h`, `x >= 0`, dual multiplier `pi >= 0` with
+    `pi * a <= c` (dual feasibility), `c * x >= pi * h - (pi * b) * y` holds for ALL feasible `(x, y)`! -/
+theorem benders_opt_cut_sound
+    (a b c h pi x y : Int)
+    (hx : 0 ≤ x) (hpi : 0 ≤ pi)
+    (hdual : pi * a ≤ c)
+    (hrow : h ≤ a * x + b * y) :
+    pi * h - (pi * b) * y ≤ c * x := by
+  have h1 : pi * h ≤ pi * (a * x + b * y) := Int.mul_le_mul_of_nonneg_left hrow hpi
+  have h2 : (pi * a) * x ≤ c * x := Int.mul_le_mul_of_nonneg_right hdual hx
+  have h3 : pi * (a * x + b * y) = (pi * a) * x + (pi * b) * y := by
+    rw [Int.mul_add, Int.mul_assoc, Int.mul_assoc]
+  omega
+
 end EdgeCert

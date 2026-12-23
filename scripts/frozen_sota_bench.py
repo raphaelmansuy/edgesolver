@@ -206,6 +206,11 @@ def main() -> int:
         help="Include 40 additional distinct real MIPLIB models across tmp/71,81..85,audit67,68,92 (200 models total!)",
     )
     ap.add_argument(
+        "--all231",
+        action="store_true",
+        help="Include ALL 231 distinct clean real MIPLIB models on disk (200 strictly non-dev + 31 dev!)",
+    )
+    ap.add_argument(
         "--only-panel",
         default=None,
         help="Optional single panel filter (e.g. specs94_heldout)",
@@ -296,7 +301,7 @@ def main() -> int:
                 )
             )
 
-        if args.mega or args.ultra:
+        if args.mega or args.ultra or args.all231:
             mega_pool: list[Path] = []
             for folder in (
                 "tmp/unseen",
@@ -312,11 +317,15 @@ def main() -> int:
                 "tmp/audit67",
                 "tmp/71",
                 "tmp/92",
+                "tmp/chain",
+                "tmp/general",
+                "tmp",
             ):
                 dpath = Path(folder)
                 if not dpath.is_dir():
                     continue
-                for p in sorted(dpath.rglob("*.mps")):
+                it = sorted(dpath.glob("*.mps")) if folder == "tmp" else sorted(dpath.rglob("*.mps"))
+                for p in it:
                     if p.stem in seen_names or any(
                         tok in p.stem
                         for tok in (
@@ -343,7 +352,7 @@ def main() -> int:
                         args.threads,
                     )
                 )
-            if args.ultra:
+            if args.ultra or args.all231:
                 ultra_slice = mega_pool[40:80]
                 if ultra_slice and want(f"miplib_ultra_{len(ultra_slice)}"):
                     report["panels"].append(
@@ -351,6 +360,18 @@ def main() -> int:
                             f"miplib_ultra_{len(ultra_slice)}",
                             binary,
                             ultra_slice,
+                            bgt(2.0),
+                            args.threads,
+                        )
+                    )
+            if args.all231:
+                rest_slice = mega_pool[80:]
+                if rest_slice and want(f"miplib_tail_{len(rest_slice)}"):
+                    report["panels"].append(
+                        eval_panel(
+                            f"miplib_tail_{len(rest_slice)}",
+                            binary,
+                            rest_slice,
                             bgt(2.0),
                             args.threads,
                         )

@@ -1,5 +1,6 @@
 mod assignment;
 pub mod bbo;
+pub mod benders;
 pub mod bound_bus;
 pub mod cdcl;
 pub mod clauses;
@@ -12,6 +13,7 @@ mod flow;
 mod general;
 mod gpu;
 mod heuristics;
+pub mod hsd;
 pub mod iis;
 pub mod ipm;
 pub mod ipopt_nlp;
