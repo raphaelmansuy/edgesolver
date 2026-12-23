@@ -775,14 +775,33 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         if !changed && !probed_done && lp.is_int.contains(&true) {
             probed_done = true;
             match probing::probe_binaries(
-                &rows, &lc, &uc, &row_alive, &lp.is_int, &mut lx, &mut ux, &var_fixed,
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &lp.is_int,
+                &mut lx,
+                &mut ux,
+                &var_fixed,
             ) {
                 Ok(out) => {
                     probed_conflicts = out.conflicts;
                     probed_implied = out.implied_bounds;
-                    if out.fixed_vars > 0 || out.tightened_bounds > 0 {
+                    bigm_tightened += out.tightened_coeffs;
+                    if out.fixed_vars > 0 || out.tightened_bounds > 0 || out.tightened_coeffs > 0 {
                         changed = true;
                         deg1_active = true;
+                        if out.tightened_coeffs > 0 && (16..=200_000).contains(&m) {
+                            match strengthen::merge_parallel_rows(
+                                &mut rows,
+                                &mut lc,
+                                &mut uc,
+                                &mut row_alive,
+                            ) {
+                                Ok(_) => {}
+                                Err(()) => return PresolveOutcome::Infeasible,
+                            }
+                        }
                     }
                 }
                 Err(()) => return PresolveOutcome::Infeasible,

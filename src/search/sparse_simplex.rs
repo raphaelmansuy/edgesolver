@@ -77,7 +77,18 @@ impl SparseBasis {
     }
 
     /// Markowitz minimum-degree sparse LU factorization with threshold partial pivoting (tau = 0.1).
+    #[cfg(test)]
     pub(super) fn factorize(lp: &LinearProgram, basis: &[usize]) -> Option<Self> {
+        Self::factorize_with_deadline(lp, basis, None)
+    }
+
+    /// Deadline-safe Markowitz sparse LU factorization (prevents O(m^3) fill-in bursts on dense
+    /// crash bases like `cmflsp50-24-8-8` from ever overrunning hard real-time deadlines!).
+    pub(super) fn factorize_with_deadline(
+        lp: &LinearProgram,
+        basis: &[usize],
+        deadline: Option<Instant>,
+    ) -> Option<Self> {
         let m = lp.num_cons;
         let n = lp.num_vars;
 
@@ -134,7 +145,10 @@ impl SparseBasis {
         const TAU: f64 = 0.1;
         const PIV_ZERO: f64 = 1e-12;
 
-        for _step in 0..m {
+        for step in 0..m {
+            if step & 31 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+                return None;
+            }
             // 1. Check for degree-1 column or row singletons FIRST (zero fill-in!).
             let mut chosen: Option<(usize, usize, f64)> = None;
 
@@ -1099,6 +1113,32 @@ pub fn solve_sparse_dual_simplex_cached(
     extract_gmi: bool,
     deadline: Option<Instant>,
 ) -> Option<SimplexResult> {
+    solve_sparse_dual_simplex_cancellable(
+        orig_lp,
+        pre_eq,
+        lx_override,
+        ux_override,
+        warm_basis,
+        max_pivots,
+        extract_gmi,
+        deadline,
+        None,
+    )
+}
+
+/// Wave 16B — Cancellable Sparse Dual Simplex entry point for Concurrent Root Portfolio Racing!
+#[allow(clippy::too_many_arguments)]
+pub fn solve_sparse_dual_simplex_cancellable(
+    orig_lp: &LinearProgram,
+    pre_eq: Option<Option<&Equilibration>>,
+    lx_override: Option<&[f64]>,
+    ux_override: Option<&[f64]>,
+    warm_basis: Option<&BasisState>,
+    max_pivots: usize,
+    extract_gmi: bool,
+    deadline: Option<Instant>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<SimplexResult> {
     let n = orig_lp.num_vars;
     let m = orig_lp.num_cons;
     if m == 0 || n == 0 || m > 10_000 {
@@ -1197,7 +1237,7 @@ pub fn solve_sparse_dual_simplex_cached(
     if let Some(wb) = warm_basis
         && wb.basis.len() == m
         && wb.status.len() == total
-        && let Some(fac) = SparseBasis::factorize(lp, &wb.basis)
+        && let Some(fac) = SparseBasis::factorize_with_deadline(lp, &wb.basis, deadline)
     {
         basis = wb.basis.clone();
         status = wb.status.clone();
@@ -1264,7 +1304,7 @@ pub fn solve_sparse_dual_simplex_cached(
             }
         }
         if crashed > 0
-            && let Some(fac) = SparseBasis::factorize(lp, &basis)
+            && let Some(fac) = SparseBasis::factorize_with_deadline(lp, &basis, deadline)
         {
             lu = fac;
         } else {
@@ -1469,7 +1509,10 @@ pub fn solve_sparse_dual_simplex_cached(
             lu.btran(&c_b, &mut work, &mut y);
             record.observe(&y, eq_ref.map(|eq| eq.row_scale.as_slice()));
         }
-        if iter & 7 == 0 && deadline.is_some_and(|d| Instant::now() >= d) {
+        if iter & 7 == 0
+            && (cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                || deadline.is_some_and(|d| Instant::now() >= d))
+        {
             lp_status = LpStatus::TimeLimit;
             break;
         }
@@ -1618,7 +1661,8 @@ pub fn solve_sparse_dual_simplex_cached(
                 perturbed = false;
                 zero_steps = 0;
                 if lu.has_updates() {
-                    let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                    let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline)
+                    else {
                         return interrupted(record, pivots);
                     };
                     lu = next;
@@ -1648,7 +1692,7 @@ pub fn solve_sparse_dual_simplex_cached(
                 }
             }
             if lu.has_updates() {
-                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                     return interrupted(record, pivots);
                 };
                 lu = next;
@@ -1877,7 +1921,7 @@ pub fn solve_sparse_dual_simplex_cached(
 
         if infeasible || enter_j == usize::MAX {
             if lu.has_updates() {
-                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                     return interrupted(record, pivots);
                 };
                 lu = next;
@@ -1922,7 +1966,7 @@ pub fn solve_sparse_dual_simplex_cached(
                 piv_col[r] = 0.0;
             }
             if lu.has_updates() {
-                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                     return interrupted(record, pivots);
                 };
                 lu = next;
@@ -2052,7 +2096,7 @@ pub fn solve_sparse_dual_simplex_cached(
         // FLOP-aware adaptive refactorization: trigger clean Markowitz LU whenever Forrest–Tomlin
         // eta nonzeros exceed `2x` base LU fill (eliminating dense spike slowdowns on tail LPs!).
         if !ft_ok || lu.row_etas.len() >= update_limit || lu.row_eta_nnz > eta_nnz_cap {
-            let Some(next) = SparseBasis::factorize(lp, &basis) else {
+            let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                 return interrupted(record, pivots);
             };
             lu = next;
@@ -2512,7 +2556,7 @@ pub fn solve_sparse_primal_simplex(
     if let Some(wb) = warm_basis
         && wb.basis.len() == m
         && wb.status.len() == total
-        && let Some(fac) = SparseBasis::factorize(lp, &wb.basis)
+        && let Some(fac) = SparseBasis::factorize_with_deadline(lp, &wb.basis, deadline)
     {
         basis = wb.basis.clone();
         status = wb.status.clone();
@@ -2702,7 +2746,7 @@ pub fn solve_sparse_primal_simplex(
 
         if enter_j == usize::MAX {
             if lu.has_updates() {
-                let Some(next) = SparseBasis::factorize(lp, &basis) else {
+                let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                     return interrupted(record, pivots);
                 };
                 lu = next;
@@ -2876,7 +2920,7 @@ pub fn solve_sparse_primal_simplex(
         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
         pivots += 1;
         if !ft_ok || lu.row_etas.len() >= 300 || lu.row_eta_nnz > 16 * m.max(64) {
-            let Some(next) = SparseBasis::factorize(lp, &basis) else {
+            let Some(next) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) else {
                 return interrupted(record, pivots);
             };
             lu = next;

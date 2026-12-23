@@ -196,6 +196,11 @@ def main() -> int:
         help="Include ALL extra real MIPLIB models from tmp/95 & tmp/87..93 (120 models total!)",
     )
     ap.add_argument(
+        "--mega",
+        action="store_true",
+        help="Include 40 more clean distinct real MIPLIB models from tmp/68,78..85,audit67,review69,unseen (160 models total!)",
+    )
+    ap.add_argument(
         "--only-panel",
         default=None,
         help="Optional single panel filter (e.g. specs94_heldout)",
@@ -285,6 +290,44 @@ def main() -> int:
                     args.threads,
                 )
             )
+
+        if args.mega:
+            mega_pool: list[Path] = []
+            for folder in (
+                "tmp/unseen",
+                "tmp/review69",
+                "tmp/68",
+                "tmp/78",
+                "tmp/79",
+                "tmp/80",
+                "tmp/81",
+                "tmp/82",
+                "tmp/83",
+                "tmp/85",
+                "tmp/audit67",
+            ):
+                dpath = Path(folder)
+                if not dpath.is_dir():
+                    continue
+                for p in sorted(dpath.glob("*.mps")):
+                    if p.stem in seen_names or any(
+                        tok in p.stem
+                        for tok in ("-bounded", "-columns", "-rows", "-joint", "slots-")
+                    ):
+                        continue
+                    seen_names.add(p.stem)
+                    mega_pool.append(p)
+            mega_slice = mega_pool[:40]
+            if mega_slice and want(f"miplib_mega_{len(mega_slice)}"):
+                report["panels"].append(
+                    eval_panel(
+                        f"miplib_mega_{len(mega_slice)}",
+                        binary,
+                        mega_slice,
+                        bgt(2.0),
+                        args.threads,
+                    )
+                )
 
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2))

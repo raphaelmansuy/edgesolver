@@ -248,4 +248,24 @@ theorem dual_forced_binary_subst_sound
   refine ⟨⟨hw0, hw1, by omega⟩, ?_⟩
   exact Int.mul_le_mul_of_nonpos_left hup hcy
 
+/-- **Theorem 22 (`probed_bigm_tighten_sound`):**
+    Formalizes `src/search/presolve/probing.rs` Wave 16A Probing-Guided Implied-Bound Coefficient
+    Tightening (Achterberg et al. 2020 §3.6.3):
+    For a one-sided `>=` constraint `s + a * y >= lc` with `y in {0, 1}` and `a >= 0`:
+    if probing `y = 1` implies `s >= m1_other` and `0 <= shrink <= (m1_other + a) - lc`, then
+    replacing `a -> a - shrink` preserves 100% of feasible integer assignments `(s, y)`! -/
+theorem probed_bigm_tighten_sound
+    (s a lc m1_other shrink y : Int)
+    (hy0 : 0 ≤ y) (hy1 : y ≤ 1)
+    (hfeas : s + a * y ≥ lc)
+    (hprobe : y = 1 → s ≥ m1_other)
+    (hsh : shrink ≤ (m1_other + a) - lc) :
+    s + (a - shrink) * y ≥ lc := by
+  have hy : y = 0 ∨ y = 1 := by omega
+  rcases hy with rfl | rfl
+  · simp only [Int.mul_zero, Int.add_zero] at hfeas ⊢; exact hfeas
+  · have hm := hprobe rfl
+    simp only [Int.mul_one] at hfeas ⊢
+    omega
+
 end EdgeCert

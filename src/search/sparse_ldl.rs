@@ -641,6 +641,29 @@ impl SymbolicLdl {
         diag_reg: Option<&[f64]>,
         pivot_tol: f64,
     ) -> Option<NumericLdl> {
+        self.factorize_inner(entries, diag_reg, pivot_tol, true)
+    }
+
+    /// Strict Symmetric Positive-Definite (SPD) fast path for LP barrier normal equations
+    /// (`M = A D^2 A^T + reg * I`): returns `None` immediately on any non-positive pivot so
+    /// the caller's regularization ladder (`reg *= 100`) bumps cleanly in milliseconds instead
+    /// of triggering an O(n^3) indefinite Bunch–Kaufman saddle-point fallback!
+    pub fn factorize_spd(
+        &self,
+        entries: &[(usize, usize, f64)],
+        diag_reg: Option<&[f64]>,
+        pivot_tol: f64,
+    ) -> Option<NumericLdl> {
+        self.factorize_inner(entries, diag_reg, pivot_tol, false)
+    }
+
+    fn factorize_inner(
+        &self,
+        entries: &[(usize, usize, f64)],
+        diag_reg: Option<&[f64]>,
+        pivot_tol: f64,
+        allow_bunch_kaufman: bool,
+    ) -> Option<NumericLdl> {
         let n = self.n;
         // Zero-per-column-allocation flat CSC assembly of permuted upper triangle `B = P A P^T`!
         let mut diag_b = vec![0.0f64; n];
@@ -1247,6 +1270,9 @@ impl SymbolicLdl {
         }
 
         if hit_zero_pivot {
+            if !allow_bunch_kaufman {
+                return None;
+            }
             // Unregularized zero-diagonal or strongly indefinite saddle point -> exact 1×1 & 2×2
             // Duff–Reid Bunch–Kaufman symmetric indefinite block pivoting with exact inertia!
             return self.factorize_bunch_kaufman_2x2(entries, diag_reg, pivot_tol);

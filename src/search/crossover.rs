@@ -163,10 +163,12 @@ pub(super) fn attempt(
         }
     }
 
-    // Factorize crash basis; if singular (linearly dependent crash columns), fall back safely
+    // Factorize crash basis; if singular or deadline-aborted on dense fill-in, fall back safely
     // to incremental pivot-checked crash starting from logical `B = -I_m`!
-    let mut lu = if let Some(fac) = SparseBasis::factorize(lp, &basis) {
+    let mut lu = if let Some(fac) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) {
         fac
+    } else if deadline.is_some_and(|d| Instant::now() >= d) {
+        return None;
     } else {
         for i in 0..m {
             basis[i] = n + i;
@@ -215,16 +217,19 @@ pub(super) fn attempt(
                 };
                 fac.push_eta(piv_r, &u);
                 if fac.etas.len() >= 64
-                    && let Some(fresh) = SparseBasis::factorize(lp, &basis)
+                    && let Some(fresh) = SparseBasis::factorize_with_deadline(lp, &basis, deadline)
                 {
                     fac = fresh;
                 }
             }
         }
         if !fac.etas.is_empty()
-            && let Some(fresh) = SparseBasis::factorize(lp, &basis)
+            && let Some(fresh) = SparseBasis::factorize_with_deadline(lp, &basis, deadline)
         {
             fac = fresh;
+        }
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return None;
         }
         fac
     };
@@ -397,7 +402,7 @@ pub(super) fn attempt(
             lu.push_eta(leave_r, &u);
             push_pivots += 1;
             if lu.etas.len() >= 64 || lu.eta_nnz > 4 * m + 4_000 {
-                if let Some(fresh) = SparseBasis::factorize(lp, &basis) {
+                if let Some(fresh) = SparseBasis::factorize_with_deadline(lp, &basis, deadline) {
                     lu = fresh;
                     recompute_xb(&status, &x_val, &lu, &mut rhs, &mut work, &mut x_b);
                     for (r, &bv) in basis.iter().enumerate() {

@@ -15,8 +15,8 @@ use super::{
 };
 use std::time::Instant;
 
-/// Solve a linear program (up to 80,000+ constraints) via Ruiz-Equilibrated
-/// Sparse/Dense Mehrotra Predictor-Corrector Interior-Point Barrier Method!
+/// Solve a linear program (up to 120,000 constraints) via Ruiz-Equilibrated
+/// Sparse/Dense Mehrotra + Gondzio Predictor-Corrector Interior-Point Barrier Method!
 pub fn solve_ipm(
     orig_lp: &LinearProgram,
     lx_override: Option<&[f64]>,
@@ -25,6 +25,32 @@ pub fn solve_ipm(
     max_iters: usize,
     deadline: Option<Instant>,
 ) -> Option<LpSolution> {
+    solve_ipm_cancellable(
+        orig_lp,
+        lx_override,
+        ux_override,
+        tol,
+        max_iters,
+        deadline,
+        None,
+    )
+}
+
+/// Wave 16B — Cancellable Mehrotra+Gondzio Barrier entry point for Concurrent Root Portfolio Racing
+/// (Gurobi `Method=3` / COPT / Xpress `DEFAULTALG=4`): stops within one iteration when sibling wins!
+pub fn solve_ipm_cancellable(
+    orig_lp: &LinearProgram,
+    lx_override: Option<&[f64]>,
+    ux_override: Option<&[f64]>,
+    tol: f64,
+    max_iters: usize,
+    deadline: Option<Instant>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<LpSolution> {
+    let cancelled = || {
+        cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+            || deadline.is_some_and(|d| Instant::now() >= d)
+    };
     let n = orig_lp.num_vars;
     let m = orig_lp.num_cons;
     if n == 0 || m == 0 || m > 120_000 || n > 200_000 {
@@ -363,7 +389,7 @@ pub fn solve_ipm(
             map_prices(&y, &mut y_s);
             record.observe(&y_s, Some(&eq.row_scale));
         }
-        if deadline.is_some_and(|d| Instant::now() >= d) {
+        if cancelled() {
             status = LpStatus::TimeLimit;
             break;
         }
@@ -442,12 +468,12 @@ pub fn solve_ipm(
             }
             let mut reg = 1e-10;
             for _ in 0..8 {
-                if deadline.is_some_and(|d| Instant::now() >= d) {
+                if cancelled() {
                     status = LpStatus::TimeLimit;
                     break;
                 }
                 diag_reg.fill(reg);
-                if let Some(num) = sym.factorize(&sparse_triplets, Some(&diag_reg), 1e-15)
+                if let Some(num) = sym.factorize_spd(&sparse_triplets, Some(&diag_reg), 1e-15)
                     && num.n_pos == m_std
                 {
                     sparse_num = Some(num);
@@ -479,7 +505,7 @@ pub fn solve_ipm(
                                 let mut rhs_u = vec![0.0; m_std];
                                 let mut w_buf = vec![0.0; m_std];
                                 for (off, z_out) in z_chunk.iter_mut().enumerate() {
-                                    if deadline.is_some_and(|d| Instant::now() >= d) {
+                                    if cancelled() {
                                         af.store(true, std::sync::atomic::Ordering::Relaxed);
                                         return;
                                     }
@@ -500,7 +526,7 @@ pub fn solve_ipm(
                     let mut rhs_u = vec![0.0; m_std];
                     let mut w_buf = vec![0.0; m_std];
                     for (q, &j) in dense_cols.iter().enumerate() {
-                        if deadline.is_some_and(|d| Instant::now() >= d) {
+                        if cancelled() {
                             aborted = true;
                             break;
                         }
@@ -566,7 +592,7 @@ pub fn solve_ipm(
             let mut reg = 1e-10;
             let mut ok = false;
             for _ in 0..8 {
-                if deadline.is_some_and(|d| Instant::now() >= d) {
+                if cancelled() {
                     status = LpStatus::TimeLimit;
                     break;
                 }

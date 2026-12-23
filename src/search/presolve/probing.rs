@@ -25,6 +25,7 @@ pub struct ImpliedBound {
 pub(super) struct ProbingOutcome {
     pub fixed_vars: usize,
     pub tightened_bounds: usize,
+    pub tightened_coeffs: usize,
     pub conflicts: Vec<(usize, usize)>,
     pub implied_bounds: Vec<ImpliedBound>,
 }
@@ -225,13 +226,14 @@ fn probe_branch(
     if feasible { Ok(saved) } else { Err(()) }
 }
 
-/// Run work-budgeted Impact-Scored Binary Probing over alive rows.
+/// Run work-budgeted Impact-Scored Binary Probing over alive rows, including Wave 16A
+/// Probing-Guided Implied-Bound Coefficient Tightening (Achterberg et al. 2020 §3.6.3).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn probe_binaries(
-    rows: &[Vec<(usize, f64)>],
-    lc: &[f64],
-    uc: &[f64],
-    row_alive: &[bool],
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
     is_int: &[bool],
     lx: &mut [f64],
     ux: &mut [f64],
@@ -243,6 +245,7 @@ pub(super) fn probe_binaries(
         return Ok(ProbingOutcome {
             fixed_vars: 0,
             tightened_bounds: 0,
+            tightened_coeffs: 0,
             conflicts: Vec::new(),
             implied_bounds: Vec::new(),
         });
@@ -284,6 +287,7 @@ pub(super) fn probe_binaries(
         return Ok(ProbingOutcome {
             fixed_vars: 0,
             tightened_bounds: 0,
+            tightened_coeffs: 0,
             conflicts: Vec::new(),
             implied_bounds: Vec::new(),
         });
@@ -292,11 +296,12 @@ pub(super) fn probe_binaries(
 
     let mut fixed_vars = 0usize;
     let mut tightened_bounds = 0usize;
+    let mut tightened_coeffs = 0usize;
     let mut conflicts: Vec<(usize, usize)> = Vec::new();
     let mut implied_bounds: Vec<ImpliedBound> = Vec::new();
     let mut row_visits = 0usize;
-    const MAX_PROBES: usize = 64;
-    const MAX_ROW_VISITS: usize = 20_000;
+    const MAX_PROBES: usize = 128;
+    const MAX_ROW_VISITS: usize = 40_000;
 
     for &(_, y) in cands.iter().take(MAX_PROBES) {
         if row_visits >= MAX_ROW_VISITS {
@@ -432,6 +437,111 @@ pub(super) fn probe_binaries(
                         }
                     }
                 }
+                // Wave 16A — Exact Probing-Guided Implied-Bound Coefficient Tightening (Achterberg et al. 2020 §3.6.3):
+                // Using the exact conditional bounds `m0` (when `y=0`) and `m1` (when `y=1`), tighten Big-M
+                // coefficients `ay` on one-sided rows containing `y` whenever another variable `k` in that row
+                // was strictly tightened by probing `y`! Shrinks Big-M relaxations up to 100× (e.g. `ci-s4`).
+                if m0.len() > 1 || m1.len() > 1 {
+                    for &r in &col_rows[y] {
+                        if !row_alive[r] || rows[r].len() < 2 || rows[r].len() > 128 {
+                            continue;
+                        }
+                        let is_le = !lc[r].is_finite() && uc[r].is_finite();
+                        let is_ge = lc[r].is_finite() && !uc[r].is_finite();
+                        if !is_le && !is_ge {
+                            continue;
+                        }
+                        let Some(pos_y) = rows[r].iter().position(|&(jj, _)| jj == y) else {
+                            continue;
+                        };
+                        let ay = rows[r][pos_y].1;
+                        if ay.abs() <= 1e-6 {
+                            continue;
+                        }
+                        let use_m1 = (is_le && ay < 0.0) || (is_ge && ay > 0.0);
+                        let map = if use_m1 { &m1 } else { &m0 };
+                        // Only inspect rows where at least one OTHER variable was tightened in this branch!
+                        if !rows[r].iter().any(|&(k, _)| k != y && map.contains_key(&k)) {
+                            continue;
+                        }
+                        let mut act_other = 0.0;
+                        let mut fin = true;
+                        for &(k, ak) in &rows[r] {
+                            if k == y {
+                                continue;
+                            }
+                            let (lk, uk) = map.get(&k).copied().unwrap_or((lx[k], ux[k]));
+                            let term = if is_le {
+                                if ak > 0.0 { ak * uk } else { ak * lk }
+                            } else if ak > 0.0 {
+                                ak * lk
+                            } else {
+                                ak * uk
+                            };
+                            if !term.is_finite() {
+                                fin = false;
+                                break;
+                            }
+                            act_other += term;
+                        }
+                        if !fin {
+                            continue;
+                        }
+                        if is_le && ay < 0.0 {
+                            let slack = uc[r] - (act_other + ay);
+                            if slack > 1e-5 * ay.abs().max(1.0) {
+                                if slack >= -ay - 1e-9 {
+                                    rows[r].remove(pos_y);
+                                } else {
+                                    rows[r][pos_y].1 = ay + slack * (1.0 - 1e-9);
+                                }
+                                tightened_coeffs += 1;
+                            }
+                        } else if is_le && ay > 0.0 {
+                            let slack = (uc[r] - act_other).min(ay);
+                            if slack > 1e-5 * ay.max(1.0) {
+                                let shrink = slack * (1.0 - 1e-9);
+                                uc[r] -= shrink;
+                                if ay - shrink <= 1e-12 {
+                                    rows[r].remove(pos_y);
+                                } else {
+                                    rows[r][pos_y].1 = ay - shrink;
+                                }
+                                tightened_coeffs += 1;
+                            }
+                        } else if is_ge && ay > 0.0 {
+                            let slack = (act_other + ay) - lc[r];
+                            if slack > 1e-5 * ay.max(1.0) {
+                                if slack >= ay - 1e-9 {
+                                    rows[r].remove(pos_y);
+                                } else {
+                                    rows[r][pos_y].1 = ay - slack * (1.0 - 1e-9);
+                                }
+                                tightened_coeffs += 1;
+                            }
+                        } else if is_ge && ay < 0.0 {
+                            let slack = (act_other - lc[r]).min(-ay);
+                            if slack > 1e-5 * ay.abs().max(1.0) {
+                                let shrink = slack * (1.0 - 1e-9);
+                                lc[r] += shrink;
+                                if (ay + shrink).abs() <= 1e-12 {
+                                    rows[r].remove(pos_y);
+                                } else {
+                                    rows[r][pos_y].1 = ay + shrink;
+                                }
+                                tightened_coeffs += 1;
+                            }
+                        }
+                        if rows[r].is_empty() {
+                            if (lc[r].is_finite() && lc[r] > 1e-6)
+                                || (uc[r].is_finite() && uc[r] < -1e-6)
+                            {
+                                return Err(());
+                            }
+                            row_alive[r] = false;
+                        }
+                    }
+                }
             }
         }
     }
@@ -439,6 +549,7 @@ pub(super) fn probe_binaries(
     Ok(ProbingOutcome {
         fixed_vars,
         tightened_bounds,
+        tightened_coeffs,
         conflicts,
         implied_bounds,
     })

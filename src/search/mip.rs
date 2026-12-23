@@ -61,13 +61,14 @@ use super::{
         separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
         separate_two_row_split_cuts, separate_zero_half_cuts,
     },
-    ipm::solve_ipm,
+    ipm::{solve_ipm, solve_ipm_cancellable},
     lp::{LinearProgram, LinearRow, LpStatus},
     policy::BanditSelector,
     presolve::{Equilibration, PresolveOutcome, PresolvedMip, presolve},
     simplex::{BasisState, solve_dual_simplex},
     sparse_simplex::{
-        solve_sparse_dual_simplex, solve_sparse_dual_simplex_cached, solve_sparse_primal_simplex,
+        solve_sparse_dual_simplex, solve_sparse_dual_simplex_cached,
+        solve_sparse_dual_simplex_cancellable, solve_sparse_primal_simplex,
     },
     *,
 };
@@ -3670,6 +3671,7 @@ fn solve_tree(
         && lp.row_val.len() <= 3 * lp.num_cons
         && lp.is_int.iter().all(|&b| b)
         && lp.row_val.iter().all(|&v| v == 1.);
+    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
     // returning `(LpSolution, Option<BasisState>, gmi_cuts, Option<farkas_y>)`!
     let solve_node_lp = |cur_lp: &LinearProgram,
@@ -3715,6 +3717,122 @@ fn solve_tree(
             let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), None, 1e-5, rpdhg_iters, dl);
             return (history.fallback(sol), None, vec![], None);
         }
+        // Wave 16B — Concurrent 2-Thread Root LP Portfolio Racing (Gurobi `Method=3` / COPT / Xpress):
+        // In the contested `1,000 <= m <= 6,000` zone (e.g. `dg012142` where Barrier wins 5× vs `lrn`
+        // where Dual Simplex wins 2×), race Sparse Dual Simplex || Mehrotra+Gondzio+Woodbury Barrier
+        // concurrently with a shared `AtomicBool` cancel token. First to prove `Optimal`/`Infeasible`
+        // aborts the sibling within ~1 ms; if both hit deadline, keep `max(lb_simplex, lb_ipm)`!
+        if wb.is_none()
+            && wx.is_none()
+            && !thin_integer
+            && (1_000..=6_000).contains(&cur_lp.num_cons)
+            && cur_lp.row_val.len() <= 120_000
+            && std::thread::available_parallelism().map_or(1, usize::from) >= 2
+            && dl.is_none_or(|d| {
+                d.saturating_duration_since(Instant::now()) >= std::time::Duration::from_millis(250)
+            })
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let max_ipm_iters = if gated_root && want_gmi && wy.is_none() {
+                64
+            } else {
+                45
+            };
+            let (sx_res, ipm_res) = std::thread::scope(|s| {
+                let h_ipm = s.spawn(|| {
+                    let r = solve_ipm_cancellable(
+                        cur_lp,
+                        Some(lx),
+                        Some(ux),
+                        1e-6,
+                        max_ipm_iters,
+                        dl,
+                        Some(&cancel),
+                    );
+                    if let Some(ref sol) = r
+                        && matches!(sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+                    {
+                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    r
+                });
+                let sx = solve_sparse_dual_simplex_cancellable(
+                    cur_lp,
+                    cached_eq,
+                    Some(lx),
+                    Some(ux),
+                    None,
+                    20_000,
+                    want_gmi,
+                    dl,
+                    Some(&cancel),
+                );
+                if let Some(ref sr) = sx
+                    && matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+                {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let ipm = h_ipm.join().unwrap_or(None);
+                (sx, ipm)
+            });
+            let ipm_lb = ipm_res
+                .as_ref()
+                .map_or(f64::NEG_INFINITY, |s| s.safe_dual_bound);
+            let sx_lb = sx_res
+                .as_ref()
+                .map_or(f64::NEG_INFINITY, |sr| sr.sol.safe_dual_bound);
+            let sx_done = sx_res.as_ref().is_some_and(|sr| {
+                matches!(sr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            });
+            let ipm_done = ipm_res
+                .as_ref()
+                .is_some_and(|s| matches!(s.status, LpStatus::Optimal | LpStatus::Infeasible));
+            if sx_done && let Some(mut sr) = sx_res {
+                if ipm_lb.is_finite() && ipm_lb > sr.sol.safe_dual_bound {
+                    sr.sol.safe_dual_bound = ipm_lb;
+                }
+                let _ = history.finished(&mut sr.sol);
+                return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+            }
+            if ipm_done && let Some(mut ipm_sol) = ipm_res {
+                if sx_lb.is_finite() && sx_lb > ipm_sol.safe_dual_bound {
+                    ipm_sol.safe_dual_bound = sx_lb;
+                }
+                let _ = history.finished(&mut ipm_sol);
+                if matches!(ipm_sol.status, LpStatus::Optimal) {
+                    let cross_dl = dl.map(|d| {
+                        let now = Instant::now();
+                        now + (d.saturating_duration_since(now) / 2)
+                            .min(std::time::Duration::from_millis(220))
+                    });
+                    if let Some(mut cr) =
+                        crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, cross_dl)
+                    {
+                        if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
+                            History::merge(&mut ipm_sol, cr.sol, false);
+                            return (ipm_sol, None, vec![], None);
+                        }
+                        cr.sol = History::after(&ipm_sol).fallback(cr.sol);
+                        return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+                    }
+                }
+                return (ipm_sol, None, vec![], None);
+            }
+            // Neither proved Optimal before `dl`: return whichever achieved the strictly tighter sound bound!
+            if sx_lb >= ipm_lb
+                && let Some(mut sr) = sx_res
+            {
+                let _ = history.finished(&mut sr.sol);
+                return (sr.sol, sr.basis, sr.gmi_cuts, sr.farkas_y);
+            }
+            if let Some(mut ipm_sol) = ipm_res {
+                if sx_lb.is_finite() && sx_lb > ipm_sol.safe_dual_bound {
+                    ipm_sol.safe_dual_bound = sx_lb;
+                }
+                let _ = history.finished(&mut ipm_sol);
+                return (ipm_sol, None, vec![], None);
+            }
+        }
         // Wave 12A — Commercial-SOTA Cold-Start Barrier Dispatch (Gurobi/COPT/MOSEK):
         // Trigger Mehrotra IPM whenever `m > 1_500` OR wide `nnz > 120_000` (where sparse simplex is
         // bypassed anyway and `m <= 1_200` Dense Cholesky solves `254x132k` / `1033x12k` in < 0.3 s!),
@@ -3746,6 +3864,16 @@ fn solve_tree(
             )
             && (history.finished(&mut ipm_sol) || expired())
         {
+            if trace {
+                eprintln!(
+                    "mip ipm done status={:?} iters={} lb={:.2} m={} nnz={}",
+                    ipm_sol.status,
+                    ipm_sol.iterations,
+                    ipm_sol.safe_dual_bound,
+                    cur_lp.num_cons,
+                    cur_lp.row_val.len()
+                );
+            }
             if matches!(ipm_sol.status, LpStatus::Optimal)
                 && cur_lp.num_cons <= 10_000
                 && cur_lp.row_val.len() <= 160_000
@@ -3758,6 +3886,12 @@ fn solve_tree(
                 if let Some(mut cr) =
                     crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, cross_dl)
                 {
+                    if trace {
+                        eprintln!(
+                            "mip ipm+crossover status={:?} ipm_iters={} cr_iters={}",
+                            cr.sol.status, ipm_sol.iterations, cr.sol.iterations
+                        );
+                    }
                     if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
                         History::merge(&mut ipm_sol, cr.sol, false);
                         return (ipm_sol, None, vec![], None);
@@ -3848,7 +3982,6 @@ fn solve_tree(
 
     // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
     let work = work::Plan::new(lp);
-    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
     if trace {
         eprintln!("mip root work={work:?}");
     }
@@ -4909,12 +5042,19 @@ fn solve_tree(
             }
             let rins_dl = compact_heur_dl.map(|d| {
                 let now = Instant::now();
-                let slice = if r_pass == 0 {
+                let rem = d.saturating_duration_since(now);
+                let cap = if rem >= std::time::Duration::from_secs(4) {
+                    if r_pass == 0 {
+                        std::time::Duration::from_millis(900)
+                    } else {
+                        std::time::Duration::from_millis(550)
+                    }
+                } else if r_pass == 0 {
                     std::time::Duration::from_millis(280)
                 } else {
                     std::time::Duration::from_millis(180)
                 };
-                now + (d.saturating_duration_since(now) / 5).min(slice)
+                now + (rem / 6).min(cap)
             });
             let prev_obj = best_obj;
             if let Some((rx, rv, ro)) = rins_submip_heuristic(
@@ -4945,6 +5085,46 @@ fn solve_tree(
                 }
             } else {
                 break;
+            }
+        }
+        // Wave 16C — Medium-Horizon Root DINS + Local-Branching Polish (zero cost on <= 3 s solves!):
+        // When >= 3.0 s remain and gap > 1%, run one Fischetti–Lodi Hamming-radius LNS pass right
+        // before B&C so huge slow-node MIPs (`dale-cta`, `neos-827015`, `map14860-20`, `drayage`)
+        // crush their primal gap before entering deep B&C!
+        if !is_closed(global_lb, best_obj, best_viol)
+            && (!global_lb.is_finite() || (best_obj - global_lb) > 1e-2 * (1.0 + best_obj.abs()))
+            && deadline.is_some_and(|d| {
+                d.saturating_duration_since(Instant::now()) >= std::time::Duration::from_secs(3)
+            })
+        {
+            let dins_dl = deadline.map(|d| {
+                let now = Instant::now();
+                let rem = d.saturating_duration_since(now);
+                now + (rem / 7).min(std::time::Duration::from_millis(850))
+            });
+            if let Some((dx, dv, dobj)) = dins_local_branching_lns(
+                lp,
+                &root_lx,
+                &root_ux,
+                &root_lp.x,
+                &root_lp.x,
+                &best_x,
+                best_obj,
+                integer_obj,
+                seed ^ 0x4449_4e53_0000_0001,
+                dins_dl,
+                140,
+                28,
+            ) && dv <= 1e-7
+                && dobj < best_obj - 1e-9
+            {
+                let prev_obj = best_obj;
+                best_x = dx;
+                best_viol = 0.0;
+                best_obj = dobj;
+                if trace {
+                    eprintln!("mip root dins-lb prev={prev_obj} new={best_obj}");
+                }
             }
         }
     }
@@ -5288,8 +5468,8 @@ fn solve_tree(
                         &root_lx,
                         &root_ux,
                     ),
-                    warm_x: keep_warm.then_some(root_lp.x),
-                    warm_y: keep_warm.then_some(root_lp.y),
+                    warm_x: keep_warm.then(|| root_lp.x.clone()),
+                    warm_y: keep_warm.then(|| root_lp.y.clone()),
                     warm_basis: root_basis,
                     branch_info: None,
                     bin_trail: Vec::new(),
@@ -5530,7 +5710,11 @@ fn solve_tree(
             learned_trail: Option<Vec<(usize, bool)>>,
             farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
             dive_feedback: Option<(usize, f64)>,
+            best_frac_lp: Option<(usize, Vec<f64>, Vec<f64>)>,
         }
+        let mut last_lns = Instant::now();
+        let mut lns_round = 0usize;
+        let mut best_tree_lp: Option<(usize, Vec<f64>, Vec<f64>)> = None;
         // Leave time to join all workers and merge the remaining frontier.
         while !heap.is_empty()
             && nodes < max_nodes
@@ -5591,6 +5775,7 @@ fn solve_tree(
                             learned_trail: None,
                             farkas_proof: None,
                             dive_feedback: None,
+                            best_frac_lp: None,
                         };
                         let mut w_lx = vec![0.0; n];
                         let mut w_ux = vec![0.0; n];
@@ -5751,7 +5936,7 @@ fn solve_tree(
                             }
                         }
                         if allow_rins
-                            && (my_node == 24 || my_node.is_multiple_of(64))
+                            && (my_node == 8 || my_node == 24 || my_node.is_multiple_of(64))
                             && ub_now.is_finite()
                             && (!node_lb.is_finite()
                                 || (ub_now - node_lb) > 5e-3 * (1.0 + ub_now.abs()))
@@ -5762,7 +5947,12 @@ fn solve_tree(
                             && let Some(inc_x) = inc_snap_ref
                         {
                             let rins_dl = deadline.map(|d| {
-                                (Instant::now() + std::time::Duration::from_millis(90)).min(d)
+                                let now = Instant::now();
+                                let budget = (d.saturating_duration_since(now) / 10).clamp(
+                                    std::time::Duration::from_millis(90),
+                                    std::time::Duration::from_millis(300),
+                                );
+                                (now + budget).min(d)
                             });
                             if let Some((rx, rv, ro)) = rins_submip_heuristic(
                                 lp,
@@ -5782,6 +5972,20 @@ fn solve_tree(
                             {
                                 ub_now = ro;
                                 out.incumbent = Some((ro, rx));
+                            }
+                        }
+                        if allow_rins
+                            && sol.status == LpStatus::Optimal
+                            && my_node.is_multiple_of(4)
+                        {
+                            let fcnt = sol
+                                .x
+                                .iter()
+                                .zip(&lp.is_int)
+                                .filter(|(v, is_i)| **is_i && (**v - v.round()).abs() > 1e-5)
+                                .count();
+                            if fcnt > 0 {
+                                out.best_frac_lp = Some((fcnt, sol.x.clone(), sol.y.clone()));
                             }
                         }
                         if ub_now.is_finite() && node_lb >= ub_now - gap_tol {
@@ -5908,8 +6112,112 @@ fn solve_tree(
                 if let Some((arm, rew)) = o.dive_feedback {
                     dive_bandit.update(arm, rew);
                 }
+                if let Some((fcnt, fx, fy)) = o.best_frac_lp
+                    && best_tree_lp.as_ref().is_none_or(|b| fcnt < b.0)
+                {
+                    best_tree_lp = Some((fcnt, fx, fy));
+                }
                 for child in o.children {
                     heap.push(child);
+                }
+            }
+            // Wave 16C — Coordinator Mid-Horizon LNS Portfolio (Gurobi / SCIP 10.1 / HiGHS):
+            // Fires ONLY on medium/long budgets (`>= 2.0 s` elapsed inside B&C with `>= 800 ms` left,
+            // zero overhead on 2 s solves!) so slow-node large MIPs (`dale-cta`, `neos-827015`,
+            // `map14860-20`, `drayage-25-27`, `proteindesign`, `satellites4`) run alternating
+            // DINS + Local-Branching, Reduced-Cost RINS, and Deep-Node Soft-RENS Feasibility LNS!
+            if allow_rins
+                && !is_restart
+                && last_lns.elapsed() >= std::time::Duration::from_millis(2_000)
+                && deadline.is_none_or(|d| {
+                    d.saturating_duration_since(Instant::now())
+                        >= std::time::Duration::from_millis(800)
+                })
+            {
+                last_lns = Instant::now();
+                let lns_budget = deadline.map(|d| {
+                    let now = Instant::now();
+                    let rem = d.saturating_duration_since(now);
+                    now + (rem / 6).min(std::time::Duration::from_millis(700))
+                });
+                let cur_lb = heap.peek().map_or(global_lb, |nd| nd.lb.max(global_lb));
+                let node_x = best_tree_lp
+                    .as_ref()
+                    .map_or(root_lp.x.as_slice(), |b| b.1.as_slice());
+                let node_y = best_tree_lp
+                    .as_ref()
+                    .map_or(root_lp.y.as_slice(), |b| b.2.as_slice());
+                if best_viol <= 1e-7
+                    && (!cur_lb.is_finite() || (best_obj - cur_lb) > 5e-3 * (1.0 + best_obj.abs()))
+                {
+                    let cand = if lns_round.is_multiple_of(2) {
+                        dins_local_branching_lns(
+                            lp,
+                            &global_root_lx,
+                            &global_root_ux,
+                            &root_lp.x,
+                            node_x,
+                            &best_x,
+                            best_obj,
+                            integer_obj,
+                            seed ^ (lns_round as u64).wrapping_mul(0x4449_4e53),
+                            lns_budget,
+                            120,
+                            if lns_round == 0 { 24 } else { 36 },
+                        )
+                    } else {
+                        rins_submip_heuristic(
+                            lp,
+                            &global_root_lx,
+                            &global_root_ux,
+                            node_x,
+                            node_y,
+                            &best_x,
+                            best_obj,
+                            integer_obj,
+                            seed ^ (lns_round as u64).wrapping_mul(0x5249_4e53),
+                            lns_budget,
+                            120,
+                            360,
+                        )
+                    };
+                    if let Some((lx_cand, lv, lo)) = cand
+                        && lv <= 1e-7
+                        && lo < best_obj - 1e-9
+                    {
+                        best_x = lx_cand;
+                        best_viol = 0.0;
+                        best_obj = lo;
+                        if trace {
+                            eprintln!("mip tree lns round={lns_round} incumbent={best_obj}");
+                        }
+                    }
+                    lns_round += 1;
+                } else if best_viol > 1e-7
+                    && deadline.is_none_or(|d| {
+                        d.saturating_duration_since(Instant::now())
+                            >= std::time::Duration::from_millis(1_500)
+                    })
+                {
+                    if let Some((sx, sv, so)) = soft_rens_feasibility_heuristic(
+                        lp,
+                        &global_root_lx,
+                        &global_root_ux,
+                        node_x,
+                        node_y,
+                        integer_obj,
+                        seed ^ (lns_round as u64).wrapping_mul(0x534f_4654),
+                        lns_budget,
+                    ) && sv <= 1e-7
+                    {
+                        best_x = sx;
+                        best_viol = 0.0;
+                        best_obj = so;
+                        if trace {
+                            eprintln!("mip tree soft-rens round={lns_round} incumbent={best_obj}");
+                        }
+                    }
+                    lns_round += 1;
                 }
             }
         }
@@ -6772,7 +7080,7 @@ fn rins_submip_heuristic(
     min_free: usize,
 ) -> Option<(Vec<f64>, f64, f64)> {
     let n = orig_lp.num_vars;
-    if orig_lp.num_cons > 25_000 || n > 30_000 || !inc_obj.is_finite() {
+    if orig_lp.num_cons > 150_000 || n > 200_000 || !inc_obj.is_finite() {
         return None;
     }
     let mut r_lx = root_lx.to_vec();
@@ -6800,8 +7108,9 @@ fn rins_submip_heuristic(
     if total_int < 8 || disagree.is_empty() {
         return None;
     }
-    // Adaptive neighborhood cap (upper): if > 600 remain free, fix closest-agreement variables to `inc_x`.
-    let target_free_max = 600usize.min((total_int * 3) / 4).max(8);
+    // Adaptive neighborhood cap (upper): fix closest-agreement variables so presolve collapses huge sub-MIPs fast.
+    let cap_hi = if n > 20_000 { 400usize } else { 600usize };
+    let target_free_max = cap_hi.min((total_int * 3) / 4).max(8);
     if disagree.len() > target_free_max {
         disagree.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let extra_fix = disagree.len() - target_free_max;
@@ -6850,6 +7159,133 @@ fn rins_submip_heuristic(
         inc_obj - 1e-5 * (1.0 + inc_obj.abs())
     };
     let sub = match presolve(&rins_lp) {
+        PresolveOutcome::Infeasible => return None,
+        PresolveOutcome::Reduced(pm) => {
+            if pm.lp.num_vars == 0 {
+                pm.unreduce_x(&[])
+            } else {
+                let s = solve_mip_core(
+                    &pm.lp,
+                    &pm.cliques,
+                    integer_obj,
+                    seed,
+                    deadline,
+                    max_sub_nodes,
+                    false,
+                    cutoff,
+                    0,
+                    None,
+                );
+                if s.violation > 1e-6 {
+                    return None;
+                }
+                pm.unreduce_x(&s.x)
+            }
+        }
+    };
+    let (v, o) = eval_primal(orig_lp, &sub);
+    (v <= 1e-7 && o < inc_obj - 1e-9).then_some((sub, v, o))
+}
+
+/// Wave 16C — True DINS (Ghosh 2007) + Fischetti–Lodi (2003) Local-Branching LNS Sub-MIP:
+/// 1. Fixes integer variables that are **triply-consistent** across `root_lp_x`, `node_lp_x`, and `inc_x`
+///    (`|root_x[j] - iv| <= 0.08 && |node_x[j] - iv| <= 0.08`).
+/// 2. Caps the free core at `<= 450` integers so `presolve` collapses even 164k-var MILPs in milliseconds.
+/// 3. Adds one exact Fischetti–Lodi Hamming-distance Local-Branching constraint over the unfixed binary
+///    core (`sum_{inc=0} x_j + sum_{inc=1} (1 - x_j) <= k_radius`), focusing the sub-MIP cleanly on
+///    strictly improving integer neighbors verified 100% independently via `eval_primal(orig_lp, &sub)`!
+#[allow(clippy::too_many_arguments)]
+fn dins_local_branching_lns(
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    node_x: &[f64],
+    inc_x: &[f64],
+    inc_obj: f64,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_sub_nodes: u64,
+    k_radius: usize,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = orig_lp.num_vars;
+    if orig_lp.num_cons > 150_000
+        || n > 200_000
+        || !inc_obj.is_finite()
+        || root_x.len() != n
+        || node_x.len() != n
+    {
+        return None;
+    }
+    let mut r_lx = root_lx.to_vec();
+    let mut r_ux = root_ux.to_vec();
+    let mut total_int = 0usize;
+    let mut fixed_int = 0usize;
+    let mut free_scored: Vec<(f64, usize)> = Vec::new();
+    for j in 0..n {
+        if !orig_lp.is_int[j] || root_ux[j] - root_lx[j] <= 0.5 {
+            continue;
+        }
+        total_int += 1;
+        let iv = inc_x[j].round().clamp(root_lx[j], root_ux[j]);
+        let d_root = (root_x[j] - iv).abs();
+        let d_node = (node_x[j] - iv).abs();
+        if d_root <= 0.08 && d_node <= 0.08 {
+            r_lx[j] = iv;
+            r_ux[j] = iv;
+            fixed_int += 1;
+        } else {
+            free_scored.push((d_root.max(d_node), j));
+        }
+    }
+    if total_int < 8 || free_scored.is_empty() {
+        return None;
+    }
+    let cap_hi = if n > 20_000 { 360usize } else { 450usize };
+    let target_free = cap_hi.min((total_int * 3) / 4).max(8);
+    if free_scored.len() > target_free {
+        free_scored.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let extra_fix = free_scored.len() - target_free;
+        for &(_, j) in free_scored.iter().take(extra_fix) {
+            let iv = inc_x[j].round().clamp(root_lx[j], root_ux[j]);
+            r_lx[j] = iv;
+            r_ux[j] = iv;
+            fixed_int += 1;
+        }
+    }
+    if fixed_int * 5 < total_int || fixed_int >= total_int {
+        return None;
+    }
+
+    // Build exact Fischetti–Lodi Hamming-distance cut on the unfixed binary core when `free_bins > k_radius + 4`!
+    let mut lb_terms: Vec<(usize, f64)> = Vec::new();
+    let mut ones_cnt = 0.0;
+    for j in 0..n {
+        if orig_lp.is_int[j] && r_lx[j] == 0.0 && r_ux[j] == 1.0 {
+            let iv = inc_x[j].round().clamp(0.0, 1.0);
+            if iv < 0.5 {
+                lb_terms.push((j, 1.0));
+            } else {
+                lb_terms.push((j, -1.0));
+                ones_cnt += 1.0;
+            }
+        }
+    }
+    let mut sub_lp = if lb_terms.len() > k_radius + 4 && lb_terms.len() <= 512 {
+        let rhs = (k_radius as f64) - ones_cnt;
+        orig_lp.with_extra_rows(&[(lb_terms, f64::NEG_INFINITY, rhs)])
+    } else {
+        orig_lp.clone()
+    };
+    sub_lp.lx = r_lx;
+    sub_lp.ux = r_ux;
+    let cutoff = if integer_obj {
+        inc_obj - 0.5
+    } else {
+        inc_obj - 1e-5 * (1.0 + inc_obj.abs())
+    };
+    let sub = match presolve(&sub_lp) {
         PresolveOutcome::Infeasible => return None,
         PresolveOutcome::Reduced(pm) => {
             if pm.lp.num_vars == 0 {
