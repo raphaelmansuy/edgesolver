@@ -1,6 +1,6 @@
 //! Standard free-format MPS parser for LP and MILP benchmarks.
 //! Supports NAME, OBJSENSE, ROWS (N/E/L/G), COLUMNS (with INTORG/INTEND markers),
-//! RHS, RANGES, BOUNDS (LO/UP/FX/FR/MI/PL/BV/LI/UI), and ENDATA.
+//! RHS, RANGES, BOUNDS (LO/UP/FX/FR/MI/PL/BV/LI/UI), INDICATORS (IF), and ENDATA.
 use crate::{
     Result,
     search::{
@@ -69,6 +69,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
         Rhs,
         Ranges,
         Bounds,
+        Indicators,
     }
 
     let mut name = String::from("unnamed");
@@ -96,6 +97,8 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
     let mut lx: Vec<f64> = Vec::new();
     let mut ux: Vec<f64> = Vec::new();
     let mut bound_set: Vec<bool> = Vec::new();
+    // Indicator constraints: `(row_idx, bin_col_idx, trigger_val: bool, line_no)`.
+    let mut indicators: Vec<(usize, usize, bool, usize)> = Vec::new();
 
     let mut in_int_block = false;
     // Borrow symbol keys from the source. Reuse card storage across records,
@@ -153,6 +156,7 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                     ux.resize(col_names.len(), f64::INFINITY);
                     bound_set.resize(col_names.len(), false);
                 }
+                "INDICATORS" => sec = Sec::Indicators,
                 "ENDATA" => break,
                 _ => return Err(format!("MPS line {}: unknown section {head}", line_no + 1)),
             }
@@ -377,6 +381,40 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
                 col_int[j] |= matches!(btype, "BV" | "LI" | "UI");
                 bound_set[j] = true;
             }
+            Sec::Indicators => {
+                // Standard MPS INDICATORS record: `IF <row_name> <bin_col_name> <0|1>`
+                if tokens.len() != 4 || tokens[0] != "IF" {
+                    return Err(format!(
+                        "MPS line {}: invalid INDICATORS entry (expected `IF ROW COL 0|1`)",
+                        line_no + 1
+                    ));
+                }
+                let &r = row_map.get(tokens[1]).ok_or_else(|| {
+                    format!(
+                        "MPS line {}: unknown indicator row {}",
+                        line_no + 1,
+                        tokens[1]
+                    )
+                })?;
+                let &j = col_map.get(tokens[2]).ok_or_else(|| {
+                    format!(
+                        "MPS line {}: unknown indicator column {}",
+                        line_no + 1,
+                        tokens[2]
+                    )
+                })?;
+                let trig = match tokens[3] {
+                    "0" => false,
+                    "1" => true,
+                    other => {
+                        return Err(format!(
+                            "MPS line {}: invalid indicator trigger {other} (expected 0 or 1)",
+                            line_no + 1
+                        ));
+                    }
+                };
+                indicators.push((r, j, trig, line_no + 1));
+            }
             Sec::None => {}
         }
     }
@@ -434,13 +472,142 @@ pub fn parse(src: &str) -> Result<ParsedMps> {
         }
     }
 
+    let mut m_final = m;
+    if !indicators.is_empty() {
+        // Exact finite-activity Big-M indicator linearization (`IF row y trig`):
+        // Rejects non-binary indicators, duplicate indicators on the same row, or rows with
+        // infinite inactive worst-case activity rather than silently dropping constraints!
+        let mut seen_ind_row = vec![false; m];
+        for &(r, yj, _trig, ln) in &indicators {
+            if seen_ind_row[r] {
+                return Err(format!(
+                    "MPS line {ln}: multiple indicators attached to row {r} are unsupported"
+                ));
+            }
+            seen_ind_row[r] = true;
+            if !col_int[yj] || lx[yj] < -1e-9 || ux[yj] > 1.0 + 1e-9 {
+                return Err(format!(
+                    "MPS line {ln}: indicator column {} must be binary in [0, 1]",
+                    col_names[yj]
+                ));
+            }
+        }
+        // Build merged per-row term lists ONLY for indicator rows (`O(nnz)` single scan!).
+        let mut row_terms: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
+        for &(r, j, v) in &triplets {
+            if seen_ind_row[r] {
+                row_terms[r].push((j, v));
+            }
+        }
+        for terms in &mut row_terms {
+            if terms.len() > 1 {
+                terms.sort_unstable_by_key(|&(j, _)| j);
+                let mut merged: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
+                for &(j, v) in terms.iter() {
+                    if let Some(last) = merged.last_mut()
+                        && last.0 == j
+                    {
+                        last.1 += v;
+                    } else {
+                        merged.push((j, v));
+                    }
+                }
+                *terms = merged;
+            }
+        }
+
+        for &(r, yj, trig, ln) in &indicators {
+            let inactive_y = if trig { 0.0 } else { 1.0 };
+            let mut m_max = 0.0f64;
+            let mut m_min = 0.0f64;
+            for &(j, a) in &row_terms[r] {
+                if a == 0.0 {
+                    continue;
+                }
+                if j == yj {
+                    let t = a * inactive_y;
+                    m_max += t;
+                    m_min += t;
+                } else {
+                    let (lo_t, hi_t) = if a > 0.0 {
+                        (a * lx[j], a * ux[j])
+                    } else {
+                        (a * ux[j], a * lx[j])
+                    };
+                    m_max += hi_t;
+                    m_min += lo_t;
+                }
+            }
+            let has_lo = lc[r].is_finite();
+            let has_hi = uc[r].is_finite();
+            if has_hi && !m_max.is_finite() {
+                return Err(format!(
+                    "MPS line {ln}: indicator row {r} upper side has unbounded inactive activity"
+                ));
+            }
+            if has_lo && !m_min.is_finite() {
+                return Err(format!(
+                    "MPS line {ln}: indicator row {r} lower side has unbounded inactive activity"
+                ));
+            }
+            let orig_lc = lc[r];
+            let orig_uc = uc[r];
+            // Upper side (`a^T x <= uc` when `y == trig`):
+            if has_hi {
+                let r_hi = (m_max - orig_uc).max(0.0).next_up();
+                if r_hi > 0.0 {
+                    if trig {
+                        // `a^T x + R_hi * y <= uc + R_hi`
+                        triplets.push((r, yj, r_hi));
+                        uc[r] = (orig_uc + r_hi).next_up();
+                    } else {
+                        // `a^T x - R_hi * y <= uc`
+                        triplets.push((r, yj, -r_hi));
+                    }
+                }
+            }
+            // Lower side (`a^T x >= lc` when `y == trig`):
+            if has_lo {
+                let r_lo = (orig_lc - m_min).max(0.0).next_up();
+                if has_hi {
+                    // Split two-sided/equality indicator row cleanly into a dedicated `>=` row!
+                    lc[r] = f64::NEG_INFINITY;
+                    let r2 = m_final;
+                    m_final += 1;
+                    for &(j, a) in &row_terms[r] {
+                        triplets.push((r2, j, a));
+                    }
+                    if r_lo > 0.0 {
+                        if trig {
+                            triplets.push((r2, yj, -r_lo));
+                            lc.push((orig_lc - r_lo).next_down());
+                        } else {
+                            triplets.push((r2, yj, r_lo));
+                            lc.push(orig_lc);
+                        }
+                    } else {
+                        lc.push(orig_lc);
+                    }
+                    uc.push(f64::INFINITY);
+                } else if r_lo > 0.0 {
+                    if trig {
+                        triplets.push((r, yj, -r_lo));
+                        lc[r] = (orig_lc - r_lo).next_down();
+                    } else {
+                        triplets.push((r, yj, r_lo));
+                    }
+                }
+            }
+        }
+    }
+
     let sign = if maximize { -1.0 } else { 1.0 };
     let c: Vec<f64> = col_obj.iter().map(|&v| sign * v).collect();
     let integer_obj =
         obj_rhs.fract() == 0. && (0..n).all(|j| c[j] == 0.0 || (col_int[j] && c[j].fract() == 0.0));
     let lp = LinearProgram::from_triplets(
         n,
-        m,
+        m_final,
         -sign * obj_rhs,
         c,
         lx,

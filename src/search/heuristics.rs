@@ -241,3 +241,145 @@ pub(crate) fn rens_heuristic(
     let (v, o) = eval_primal_public(orig_lp, &sub_x);
     (v <= 1e-7).then_some((sub_x, v, o))
 }
+
+/// First-Order Interior-Point Guided Diving + SOS1 Categorical Fixing & Continuous Recourse
+/// (Gurobi 14.0 / Kempke–Koch 2026, TRIZ #13 The Other Way Around + #25 Self-Service):
+/// Uses a fast 180-iter rPDHG interior solution blended with the root LP solution plus our
+/// permutation-invariant `HypergraphIr` SOS1 exact-one hyperedges to commit high-confidence
+/// categorical/binary choices atomically, presolves, and solves exact continuous recourse!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hpr_guided_dive_and_recourse(
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    x_lp: &[f64],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = orig_lp.num_vars;
+    let m = orig_lp.num_cons;
+    if !(8..=12_000).contains(&n)
+        || m > 8_000
+        || x_lp.len() != n
+        || deadline.is_some_and(|d| Instant::now() >= d)
+    {
+        return None;
+    }
+
+    let pdhg_dl = deadline.map(|d| (Instant::now() + Duration::from_millis(35)).min(d));
+    let pdhg = orig_lp.solve_rpdhg(Some(root_lx), Some(root_ux), None, 1e-3, 180, pdhg_dl);
+    let x_blend: Vec<f64> = (0..n)
+        .map(|j| {
+            let vl = x_lp[j].clamp(root_lx[j], root_ux[j]);
+            let vp = pdhg.x[j].clamp(root_lx[j], root_ux[j]);
+            0.5 * (vl + vp)
+        })
+        .collect();
+
+    let hg = super::mip::hypergraph::HypergraphIr::analyze(orig_lp, root_lx, root_ux);
+    let mut lx = root_lx.to_vec();
+    let mut ux = root_ux.to_vec();
+    let mut fixed = vec![false; n];
+    let mut n_fixed = 0usize;
+
+    for grp in &hg.sos1_eq {
+        if grp.iter().any(|&j| fixed[j]) {
+            continue;
+        }
+        if let Some(&best_j) = grp
+            .iter()
+            .max_by(|&&a, &&b| x_blend[a].total_cmp(&x_blend[b]))
+            && x_blend[best_j] >= 0.40
+        {
+            for &j in grp {
+                let val = if j == best_j { 1.0 } else { 0.0 };
+                lx[j] = val;
+                ux[j] = val;
+                fixed[j] = true;
+                n_fixed += 1;
+            }
+        }
+    }
+    // At-most-one (`SOS1 <= 1`) clique commitment when one member strongly dominates (`>= 0.78`).
+    for grp in &hg.sos1_le {
+        if grp.iter().any(|&j| fixed[j]) {
+            continue;
+        }
+        if let Some(&best_j) = grp
+            .iter()
+            .max_by(|&&a, &&b| x_blend[a].total_cmp(&x_blend[b]))
+            && x_blend[best_j] >= 0.78
+        {
+            for &j in grp {
+                let val = if j == best_j { 1.0 } else { 0.0 };
+                lx[j] = val;
+                ux[j] = val;
+                fixed[j] = true;
+                n_fixed += 1;
+            }
+        }
+    }
+    for j in 0..n {
+        if fixed[j] || !orig_lp.is_int[j] || root_ux[j] - root_lx[j] <= 0.5 {
+            continue;
+        }
+        if root_lx[j] >= -1e-9 && root_ux[j] <= 1.0 + 1e-9 {
+            let vl = x_lp[j].clamp(0.0, 1.0);
+            let vp = pdhg.x[j].clamp(0.0, 1.0);
+            if vl <= 0.06 && vp <= 0.12 {
+                lx[j] = 0.0;
+                ux[j] = 0.0;
+                fixed[j] = true;
+                n_fixed += 1;
+            } else if vl >= 0.94 && vp >= 0.88 {
+                lx[j] = 1.0;
+                ux[j] = 1.0;
+                fixed[j] = true;
+                n_fixed += 1;
+            }
+        }
+    }
+    // Propagate closed VUB gates (`y_bin == 0 => x_col <= 0`) immediately before presolve!
+    for &(xj, yj, _) in &hg.gates {
+        if fixed[yj] && ux[yj] <= 0.5 && lx[xj] <= 1e-9 {
+            ux[xj] = ux[xj].min(0.0);
+        }
+    }
+    if n_fixed < 4 {
+        return None;
+    }
+
+    let mut sub_lp = orig_lp.clone();
+    sub_lp.lx = lx;
+    sub_lp.ux = ux;
+    let sub_x = match presolve(&sub_lp) {
+        PresolveOutcome::Infeasible => return None,
+        PresolveOutcome::Reduced(pm) => {
+            if pm.lp.num_vars == 0 {
+                pm.unreduce_x(&[])
+            } else if !pm.lp.is_int.contains(&true) {
+                let sol =
+                    super::mip::solve_relaxation_lp_4tier(&pm.lp, None, None, 8_000, deadline);
+                if sol.status != super::lp::LpStatus::Optimal {
+                    return None;
+                }
+                pm.unreduce_x(&sol.x)
+            } else {
+                let s = solve_mip_sub(&pm.lp, &pm.cliques, integer_obj, seed, deadline, 60);
+                if s.violation > 1e-6 {
+                    return None;
+                }
+                pm.unreduce_x(&s.x)
+            }
+        }
+    };
+    let mut x_clean = sub_x;
+    for j in 0..n {
+        if orig_lp.is_int[j] {
+            x_clean[j] = x_clean[j].round().clamp(root_lx[j], root_ux[j]);
+        }
+    }
+    let (v, o) = eval_primal_public(orig_lp, &x_clean);
+    (v <= 1e-7).then_some((x_clean, v, o))
+}

@@ -1389,9 +1389,18 @@ fn clamp_dual(yi: f64, lc: f64, uc: f64) -> f64 {
     }
 }
 
-/// Helper to build a deadline from an optional duration.
+/// Helper to build a disciplined hard deadline from an optional duration, reserving a small
+/// flush margin (`min(40 ms, 3%)` on budgets `>= 500 ms`) so both library and CLI calls finish
+/// cleanly inside the caller's wall-clock budget!
 pub fn make_deadline(limit: Option<Duration>) -> Option<Instant> {
-    limit.map(|d| Instant::now() + d)
+    limit.map(|d| {
+        let reserve = if d >= Duration::from_millis(500) {
+            d.mul_f64(0.03).min(Duration::from_millis(40))
+        } else {
+            Duration::ZERO
+        };
+        Instant::now() + d.saturating_sub(reserve)
+    })
 }
 
 #[cfg(test)]

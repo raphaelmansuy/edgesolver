@@ -1996,6 +1996,10 @@ pub fn cvrp_bpc_exact_bound(
             (base + total_dem * gamma.min(0.0)).max(base + (n as f64) * rc_min.min(0.0))
         };
 
+        // Automatic Dual-Price Smoothing factor (Pessoa–Sadykov–Uchoa 2018):
+        // Smoothly increases stabilization on certified dual improvements and backtracks on mispricing!
+        let mut alpha_dyn = 0.50f64;
+
         for iter in 0..max_cg_iters {
             if Instant::now() >= node_dl {
                 break;
@@ -2123,6 +2127,8 @@ pub fn cvrp_bpc_exact_bound(
                 && global_srs.is_empty();
             let alpha = if project {
                 1.0
+            } else if n > 60 || use_bucket_graph {
+                if iter < 28 { alpha_dyn } else { 0.0 }
             } else if iter < 8 {
                 0.50
             } else if iter < 24 {
@@ -2222,8 +2228,14 @@ pub fn cvrp_bpc_exact_bound(
                     mu_center.copy_from_slice(&mu_p);
                     sig_center.copy_from_slice(&sig_p);
                     sr_center.copy_from_slice(&sr_p);
+                    alpha_dyn = (alpha_dyn + 0.04).min(0.65);
                     if (best_lb - 1e-4 * best_lb.abs().max(1.0)).ceil() as u32 >= cur_ub {
                         break; // Pruned immediately by certified dual bound!
+                    }
+                } else if !project {
+                    alpha_dyn *= 0.72;
+                    if alpha_dyn < 0.05 {
+                        alpha_dyn = 0.0;
                     }
                 }
             }

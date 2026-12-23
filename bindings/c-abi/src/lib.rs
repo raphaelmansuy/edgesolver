@@ -189,6 +189,143 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
     }
 }
 
+/// Zero-Copy Continuous LP Solver with Certified Dual Multiplier Output (`y_out[0..m]`):
+/// Designed for both Python shadow-price analysis AND `lean-edgesolver` / `EdgeCert` Farkas witness replay!
+/// Returns status code: `0 = Optimal, 1 = Feasible, 2 = Infeasible, 3 = Unknown, -1 = Invalid Args`.
+///
+/// # Safety
+/// All non-null input and output pointers must reference valid contiguous buffers of lengths matching `(n, m, nnz)`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn edgesolver_solve_lp_duals_csr_f64(
+    n: usize,
+    m: usize,
+    nnz: usize,
+    c0: f64,
+    c_ptr: *const f64,
+    lx_ptr: *const f64,
+    ux_ptr: *const f64,
+    lc_ptr: *const f64,
+    uc_ptr: *const f64,
+    row_ptr: *const u32,
+    col_idx: *const u32,
+    row_val: *const f64,
+    time_limit_ms: i64,
+    x_out: *mut f64,
+    y_out: *mut f64,
+    obj_out: *mut f64,
+    dual_out: *mut f64,
+    viol_out: *mut f64,
+) -> i32 {
+    if n == 0
+        || c_ptr.is_null()
+        || lx_ptr.is_null()
+        || ux_ptr.is_null()
+        || x_out.is_null()
+        || (m > 0 && (lc_ptr.is_null() || uc_ptr.is_null() || row_ptr.is_null() || y_out.is_null()))
+        || (nnz > 0 && (col_idx.is_null() || row_val.is_null()))
+    {
+        return -1;
+    }
+    let c = unsafe { std::slice::from_raw_parts(c_ptr, n) }.to_vec();
+    let lx = unsafe { std::slice::from_raw_parts(lx_ptr, n) }.to_vec();
+    let ux = unsafe { std::slice::from_raw_parts(ux_ptr, n) }.to_vec();
+    let lc = if m > 0 {
+        unsafe { std::slice::from_raw_parts(lc_ptr, m) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    let uc = if m > 0 {
+        unsafe { std::slice::from_raw_parts(uc_ptr, m) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    let rptr = if m > 0 {
+        unsafe { std::slice::from_raw_parts(row_ptr, m + 1) }
+    } else {
+        &[]
+    };
+    let cidx = if nnz > 0 {
+        unsafe { std::slice::from_raw_parts(col_idx, nnz) }
+    } else {
+        &[]
+    };
+    let rval = if nnz > 0 {
+        unsafe { std::slice::from_raw_parts(row_val, nnz) }
+    } else {
+        &[]
+    };
+    if !c0.is_finite()
+        || c.iter().any(|v| !v.is_finite())
+        || lx
+            .iter()
+            .chain(&ux)
+            .chain(&lc)
+            .chain(&uc)
+            .any(|v| v.is_nan())
+    {
+        return -1;
+    }
+    let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
+        return -1;
+    };
+    let lp = edgesolver::lp::LinearProgram::from_triplets(
+        n,
+        m,
+        c0,
+        c,
+        lx,
+        ux,
+        lc,
+        uc,
+        vec![false; n],
+        Vec::new(),
+        triplets,
+    );
+    let dl = (time_limit_ms >= 0)
+        .then(|| edgesolver::lp::make_deadline(Some(Duration::from_millis(time_limit_ms as u64))))
+        .flatten();
+    let sol = if m <= 128 {
+        edgesolver::sparse_simplex::solve_sparse_dual_simplex(
+            &lp, None, None, None, 20_000, false, dl,
+        )
+        .map(|sr| sr.sol)
+        .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
+    } else if m <= 2_500 {
+        edgesolver::sparse_simplex::solve_sparse_dual_simplex(
+            &lp, None, None, None, 30_000, false, dl,
+        )
+        .map(|sr| sr.sol)
+        .or_else(|| edgesolver::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl))
+        .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
+    } else {
+        edgesolver::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl)
+            .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
+    };
+    let x_slice = unsafe { std::slice::from_raw_parts_mut(x_out, n) };
+    let cx = sol.x.len().min(n);
+    x_slice[..cx].copy_from_slice(&sol.x[..cx]);
+    if m > 0 {
+        let y_slice = unsafe { std::slice::from_raw_parts_mut(y_out, m) };
+        let cy = sol.y.len().min(m);
+        y_slice[..cy].copy_from_slice(&sol.y[..cy]);
+    }
+    if !obj_out.is_null() {
+        unsafe { *obj_out = sol.primal_obj };
+    }
+    if !dual_out.is_null() {
+        unsafe { *dual_out = sol.safe_dual_bound };
+    }
+    if !viol_out.is_null() {
+        unsafe { *viol_out = sol.primal_res };
+    }
+    match sol.status {
+        edgesolver::lp::LpStatus::Optimal => 0,
+        edgesolver::lp::LpStatus::Infeasible => 2,
+        _ => 3,
+    }
+}
+
 /// Native IIS Conflict Refiner over raw CSR buffers (returns JSON string; free with `edgesolver_free_string`).
 ///
 /// # Safety

@@ -1357,6 +1357,10 @@ pub fn solve_sparse_dual_simplex_cached(
 
     recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
 
+    let mut base_lu_nnz = lu.l_cols.iter().map(Vec::len).sum::<usize>()
+        + lu.u_rows.iter().map(Vec::len).sum::<usize>();
+    let mut eta_nnz_cap = (2 * base_lu_nnz).clamp(4 * m.max(64), 16 * m.max(64));
+
     let primal_tol = 1e-7;
     let pivot_tol = 1e-9;
     let dual_eps = 1e-9;
@@ -2001,12 +2005,16 @@ pub fn solve_sparse_dual_simplex_cached(
         let ft_ok = lu.ft_update(leave_r, &enter_pairs, &mut work, &mut rhs);
         pivots += 1;
 
-        // Refactorize cleanly on numerical trouble, a full update chain or excessive fill.
-        if !ft_ok || lu.row_etas.len() >= update_limit || lu.row_eta_nnz > 16 * m.max(64) {
+        // FLOP-aware adaptive refactorization: trigger clean Markowitz LU whenever Forrest–Tomlin
+        // eta nonzeros exceed `2x` base LU fill (eliminating dense spike slowdowns on tail LPs!).
+        if !ft_ok || lu.row_etas.len() >= update_limit || lu.row_eta_nnz > eta_nnz_cap {
             let Some(next) = SparseBasis::factorize(lp, &basis) else {
                 return interrupted(record, pivots);
             };
             lu = next;
+            base_lu_nnz = lu.l_cols.iter().map(Vec::len).sum::<usize>()
+                + lu.u_rows.iter().map(Vec::len).sum::<usize>();
+            eta_nnz_cap = (2 * base_lu_nnz).clamp(4 * m.max(64), 16 * m.max(64));
             recompute_duals(&cost, &basis, &lu, &mut c_b, &mut work, &mut y, &mut rc);
             recompute_primal(&status, &lu, &mut rhs, &mut work, &mut x_b);
             dse_w.fill(1.0);

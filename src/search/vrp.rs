@@ -695,19 +695,32 @@ impl SolutionVrp {
         Self::from_routes(routes, d)
     }
 
-    /// Granular Local Search with O(1) Monoid evaluation:
+    /// Granular Local Search with O(1) Monoid evaluation and strict hard-deadline compliance:
     /// Relocate (1, 2), Swap (1-1), 2-opt, 2-opt*, and Vidal's SWAP*!
-    fn educate(&mut self, d: &VrpData, rng: &mut Rng, pen_cap: f64, pen_tw: f64) -> u64 {
+    fn educate(
+        &mut self,
+        d: &VrpData,
+        rng: &mut Rng,
+        pen_cap: f64,
+        pen_tw: f64,
+        deadline: Option<std::time::Instant>,
+    ) -> u64 {
         let mut order: Vec<usize> = (0..d.n).collect();
         let mut moves = 0u64;
         let eps = 1e-7;
 
         for _sweep in 0..40 {
+            if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+                break;
+            }
             let mut improved = false;
             rng.shuffle(&mut order);
 
             // 1. Granular Relocate (1-node), Or-opt (2-node), Swap (1-1), 2-opt, and 2-opt*!
-            for &u in &order {
+            for (step, &u) in order.iter().enumerate() {
+                if (step & 31) == 0 && deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+                    return moves;
+                }
                 let (ru, pu) = self.loc[u];
                 if ru >= self.routes.len() || pu >= self.routes[ru].seq.len() {
                     continue;
@@ -1351,7 +1364,7 @@ fn try_reduce_fleet(
         }
         if all_fit {
             trial.reindex(d);
-            trial.educate(d, rng, pen_cap, pen_tw);
+            trial.educate(d, rng, pen_cap, pen_tw, None);
             if trial.better_than(sol, d) {
                 *sol = trial;
                 return true;
@@ -1627,6 +1640,14 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
             Ok(())
         };
 
+    let hard_dl = run.opt.time_limit.map(|t| {
+        let reserve = if t >= std::time::Duration::from_millis(500) {
+            t.mul_f64(0.03).min(std::time::Duration::from_millis(35))
+        } else {
+            std::time::Duration::ZERO
+        };
+        run.clock + t.saturating_sub(reserve)
+    });
     let init_starts = run.opt.starts.clamp(4, 12);
     for _ in 0..init_starts {
         if run.done() {
@@ -1634,7 +1655,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
         }
         run.starts += 1;
         let mut s = SolutionVrp::construct(&d, &mut rng, high_cap, high_tw);
-        let mv = s.educate(&d, &mut rng, high_cap, high_tw);
+        let mv = s.educate(&d, &mut rng, high_cap, high_tw, hard_dl);
         run.probes += mv.max(1);
         if d.fleet_first {
             while try_reduce_fleet(&mut s, &d, &mut rng, high_cap, high_tw) {}
@@ -1685,12 +1706,12 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
             c
         };
 
-        let mv = child.educate(&d, &mut rng, pen_cap, pen_tw);
+        let mv = child.educate(&d, &mut rng, pen_cap, pen_tw, hard_dl);
         run.probes += mv.max(1);
 
         // If infeasible under relaxed penalties, run a strict-penalty repair pass!
-        if !child.feasible_cap() || (d.has_tw && child.total_tw > 1e-7) {
-            let mv2 = child.educate(&d, &mut rng, high_cap, high_tw);
+        if !run.done() && (!child.feasible_cap() || (d.has_tw && child.total_tw > 1e-7)) {
+            let mv2 = child.educate(&d, &mut rng, high_cap, high_tw, hard_dl);
             run.probes += mv2;
         }
         if d.fleet_first && child.feasible_cap() && (!d.has_tw || child.total_tw <= 1e-7) {
@@ -1755,7 +1776,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
         // Periodic fresh diversification if stuck.
         if iters_no_imp >= 250 {
             let mut fresh = SolutionVrp::construct(&d, &mut rng, high_cap, high_tw);
-            let mv = fresh.educate(&d, &mut rng, high_cap, high_tw);
+            let mv = fresh.educate(&d, &mut rng, high_cap, high_tw, hard_dl);
             run.probes += mv.max(1);
             if d.fleet_first {
                 while try_reduce_fleet(&mut fresh, &d, &mut rng, high_cap, high_tw) {}

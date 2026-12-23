@@ -40,8 +40,16 @@ __device__ __forceinline__ void block_reduce_add(double val, double* dst) {
     }
 }
 
+// Device-side HPR-LP state scalar: `d_params[0]=tau, d_params[1]=sigma, d_params[2]=inner_k`
+// Enables capturing an entire 200-iteration HPR-LP + KKT epoch into ONE reusable CUDA Graph!
+__global__ void hpr_advance_k_kernel(double* __restrict__ d_params) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        d_params[2] += 1.0;
+    }
+}
+
 __global__ void hpr_primal_kernel(
-    int n, double tau, double alpha_h, double beta_h, double avg_w,
+    int n, const double* __restrict__ d_params,
     const uint32_t* __restrict__ col_ptr,
     const uint32_t* __restrict__ row_idx,
     const double*   __restrict__ col_val,
@@ -56,6 +64,11 @@ __global__ void hpr_primal_kernel(
 ) {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= n) return;
+    double tau     = d_params[0];
+    double inner_k = d_params[2];
+    double alpha_h = 1.0 / (inner_k + 1.0);
+    double beta_h  = 1.0 - alpha_h;
+    double avg_w   = 1.0 / inner_k;
     double aty = 0.0;
     for (uint32_t k = col_ptr[j]; k < col_ptr[j + 1]; ++k) {
         aty += col_val[k] * y[row_idx[k]];
@@ -73,7 +86,7 @@ __global__ void hpr_primal_kernel(
 //   y_hat = sigma * (s* - (A x_bar - y / sigma))
 // When `Ax > uc`, `y_hat < 0` (penalizes excess via `c - A^T y`); when `Ax < lc`, `y_hat > 0`!
 __global__ void hpr_dual_kernel(
-    int m, double sigma, double alpha_h, double beta_h, double avg_w,
+    int m, const double* __restrict__ d_params,
     const uint32_t* __restrict__ row_ptr,
     const uint32_t* __restrict__ col_idx,
     const double*   __restrict__ row_val,
@@ -86,6 +99,11 @@ __global__ void hpr_dual_kernel(
 ) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= m) return;
+    double sigma   = d_params[1];
+    double inner_k = d_params[2];
+    double alpha_h = 1.0 / (inner_k + 1.0);
+    double beta_h  = 1.0 - alpha_h;
+    double avg_w   = 1.0 / inner_k;
     double ax = 0.0;
     for (uint32_t k = row_ptr[i]; k < row_ptr[i + 1]; ++k) {
         ax += row_val[k] * x_bar[col_idx[k]];
@@ -417,7 +435,9 @@ static SolveOut solve_lp_cuda(
     cudaMalloc(&d_x0, n * 8); cudaMalloc(&d_y0, m * 8);
     cudaMalloc(&d_x, n * 8); cudaMalloc(&d_y, m * 8);
     cudaMalloc(&d_xavg, n * 8); cudaMalloc(&d_yavg, m * 8); cudaMalloc(&d_xbar, n * 8);
+    double *d_params;
     cudaMalloc(&d_stats, 6 * sizeof(double));
+    cudaMalloc(&d_params, 3 * sizeof(double));
 
     cudaStream_t stream;
     cudaStreamCreate(&stream);
@@ -438,68 +458,80 @@ static SolveOut solve_lp_cuda(
     cudaMemsetAsync(d_xavg, 0, n * 8, stream); cudaMemsetAsync(d_yavg, 0, m * 8, stream);
     cudaMemsetAsync(d_xbar, 0, n * 8, stream);
 
+    double h_params[3] = {step / omega, step * omega, 0.0};
+    cudaMemcpyAsync(d_params, h_params, 3 * sizeof(double), cudaMemcpyHostToDevice, stream);
+    cudaStreamSynchronize(stream);
+
+    int blk = 256, gn = (n + blk - 1) / blk, gm = (m + blk - 1) / blk;
+    const uint64_t MAX_ITERS = 40000;
+    const uint64_t CHECK_EVERY = 200;
+
+    // Capture a full 200-iteration HPR-LP + KKT reduction epoch ONCE into a reusable CUDA Graph!
+    // Eliminates 80,000 host kernel-launch stalls down to 200 single `cudaGraphLaunch` calls!
+    cudaGraph_t epoch_graph = nullptr;
+    cudaGraphExec_t epoch_exec = nullptr;
+    cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal);
+    for (uint64_t s = 0; s < CHECK_EVERY; ++s) {
+        hpr_advance_k_kernel<<<1, 1, 0, stream>>>(d_params);
+        hpr_primal_kernel<<<gn, blk, 0, stream>>>(
+            n, d_params, d_cptr, d_ridx, d_cval, d_c, d_lx, d_ux, d_x0, d_x, d_y, d_xavg, d_xbar
+        );
+        hpr_dual_kernel<<<gm, blk, 0, stream>>>(
+            m, d_params, d_rptr, d_cidx, d_rval, d_lc, d_uc, d_y0, d_y, d_yavg, d_xbar
+        );
+    }
+    cudaMemsetAsync(d_stats, 0, 6 * sizeof(double), stream);
+    kkt_row_stats_kernel<<<gm, blk, 0, stream>>>(
+        m, d_rptr, d_cidx, d_rval, d_lc, d_uc, d_xavg, d_yavg, d_y0, d_stats
+    );
+    kkt_col_stats_kernel<<<gn, blk, 0, stream>>>(
+        n, d_cptr, d_ridx, d_cval, d_c, d_lx, d_ux, d_xavg, d_yavg, d_x0, d_stats
+    );
+    cudaStreamEndCapture(stream, &epoch_graph);
+    cudaGraphInstantiate(&epoch_exec, epoch_graph, nullptr, nullptr, 0);
+
     cudaEvent_t ev0, ev1;
     cudaEventCreate(&ev0); cudaEventCreate(&ev1);
     cudaEventRecord(ev0, stream);
 
-    int blk = 256, gn = (n + blk - 1) / blk, gm = (m + blk - 1) / blk;
     double h_stats[6] = {0, 0, 0, 0, 0, 0};
     uint64_t total_iters = 0, inner_k = 0;
     double last_kkt = 1e30, rel_pres = 1e30, rel_gap = 1e30;
-    const uint64_t MAX_ITERS = 40000;
-    const uint64_t CHECK_EVERY = 200;
 
-    for (uint64_t it = 1; it <= MAX_ITERS; ++it) {
-        total_iters = it;
-        inner_k++;
-        double alpha_h = 1.0 / (double)(inner_k + 1);
-        double beta_h  = 1.0 - alpha_h;
-        double avg_w   = 1.0 / (double)inner_k;
-        double tau     = step / omega;
-        double sigma   = step * omega;
-        hpr_primal_kernel<<<gn, blk, 0, stream>>>(
-            n, tau, alpha_h, beta_h, avg_w,
-            d_cptr, d_ridx, d_cval, d_c, d_lx, d_ux, d_x0, d_x, d_y, d_xavg, d_xbar
-        );
-        hpr_dual_kernel<<<gm, blk, 0, stream>>>(
-            m, sigma, alpha_h, beta_h, avg_w,
-            d_rptr, d_cidx, d_rval, d_lc, d_uc, d_y0, d_y, d_yavg, d_xbar
-        );
-        if ((it % CHECK_EVERY) == 0) {
-            cudaMemsetAsync(d_stats, 0, 6 * sizeof(double), stream);
-            kkt_row_stats_kernel<<<gm, blk, 0, stream>>>(
-                m, d_rptr, d_cidx, d_rval, d_lc, d_uc, d_xavg, d_yavg, d_y0, d_stats
-            );
-            kkt_col_stats_kernel<<<gn, blk, 0, stream>>>(
-                n, d_cptr, d_ridx, d_cval, d_c, d_lx, d_ux, d_xavg, d_yavg, d_x0, d_stats
-            );
-            cudaMemcpyAsync(h_stats, d_stats, 6 * sizeof(double), cudaMemcpyDeviceToHost, stream);
-            cudaStreamSynchronize(stream);
+    for (uint64_t epoch = 1; epoch <= MAX_ITERS / CHECK_EVERY; ++epoch) {
+        cudaGraphLaunch(epoch_exec, stream);
+        cudaMemcpyAsync(h_stats, d_stats, 6 * sizeof(double), cudaMemcpyDeviceToHost, stream);
+        cudaStreamSynchronize(stream);
+        total_iters = epoch * CHECK_EVERY;
+        inner_k += CHECK_EVERY;
 
-            double pres = sqrt(h_stats[0]);
-            double dres = sqrt(h_stats[3]);
-            double pobj = h_stats[4] + c0;
-            double dobj = h_stats[1] + c0;
-            rel_pres = pres / rhs_norm;
-            double rel_dres = dres / c_norm;
-            rel_gap = fabs(pobj - dobj) / (1.0 + fabs(pobj) + fabs(dobj));
-            double kkt = fmax(fmax(rel_pres, rel_dres), rel_gap);
-            if (kkt <= tol) break;
+        double pres = sqrt(h_stats[0]);
+        double dres = sqrt(h_stats[3]);
+        double pobj = h_stats[4] + c0;
+        double dobj = h_stats[1] + c0;
+        rel_pres = pres / rhs_norm;
+        double rel_dres = dres / c_norm;
+        rel_gap = fabs(pobj - dobj) / (1.0 + fabs(pobj) + fabs(dobj));
+        double kkt = fmax(fmax(rel_pres, rel_dres), rel_gap);
+        if (kkt <= tol) break;
 
-            double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
-            if (elapsed >= max_secs) break;
+        double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+        if (elapsed >= max_secs) break;
 
-            if (kkt <= 0.5 * last_kkt || inner_k >= 400) {
-                double dx2 = h_stats[5], dy2 = h_stats[2];
-                if (dx2 > 1e-24 && dy2 > 1e-24) {
-                    double target = sqrt(sqrt(dy2 / dx2));
-                    omega = fmin(fmax(omega * pow(target, 0.5), 1e-4), 1e4);
-                }
-                restart_copy_kernel<<<gn, blk, 0, stream>>>(n, d_xavg, d_x0, d_x);
-                restart_copy_kernel<<<gm, blk, 0, stream>>>(m, d_yavg, d_y0, d_y);
-                inner_k = 0;
-                last_kkt = fmin(last_kkt, kkt);
+        if (kkt <= 0.5 * last_kkt || inner_k >= 400) {
+            double dx2 = h_stats[5], dy2 = h_stats[2];
+            if (dx2 > 1e-24 && dy2 > 1e-24) {
+                double target = sqrt(sqrt(dy2 / dx2));
+                omega = fmin(fmax(omega * pow(target, 0.5), 1e-4), 1e4);
             }
+            restart_copy_kernel<<<gn, blk, 0, stream>>>(n, d_xavg, d_x0, d_x);
+            restart_copy_kernel<<<gm, blk, 0, stream>>>(m, d_yavg, d_y0, d_y);
+            h_params[0] = step / omega;
+            h_params[1] = step * omega;
+            h_params[2] = 0.0;
+            cudaMemcpyAsync(d_params, h_params, 3 * sizeof(double), cudaMemcpyHostToDevice, stream);
+            inner_k = 0;
+            last_kkt = fmin(last_kkt, kkt);
         }
     }
 
@@ -514,13 +546,15 @@ static SolveOut solve_lp_cuda(
     for (int j = 0; j < n; ++j) x_out[j] *= dc[j];
     for (int i = 0; i < m; ++i) y_out[i] *= dr[i];
 
+    cudaGraphExecDestroy(epoch_exec);
+    cudaGraphDestroy(epoch_graph);
     cudaEventDestroy(ev0); cudaEventDestroy(ev1);
     cudaStreamDestroy(stream);
     cudaFree(d_rptr); cudaFree(d_cidx); cudaFree(d_rval);
     cudaFree(d_cptr); cudaFree(d_ridx); cudaFree(d_cval);
     cudaFree(d_c); cudaFree(d_lx); cudaFree(d_ux); cudaFree(d_lc); cudaFree(d_uc);
     cudaFree(d_x0); cudaFree(d_y0); cudaFree(d_x); cudaFree(d_y);
-    cudaFree(d_xavg); cudaFree(d_yavg); cudaFree(d_xbar); cudaFree(d_stats);
+    cudaFree(d_xavg); cudaFree(d_yavg); cudaFree(d_xbar); cudaFree(d_stats); cudaFree(d_params);
 
     return SolveOut{0, total_iters, (double)gpu_ms, rel_pres, rel_gap, std::move(x_out), std::move(y_out)};
 }

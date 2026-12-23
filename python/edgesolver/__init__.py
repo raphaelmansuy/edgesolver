@@ -61,6 +61,15 @@ class _Lib:
         ]
         lib.edgesolver_solve_csr_f64.restype = ctypes.c_int32
 
+        lib.edgesolver_solve_lp_duals_csr_f64.argtypes = [
+            ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_double,
+            c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_f64_p,
+            c_u32_p, c_u32_p, c_f64_p,
+            ctypes.c_int64,
+            c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_f64_p,
+        ]
+        lib.edgesolver_solve_lp_duals_csr_f64.restype = ctypes.c_int32
+
         lib.edgesolver_compute_iis_csr_json.argtypes = [
             ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_u8_p,
@@ -151,6 +160,68 @@ def solve_csr(
     return {
         "status": _STATUS_MAP.get(code, "Unknown"),
         "x": x_out,
+        "objective": obj_out.value,
+        "dual_bound": dual_out.value,
+        "violation": viol_out.value,
+    }
+
+
+def solve_lp_with_duals_csr(
+    c: np.ndarray,
+    lx: np.ndarray,
+    ux: np.ndarray,
+    row_ptr: np.ndarray,
+    col_idx: np.ndarray,
+    row_val: np.ndarray,
+    lc: np.ndarray,
+    uc: np.ndarray,
+    c0: float = 0.0,
+    time_limit_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Solve a continuous LP directly from CSR NumPy arrays and return certified primal `x` AND duals `y`."""
+    _validate_csr(lx, ux, lc, uc, None, row_ptr, col_idx, row_val, c)
+    lib = _Lib.get()
+    c_a = np.ascontiguousarray(c, dtype=np.float64)
+    lx_a = np.ascontiguousarray(lx, dtype=np.float64)
+    ux_a = np.ascontiguousarray(ux, dtype=np.float64)
+    lc_a = np.ascontiguousarray(lc, dtype=np.float64)
+    uc_a = np.ascontiguousarray(uc, dtype=np.float64)
+    rp_a = np.ascontiguousarray(row_ptr, dtype=np.uint32)
+    ci_a = np.ascontiguousarray(col_idx, dtype=np.uint32)
+    rv_a = np.ascontiguousarray(row_val, dtype=np.float64)
+    n, m, nnz = len(c_a), len(lc_a), len(rv_a)
+    x_out = np.zeros(n, dtype=np.float64)
+    y_out = np.zeros(m, dtype=np.float64)
+    obj_out = ctypes.c_double(0.0)
+    dual_out = ctypes.c_double(0.0)
+    viol_out = ctypes.c_double(0.0)
+    t_ms = -1 if time_limit_s is None else int(max(0.0, time_limit_s) * 1000.0)
+
+    c_f64_p = ctypes.POINTER(ctypes.c_double)
+    c_u32_p = ctypes.POINTER(ctypes.c_uint32)
+    code = lib.edgesolver_solve_lp_duals_csr_f64(
+        n, m, nnz, float(c0),
+        c_a.ctypes.data_as(c_f64_p),
+        lx_a.ctypes.data_as(c_f64_p),
+        ux_a.ctypes.data_as(c_f64_p),
+        lc_a.ctypes.data_as(c_f64_p),
+        uc_a.ctypes.data_as(c_f64_p),
+        rp_a.ctypes.data_as(c_u32_p),
+        ci_a.ctypes.data_as(c_u32_p),
+        rv_a.ctypes.data_as(c_f64_p),
+        t_ms,
+        x_out.ctypes.data_as(c_f64_p),
+        y_out.ctypes.data_as(c_f64_p),
+        ctypes.byref(obj_out),
+        ctypes.byref(dual_out),
+        ctypes.byref(viol_out),
+    )
+    if code < 0:
+        raise ValueError(f"edgesolver_solve_lp_duals_csr_f64 returned error code {code}")
+    return {
+        "status": _STATUS_MAP.get(code, "Unknown"),
+        "x": x_out,
+        "y": y_out,
         "objective": obj_out.value,
         "dual_bound": dual_out.value,
         "violation": viol_out.value,

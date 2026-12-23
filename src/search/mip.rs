@@ -25,6 +25,7 @@ mod exchange;
 mod flow_mir;
 mod gate_bound;
 mod groups;
+pub mod hypergraph;
 mod incidence;
 mod inventory;
 mod jump;
@@ -2832,10 +2833,19 @@ pub fn solve_mip_with_vipr(
     deadline: Option<Instant>,
     max_nodes: u64,
 ) -> (MipResult, Option<crate::cert::ViprCertificate>) {
-    let res = solve_mip(orig_lp, integer_obj, seed, deadline, max_nodes);
+    // Reserve up to 25% of budget (capped at 1.5 s) for complete VIPR certificate reconstruction!
+    let solve_dl = deadline.map(|d| {
+        let now = Instant::now();
+        let rem = d.saturating_duration_since(now);
+        let reserve = rem
+            .mul_f64(0.25)
+            .min(std::time::Duration::from_millis(1_500));
+        now + rem.saturating_sub(reserve)
+    });
+    let res = solve_mip(orig_lp, integer_obj, seed, solve_dl, max_nodes);
     let n = orig_lp.num_vars;
     let m = orig_lp.num_cons;
-    if res.status != Status::Optimal || res.violation > 1e-6 || n == 0 || m == 0 || m > 2_000 {
+    if res.status != Status::Optimal || res.violation > 1e-6 || n == 0 || m == 0 || m > 12_000 {
         return (res, None);
     }
 
@@ -2859,8 +2869,8 @@ pub fn solve_mip_with_vipr(
     let tol = 1e-7 + 1e-10 * target_ub.abs();
 
     while let Some(ViprNode { assump, lx, ux, wb }) = stack.pop() {
-        if assump.len() > 128
-            || leaves.len() + stack.len() >= 2_048
+        if assump.len() > 256
+            || leaves.len() + stack.len() >= 8_192
             || deadline.is_some_and(|d| Instant::now() >= d)
         {
             complete = false;
@@ -4423,6 +4433,35 @@ fn solve_tree(
             best_x = rx;
             best_viol = 0.0;
             best_obj = ro;
+        }
+    }
+
+    // First-Order Interior-Point (rPDHG) + Hypergraph SOS1 Guided Diving & Exact Continuous Recourse!
+    if allow_rins
+        && !is_restart
+        && !is_closed(global_lb, best_obj, best_viol)
+        && (best_viol > 1e-7
+            || (global_lb.is_finite() && (best_obj - global_lb) > 0.05 * (1.0 + best_obj.abs())))
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let hd_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 10).min(std::time::Duration::from_millis(120))
+        });
+        if let Some((hx, hv, ho)) = super::heuristics::hpr_guided_dive_and_recourse(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            integer_obj,
+            seed ^ 0x4850_5244_4956_4501,
+            hd_dl,
+        ) && hv <= 1e-7
+            && (best_viol > 1e-7 || ho < best_obj - 1e-9)
+        {
+            best_x = hx;
+            best_viol = 0.0;
+            best_obj = ho;
         }
     }
 

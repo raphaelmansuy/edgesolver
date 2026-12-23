@@ -2040,6 +2040,90 @@ impl FactorableModel {
     /// (every diagonal `w_ii = x_i^2` and off-diagonal `w_ij = x_i x_j` present in `nl_ops`),
     /// computes exact eigenpairs via cyclic Jacobi, and emits 100% globally valid perfect-square
     /// PSD linear cuts `(v_0 + v_tilde^T x)^2 >= 0` for every negative eigenvalue `lam < -1e-4`!
+    /// Exact Convex/Concave Outer-Approximation (OA) Tangent Separator at Current LP Iterate `x_star`
+    /// (TRIZ #2 Taking Out — Duran–Grossmann / BARON OA):
+    /// Emits globally valid supporting hyperplanes `w - f'(t) u >= f(t) - f'(t) t` (or `<=` for concave `Log`)
+    /// directly at `t = x_star[u]` whenever the LP iterate strictly violates the nonlinear epigraph!
+    fn separate_convex_oa_cuts(&self, x_star: &[f64]) -> Vec<LinearRow> {
+        let mut cuts = Vec::new();
+        let eps = 1e-7;
+        for &op in &self.nl_ops {
+            match op {
+                NlOp::Square { w, u } => {
+                    let t = x_star[u];
+                    let ft = t * t;
+                    if ft - x_star[w] > 1e-4 * (1.0 + ft.abs()) {
+                        let df = 2.0 * t;
+                        let rhs = ft - df * t;
+                        cuts.push((
+                            vec![(w, 1.0), (u, -df)],
+                            rhs - eps * (1.0 + rhs.abs()),
+                            f64::INFINITY,
+                        ));
+                    }
+                }
+                NlOp::EvenPow { w, u, p } => {
+                    let t = x_star[u];
+                    let ft = t.powf(p);
+                    if ft.is_finite() && ft - x_star[w] > 1e-4 * (1.0 + ft.abs()) {
+                        let df = p * t.powf(p - 1.0);
+                        let rhs = ft - df * t;
+                        if df.is_finite() && rhs.is_finite() {
+                            cuts.push((
+                                vec![(w, 1.0), (u, -df)],
+                                rhs - eps * (1.0 + rhs.abs()),
+                                f64::INFINITY,
+                            ));
+                        }
+                    }
+                }
+                NlOp::Pow { w, u, p } if p >= 1.0 && x_star[u] > 1e-8 => {
+                    let t = x_star[u];
+                    let ft = t.powf(p);
+                    if ft.is_finite() && ft - x_star[w] > 1e-4 * (1.0 + ft.abs()) {
+                        let df = p * t.powf(p - 1.0);
+                        let rhs = ft - df * t;
+                        if df.is_finite() && rhs.is_finite() {
+                            cuts.push((
+                                vec![(w, 1.0), (u, -df)],
+                                rhs - eps * (1.0 + rhs.abs()),
+                                f64::INFINITY,
+                            ));
+                        }
+                    }
+                }
+                NlOp::Exp { w, u } => {
+                    let t = x_star[u].clamp(-30.0, 30.0);
+                    let ft = t.exp();
+                    if ft - x_star[w] > 1e-4 * (1.0 + ft.abs()) {
+                        let rhs = ft * (1.0 - t);
+                        cuts.push((
+                            vec![(w, 1.0), (u, -ft)],
+                            rhs - eps * (1.0 + rhs.abs()),
+                            f64::INFINITY,
+                        ));
+                    }
+                }
+                NlOp::Log { w, u } if x_star[u] > 1e-6 => {
+                    // Concave: `w <= ln(t) + (1/t)*(u - t) = ln(t) - 1 + (1/t)*u`!
+                    let t = x_star[u];
+                    let ft = t.ln();
+                    if x_star[w] - ft > 1e-4 * (1.0 + ft.abs()) {
+                        let df = 1.0 / t;
+                        let rhs = ft - 1.0;
+                        cuts.push((
+                            vec![(w, 1.0), (u, -df)],
+                            f64::NEG_INFINITY,
+                            rhs + eps * (1.0 + rhs.abs()),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        cuts
+    }
+
     fn separate_shor_sdp_cuts(&self, x_star: &[f64]) -> Vec<LinearRow> {
         let mut sq_map: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         let mut bi_map: std::collections::HashMap<(usize, usize), usize> =
@@ -3132,6 +3216,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
         {
             for sdp_round in 0..3 {
                 let mut extra_cuts = fm.separate_shor_sdp_cuts(&lp_sol.x);
+                extra_cuts.extend(fm.separate_convex_oa_cuts(&lp_sol.x));
                 if nodes == 1 && sdp_round == 0 {
                     extra_cuts.extend(super::mip::separate_relaxation_milp_cuts(
                         &rel_lp, &fm.is_int, &lp_sol.x, &node.lx, &node.ux, 24,
