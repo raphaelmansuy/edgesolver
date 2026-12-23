@@ -119,4 +119,23 @@ theorem bound_bus_exact_closure (lb opt ub : Int)
     ub = opt := by
   omega
 
+/-- **Theorem 21 (`unbounded_dual_interior_bound_sound`):**
+    Formalizes Wave 15B (`src/search/lp.rs::safe_dual_bound` & `src/search/sparse_simplex.rs` Basis-BTRAN
+    interior shift): for an upper-unbounded variable `lx <= x` (`ux = +∞`), ANY cone-repaired / shifted
+    dual multiplier `y <= 0` on `a * x <= u` satisfying non-negative reduced cost `0 <= c - y * a`
+    certifies the 100%-sound global lower bound `y * u + (c - y * a) * lx <= c * x`! -/
+theorem unbounded_dual_interior_bound_sound
+    (a c lx x u y : Int)
+    (hrow : a * x ≤ u)
+    (hy : y ≤ 0)
+    (hlo : lx ≤ x)
+    (hrc : 0 ≤ c - y * a) :
+    y * u + (c - y * a) * lx ≤ c * x := by
+  have h1 : y * u ≤ y * (a * x) := Int.mul_le_mul_of_nonpos_left hrow hy
+  have h2 : (c - y * a) * lx ≤ (c - y * a) * x := Int.mul_le_mul_of_nonneg_left hlo hrc
+  have h3 : (c - y * a) * x + y * (a * x) = c * x := by
+    rw [Int.sub_mul, ← Int.mul_assoc]
+    omega
+  omega
+
 end EdgeCert

@@ -439,6 +439,98 @@ impl LinearProgram {
                 best = cand;
             }
         }
+        // Wave 15B — Universal Projected Dual-Cone Violation Repair (Neumaier–Shcherbina 2004 §4):
+        // When `c_j == 0` on an unbounded variable (`ux[j] == +inf` or `lx[j] == -inf`), scalar scaling
+        // `(1 + s) * y` leaves `r_j = 0 - (1+s)*(A^T y)_j = 0`, whose outward-rounded interval still
+        // straddles zero (`rlo < 0`). Nudging ONLY the rows touching offending unbounded columns inside
+        // their valid dual sign cone recovers exact certified dual bounds; still verified 100% zero-trust
+        // through `safe_dual_bound_raw`!
+        let has_unbounded = (0..self.num_vars).any(|j| !lx[j].is_finite() || !ux[j].is_finite());
+        if has_unbounded {
+            let mut y_rep = y.to_vec();
+            for (i, yi) in y_rep.iter_mut().enumerate() {
+                if !self.lc[i].is_finite() && !self.uc[i].is_finite() {
+                    *yi = 0.0;
+                } else if !self.lc[i].is_finite() {
+                    *yi = yi.min(0.0);
+                } else if !self.uc[i].is_finite() {
+                    *yi = yi.max(0.0);
+                }
+            }
+            for pass in 0..8 {
+                let mut viols = 0usize;
+                let margin_eps = if pass < 4 { 1e-10 } else { 1e-8 };
+                let gain_mult = if pass < 4 { 1.5 } else { 2.5 };
+                for j in 0..self.num_vars {
+                    let lo_fin = lx[j].is_finite();
+                    let hi_fin = ux[j].is_finite();
+                    if lo_fin == hi_fin {
+                        continue; // both finite or truly free
+                    }
+                    let (rlo, rhi) = self.reduced_interval(j, &y_rep);
+                    let (need_up, viol) = if !hi_fin && rlo < 0.0 {
+                        (true, -rlo)
+                    } else if !lo_fin && rhi > 0.0 {
+                        (false, rhi)
+                    } else {
+                        continue;
+                    };
+                    viols += 1;
+                    let target = viol * gain_mult + margin_eps * (1.0 + self.c[j].abs());
+                    let s = self.col_ptr[j];
+                    let e = self.col_ptr[j + 1];
+                    let mut denom = 0.0;
+                    for k in s..e {
+                        let r = self.row_idx[k];
+                        let a = self.col_val[k];
+                        let dir = if need_up { -a } else { a };
+                        let movable = if dir > 0.0 {
+                            self.lc[r].is_finite() || y_rep[r] < 0.0
+                        } else if dir < 0.0 {
+                            self.uc[r].is_finite() || y_rep[r] > 0.0
+                        } else {
+                            false
+                        };
+                        if movable {
+                            denom += a * a;
+                        }
+                    }
+                    if denom <= 1e-24 {
+                        continue;
+                    }
+                    let step = target / denom;
+                    for k in s..e {
+                        let r = self.row_idx[k];
+                        let a = self.col_val[k];
+                        let dir = if need_up { -a } else { a };
+                        let movable = if dir > 0.0 {
+                            self.lc[r].is_finite() || y_rep[r] < 0.0
+                        } else if dir < 0.0 {
+                            self.uc[r].is_finite() || y_rep[r] > 0.0
+                        } else {
+                            false
+                        };
+                        if movable {
+                            let mut ny = y_rep[r] + step * dir;
+                            if !self.lc[r].is_finite() {
+                                ny = ny.min(0.0);
+                            }
+                            if !self.uc[r].is_finite() {
+                                ny = ny.max(0.0);
+                            }
+                            y_rep[r] = ny;
+                        }
+                    }
+                }
+                if viols == 0 {
+                    break;
+                }
+            }
+            let cand = self.safe_dual_bound_raw(&y_rep, lx, ux);
+            if cand.is_finite() && cand > best {
+                best = cand;
+            }
+        }
         best
     }
 

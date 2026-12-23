@@ -2121,17 +2121,61 @@ pub fn solve_sparse_dual_simplex_cached(
         f64::INFINITY
     } else {
         let mut best_lb = orig_lp.safe_dual_bound(&y_orig, lx_orig, ux_orig);
-        if !best_lb.is_finite() {
-            let mut y_try = y_orig.clone();
-            for &eps in &[1e-12, 1e-10, 1e-8, 1e-6] {
-                for (dst, &src) in y_try.iter_mut().zip(&y_orig) {
-                    *dst = src * (1.0 - eps);
-                }
-                let lb = orig_lp.safe_dual_bound(&y_try, lx_orig, ux_orig);
-                if lb.is_finite() && lb > best_lb {
-                    best_lb = lb;
-                    y_orig.copy_from_slice(&y_try);
-                    break;
+        let raw_ok = orig_lp
+            .safe_dual_bound_raw(&y_orig, lx_orig, ux_orig)
+            .is_finite();
+        if !raw_ok && lp_status == LpStatus::Optimal {
+            // Wave 15B — Exact Basis-BTRAN Dual-Interior Shift (Neumaier–Shcherbina 2004 §4):
+            // Solve `B^T y' = c_B - delta_B` with ONE sparse `btran` so ALL basic unbounded variables
+            // (`ux == +inf` or `lx == -inf`, even with `c_j == 0` in coupled multi-period lot-sizing /
+            // flow chains!) simultaneously shift into the strict dual interior (`rlo > 0` / `rhi < 0`).
+            // Verified 100% zero-trust through outward-rounded `safe_dual_bound`!
+            let any_unb_basic = basis
+                .iter()
+                .any(|&j| j < n && (!lx_orig[j].is_finite() || !ux_orig[j].is_finite()));
+            if any_unb_basic {
+                let mut c_b_pert = vec![0.0; m];
+                let mut y_s_pert = vec![0.0; m];
+                for &eps in &[1e-10f64, 1e-8, 1e-6, 1e-4] {
+                    for r in 0..m {
+                        let j = basis[r];
+                        let mut cb = cost_orig[j];
+                        if j < n {
+                            let scale = eps * (1.0 + cb.abs());
+                            if !ux_orig[j].is_finite() && lx_orig[j].is_finite() {
+                                cb -= scale; // shifts r_j = c_j - (A^T y')_j -> +scale > 0!
+                            } else if !lx_orig[j].is_finite() && ux_orig[j].is_finite() {
+                                cb += scale; // shifts r_j -> -scale < 0!
+                            }
+                        }
+                        c_b_pert[r] = cb;
+                    }
+                    lu.btran(&c_b_pert, &mut work, &mut y_s_pert);
+                    let mut y_try = if let Some(eq) = eq_ref {
+                        eq.unscale_y(&y_s_pert)
+                    } else {
+                        y_s_pert.clone()
+                    };
+                    for (i, yi) in y_try.iter_mut().enumerate().take(m) {
+                        if !orig_lp.lc[i].is_finite() && !orig_lp.uc[i].is_finite() {
+                            *yi = 0.0;
+                        } else if !orig_lp.lc[i].is_finite() {
+                            *yi = yi.min(0.0);
+                        } else if !orig_lp.uc[i].is_finite() {
+                            *yi = yi.max(0.0);
+                        }
+                    }
+                    let lb = orig_lp.safe_dual_bound(&y_try, lx_orig, ux_orig);
+                    if lb.is_finite() && lb > best_lb {
+                        best_lb = lb;
+                        y_orig = y_try;
+                        if best_lb
+                            >= orig_lp.c0 + (0..n).map(|j| orig_lp.c[j] * x_orig[j]).sum::<f64>()
+                                - 1e-3 * (1.0 + best_lb.abs())
+                        {
+                            break;
+                        }
+                    }
                 }
             }
         }

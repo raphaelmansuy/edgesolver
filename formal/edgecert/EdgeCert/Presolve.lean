@@ -231,4 +231,21 @@ theorem dominated_column_fix_zero_sound
   · have hb : xb = 0 ∨ xb = 1 := by omega
     rcases hb with rfl | rfl <;> simp only [Int.mul_zero, Int.add_zero, Int.mul_one, Int.mul_add] <;> omega
 
+/-- **Theorem 20 (`dual_forced_binary_subst_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::substitute_monotone_binary_links` (Wave 15A,
+    Achterberg et al. 2020 §3.3.3):
+    If binary `y in {0, 1}` has `c_y <= 0`, is upper-bounded ONLY by `y <= w` (`w in {0, 1}`),
+    and lower-bounded by `f_lo <= y`, then setting `y := w` stays binary (`0 <= w <= 1`), preserves
+    ALL lower constraints (`f_lo <= w`), satisfies `w <= w`, and never worsens the objective
+    (`c_y * w <= c_y * y`)! -/
+theorem dual_forced_binary_subst_sound
+    (c_y f_lo y w : Int)
+    (hcy : c_y ≤ 0)
+    (hw0 : 0 ≤ w) (hw1 : w ≤ 1)
+    (hup : y ≤ w)
+    (hlo : f_lo ≤ y) :
+    (0 ≤ w ∧ w ≤ 1 ∧ f_lo ≤ w) ∧ c_y * w ≤ c_y * y := by
+  refine ⟨⟨hw0, hw1, by omega⟩, ?_⟩
+  exact Int.mul_le_mul_of_nonpos_left hup hcy
+
 end EdgeCert

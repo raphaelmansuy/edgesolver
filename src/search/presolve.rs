@@ -604,10 +604,33 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             }
         }
 
-        // 2b. Exact O(nnz) Parallel / Duplicate Row Merging + Identical-Column Dominance (Pass 0):
-        if pass == 0 && (64..=200_000).contains(&m) {
+        // 2b. Exact O(nnz) Parallel / Duplicate Row Merging + Binary Doubleton Equality Substitution +
+        //     Identical-Column Dominance: re-running parallel row merge on passes 1 & 3 catches exact
+        //     equalities created AFTER Big-M tightening (e.g. `-x + 2y <= 1` -> `-x + y <= 0` fused with
+        //     `x - y <= 0` => `x == y` in `gasprod1-3`!) and feeds them back into cascading FBBT!
+        if (pass == 0 || pass == 1 || pass == 3) && (16..=200_000).contains(&m) {
             match strengthen::merge_parallel_rows(&mut rows, &mut lc, &mut uc, &mut row_alive) {
                 Ok(merged) if merged > 0 => changed = true,
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+        if lp.is_int.contains(&true) && pass <= 5 {
+            match strengthen::substitute_binary_equalities(
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &lx,
+                &ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            ) {
+                Ok(eq_elim) if eq_elim > 0 => changed = true,
                 Ok(_) => {}
                 Err(()) => return PresolveOutcome::Infeasible,
             }
@@ -661,8 +684,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             }
         }
 
-        // 2e. Wave 11A — Exact Fourier–Motzkin / Implied-Free Degree-2 Continuous Column Elimination:
-        //     Collapses layered continuous DAGs (`x_a <= x_e <= x_b` => `x_a <= x_b`) at ANY scale!
+        // 2e. Wave 11A + Wave 15A — Exact Fourier–Motzkin deg-2 continuous & Dual-Forced Monotone Binary Substitution:
         if pass >= 1 && (pass == 2 || (!changed && pass < 7)) {
             match strengthen::eliminate_fourier_motzkin_deg2_cols(
                 &mut rows,
@@ -681,6 +703,28 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                 Ok(elim_fm) if elim_fm > 0 => {
                     changed = true;
                     deg1_active = true;
+                }
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+        if lp.is_int.contains(&true) && (pass == 1 || (!changed && pass < 5)) {
+            match strengthen::substitute_monotone_binary_links(
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &lx,
+                &ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            ) {
+                Ok(elim_b) if elim_b > 0 => {
+                    changed = true;
                 }
                 Ok(_) => {}
                 Err(()) => return PresolveOutcome::Infeasible,

@@ -3749,15 +3749,22 @@ fn solve_tree(
             if matches!(ipm_sol.status, LpStatus::Optimal)
                 && cur_lp.num_cons <= 10_000
                 && cur_lp.row_val.len() <= 160_000
-                && let Some(mut cr) =
-                    crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, dl)
             {
-                if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
-                    History::merge(&mut ipm_sol, cr.sol, false);
-                    return (ipm_sol, None, vec![], None);
+                let cross_dl = dl.map(|d| {
+                    let now = Instant::now();
+                    now + (d.saturating_duration_since(now) / 2)
+                        .min(std::time::Duration::from_millis(220))
+                });
+                if let Some(mut cr) =
+                    crossover::attempt(cur_lp, Some(lx), Some(ux), &ipm_sol, want_gmi, cross_dl)
+                {
+                    if !matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible) {
+                        History::merge(&mut ipm_sol, cr.sol, false);
+                        return (ipm_sol, None, vec![], None);
+                    }
+                    cr.sol = History::after(&ipm_sol).fallback(cr.sol);
+                    return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
                 }
-                cr.sol = History::after(&ipm_sol).fallback(cr.sol);
-                return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
             }
             return (ipm_sol, None, vec![], None);
         }
@@ -3889,19 +3896,31 @@ fn solve_tree(
             {
                 d.duration_since(now) * 3 / 5
             } else {
-                d.duration_since(now) / 4
+                // TRIZ Principle #15: Keep base root cut horizon at 28% so small/medium B&C models
+                // (e.g. `ci-s4`) enter 8-worker B&C promptly, while `lp_deadline` protects the
+                // initial root LP up to 42% (zero cost on fast LPs!).
+                d.duration_since(now) * 7 / 25
             }
         }
     });
+    let lp_deadline = deadline.map(|d| {
+        let now = Instant::now();
+        if d <= now {
+            now
+        } else {
+            let base = root_deadline.unwrap_or(now);
+            base.max(now + d.duration_since(now) * 21 / 50)
+        }
+    });
     // TRIZ #15 Dynamic Root Cut Ceiling: when cuts are actively lifting the dual bound
-    // (`gain > 0.005 * scale`), smoothly extend `root_deadline` up to 45% of total budget
-    // rather than starving a surging cut loop at 25%.
+    // (`gain > 0.005 * scale`), smoothly extend `root_deadline` up to 48% of total budget
+    // rather than starving a surging cut loop.
     let max_root_deadline = deadline.map(|d| {
         let now = Instant::now();
         if d <= now {
             now
         } else {
-            now + d.duration_since(now) * 9 / 20
+            now + d.duration_since(now) * 12 / 25
         }
     });
     let mut active_lp = lp.clone();
@@ -3919,8 +3938,24 @@ fn solve_tree(
         None,
         root_lp_iters,
         true,
-        root_deadline,
+        lp_deadline,
     );
+    // Guarantee at least a `min_burst` (up to 260 ms / 15% remaining) cut window after a valid
+    // optimal root LP finishes cleanly, so medium MIPs whose cold LP finishes just before or after
+    // the 28% cut horizon (`set3-20`, `dg012142`, `atm20-100`) never time out on Cut Round 0!
+    if root_lp.status == LpStatus::Optimal
+        && (root_basis.is_some() || lp.num_cons <= 3_000)
+        && let (Some(rd), Some(d)) = (root_deadline, deadline)
+    {
+        let now = Instant::now();
+        if d > now {
+            let min_burst =
+                (d.duration_since(now) * 3 / 20).min(std::time::Duration::from_millis(260));
+            if rd.saturating_duration_since(now) < min_burst {
+                root_deadline = Some((now + min_burst).min(d));
+            }
+        }
+    }
     let mut total_lp_iters = root_lp.iterations as u64;
     let mut bounded_dense = false;
     if root_lp.status == LpStatus::Optimal
@@ -4243,8 +4278,12 @@ fn solve_tree(
         if let Some(start) = cut_start {
             let nnz: usize = cuts.iter().map(|c| c.0.len()).sum();
             eprintln!(
-                "mip cut round={_cut_round} rows={} nnz={nnz} old={root_lb} new={next_lb} accepted={improved} elapsed_us={}",
+                "mip cut round={_cut_round} rows={} nnz={nnz} old={root_lb} new={next_lb} primal={:.2} status={:?} iters={} basis={} accepted={improved} elapsed_us={}",
                 cuts.len(),
+                next_sol.primal_obj,
+                next_sol.status,
+                next_sol.iterations,
+                next_basis.is_some(),
                 start.elapsed().as_micros()
             );
         }

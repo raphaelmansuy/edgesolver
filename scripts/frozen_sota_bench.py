@@ -50,7 +50,8 @@ def run_edge(binary: Path, mps: Path, time_limit: float) -> dict[str, Any]:
     if proc.returncode != 0:
         return {"status": "ERR", "ub": None, "lb": None, "viol": 1.0, "wall": dt}
     d = json.loads(proc.stdout)
-    viol = float(d.get("violation", 1.0))
+    raw_viol = d.get("violation")
+    viol = 1.0 if raw_viol is None else float(raw_viol)
     ub = d.get("objective") if viol <= 1e-5 else None
     return {
         "status": d.get("status", "Unknown"),
@@ -189,7 +190,22 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", default="./target/release/edgesolver")
     ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--expanded", action="store_true", help="Include 48 extra real MIPLIB models from tmp/95 & tmp/87..93 (103 total!)")
+    ap.add_argument(
+        "--expanded",
+        action="store_true",
+        help="Include ALL extra real MIPLIB models from tmp/95 & tmp/87..93 (120 models total!)",
+    )
+    ap.add_argument(
+        "--only-panel",
+        default=None,
+        help="Optional single panel filter (e.g. specs94_heldout)",
+    )
+    ap.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="Optional wall-time budget override in seconds for selected panel(s)",
+    )
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
@@ -208,28 +224,32 @@ def main() -> int:
     }
     print(f"Frozen binary: {binary} (sha256={report['binary_sha256'][:16]}...)")
 
+    want = lambda pname: args.only_panel is None or args.only_panel == pname
+    bgt = lambda default_s: args.budget if args.budget is not None else default_s
+
     p94_csv = Path("specs/assessment94/panel.csv")
+    refs94: dict[str, float] = {}
     if p94_csv.exists():
         refs94 = {r["instance"]: float(r["reference"]) for r in csv.DictReader(p94_csv.open())}
         f94 = [Path("tmp/94") / f"{k}.mps" for k in refs94 if (Path("tmp/94") / f"{k}.mps").exists()]
-        if f94:
-            report["panels"].append(eval_panel("specs94_heldout", binary, f94, 5.0, args.threads, refs94))
+        if f94 and want("specs94_heldout"):
+            report["panels"].append(
+                eval_panel("specs94_heldout", binary, f94, bgt(5.0), args.threads, refs94)
+            )
 
     f86 = sorted(Path("tmp/86").glob("*.mps"))
-    if f86:
-        report["panels"].append(eval_panel("tmp86_coll_ind", binary, f86, 2.0, args.threads))
+    if f86 and want("tmp86_coll_ind"):
+        report["panels"].append(eval_panel("tmp86_coll_ind", binary, f86, bgt(2.0), args.threads))
 
     f31 = sorted(
         list(Path("tmp/miplib2017").glob("*.mps"))
         + list(Path("tmp/suites/miplib2017_extra").glob("*.mps"))
     )
-    if f31:
-        report["panels"].append(eval_panel("miplib31_dev", binary, f31, 2.0, args.threads))
+    if f31 and want("miplib31_dev"):
+        report["panels"].append(eval_panel("miplib31_dev", binary, f31, bgt(2.0), args.threads))
 
     if args.expanded:
-        seen_names = {p.stem for p in f31} | {p.stem for p in f86}
-        if p94_csv.exists():
-            seen_names |= set(refs94.keys())
+        seen_names = {p.stem for p in f31} | {p.stem for p in f86} | set(refs94.keys())
         f95 = sorted(
             p
             for p in Path("tmp/95").glob("*.mps")
@@ -238,7 +258,10 @@ def main() -> int:
         )
         if f95:
             seen_names |= {p.stem for p in f95}
-            report["panels"].append(eval_panel("tmp95_transfer", binary, f95, 2.0, args.threads))
+            if want("tmp95_transfer"):
+                report["panels"].append(
+                    eval_panel("tmp95_transfer", binary, f95, bgt(2.0), args.threads)
+                )
 
         extra_pool: list[Path] = []
         for folder in ("tmp/87", "tmp/88", "tmp/89", "tmp/90", "tmp/91", "tmp/93"):
@@ -252,9 +275,15 @@ def main() -> int:
                     continue
                 seen_names.add(p.stem)
                 extra_pool.append(p)
-        if extra_pool:
+        if extra_pool and want(f"miplib_ext_{len(extra_pool)}"):
             report["panels"].append(
-                eval_panel(f"miplib_ext_{len(extra_pool)}", binary, extra_pool[:40], 2.0, args.threads)
+                eval_panel(
+                    f"miplib_ext_{len(extra_pool)}",
+                    binary,
+                    extra_pool,
+                    bgt(2.0),
+                    args.threads,
+                )
             )
 
     if args.out:

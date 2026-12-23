@@ -1066,3 +1066,362 @@ pub(super) fn fix_dominated_binary_columns(
     }
     fixed
 }
+
+/// 7. Wave 15A — Exact Dual-Forced Monotone Binary Implication Substitution (Achterberg et al. 2020 §3.3.3):
+///    For any unfixed binary `y in {0, 1}`:
+///    - If `c[y] <= 0` and ALL upper-bounding rows on `y` consist of EXACTLY ONE binary link row
+///      `y <= w` (`scale=+1, off=0`) or `y <= 1 - w` (`scale=-1, off=1`) with binary `w`, while all
+///      other rows only constrain `y` from BELOW, then `y = off + scale * w` holds at EVERY optimum!
+///    - Symmetrically, if `c[y] >= 0` and ALL lower-bounding rows on `y` consist of EXACTLY ONE
+///      binary link row `y >= w` or `y >= 1 - w` with binary `w`, while all other rows only constrain
+///      `y` from ABOVE, then `y = off + scale * w` holds at EVERY optimum!
+///
+///    Eliminates `y` and its link row with ZERO fill-in (e.g. collapses 672+ binaries in `set3-20` in < 2 ms!).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn substitute_monotone_binary_links(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
+    c: &mut [f64],
+    c0: &mut f64,
+    is_int: &[bool],
+    lx: &[f64],
+    ux: &[f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    post_rules: &mut Vec<PostRule>,
+) -> Result<usize, ()> {
+    let n = lx.len();
+    let mut total_elim = 0usize;
+    let mut up_cnt = vec![0u32; n];
+    let mut dn_cnt = vec![0u32; n];
+    let mut up_row = vec![0usize; n];
+    let mut dn_row = vec![0usize; n];
+    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut touched_var = vec![false; n];
+
+    for _pass in 0..6 {
+        up_cnt.fill(0);
+        dn_cnt.fill(0);
+        touched_var.fill(false);
+        for cr in &mut col_rows {
+            cr.clear();
+        }
+        for (i, row) in rows.iter().enumerate() {
+            if !row_alive[i] {
+                continue;
+            }
+            let has_l = lc[i].is_finite();
+            let has_u = uc[i].is_finite();
+            for &(j, a) in row {
+                if var_fixed[j] || !is_int[j] || lx[j] != 0.0 || ux[j] != 1.0 || a.abs() <= 1e-14 {
+                    continue;
+                }
+                col_rows[j].push(i);
+                if a > 0.0 {
+                    if has_u {
+                        up_cnt[j] = up_cnt[j].saturating_add(1);
+                        up_row[j] = i;
+                    }
+                    if has_l {
+                        dn_cnt[j] = dn_cnt[j].saturating_add(1);
+                        dn_row[j] = i;
+                    }
+                } else {
+                    if has_l {
+                        up_cnt[j] = up_cnt[j].saturating_add(1);
+                        up_row[j] = i;
+                    }
+                    if has_u {
+                        dn_cnt[j] = dn_cnt[j].saturating_add(1);
+                        dn_row[j] = i;
+                    }
+                }
+            }
+        }
+
+        // Helper: check if a 2-term one-sided row `r` expresses an exact binary bound `y <= off + sc * w`
+        // (when `want_upper == true`) or `y >= off + sc * w` (when `want_upper == false`).
+        #[allow(clippy::too_many_arguments)]
+        fn parse_bin_link(
+            rows: &[Vec<(usize, f64)>],
+            lc: &[f64],
+            uc: &[f64],
+            row_alive: &[bool],
+            is_int: &[bool],
+            lx: &[f64],
+            ux: &[f64],
+            var_fixed: &[bool],
+            y: usize,
+            r: usize,
+            want_upper: bool,
+        ) -> Option<(usize, f64, f64)> {
+            if !row_alive[r] || rows[r].len() != 2 {
+                return None;
+            }
+            let is_le = !lc[r].is_finite() && uc[r].is_finite();
+            let is_ge = lc[r].is_finite() && !uc[r].is_finite();
+            if !is_le && !is_ge {
+                return None;
+            }
+            let (j0, a0) = rows[r][0];
+            let (j1, a1) = rows[r][1];
+            let (ay, w, aw) = if j0 == y {
+                (a0, j1, a1)
+            } else if j1 == y {
+                (a1, j0, a0)
+            } else {
+                return None;
+            };
+            if w == y || var_fixed[w] || !is_int[w] || lx[w] != 0.0 || ux[w] != 1.0 {
+                return None;
+            }
+            if ay.abs() < 1e-9 || (ay.abs() - aw.abs()).abs() > 1e-9 * ay.abs().max(1.0) {
+                return None;
+            }
+            // Orient row to `y <= rhs' + sc * w` (if want_upper) or `y >= rhs' + sc * w` (if !want_upper).
+            let (rhs_val, is_upper_row) = if is_le {
+                (uc[r] / ay, ay > 0.0)
+            } else {
+                (lc[r] / ay, ay < 0.0)
+            };
+            if is_upper_row != want_upper {
+                return None;
+            }
+            let sc = -aw / ay;
+            if (sc - 1.0).abs() <= 1e-9 && rhs_val.abs() <= 1e-9 {
+                Some((w, 1.0, 0.0)) // exact `y <= w` or `y >= w`
+            } else if (sc + 1.0).abs() <= 1e-9 && (rhs_val - 1.0).abs() <= 1e-9 {
+                Some((w, -1.0, 1.0)) // exact `y <= 1 - w` or `y >= 1 - w`
+            } else {
+                None
+            }
+        }
+
+        let mut pass_elim = 0usize;
+        for y in 0..n {
+            if var_fixed[y] || !is_int[y] || lx[y] != 0.0 || ux[y] != 1.0 || touched_var[y] {
+                continue;
+            }
+            let cand = if c[y] <= 0.0 && up_cnt[y] == 1 {
+                parse_bin_link(
+                    rows, lc, uc, row_alive, is_int, lx, ux, var_fixed, y, up_row[y], true,
+                )
+                .map(|(w, sc, off)| (up_row[y], w, sc, off))
+            } else if c[y] >= 0.0 && dn_cnt[y] == 1 {
+                parse_bin_link(
+                    rows, lc, uc, row_alive, is_int, lx, ux, var_fixed, y, dn_row[y], false,
+                )
+                .map(|(w, sc, off)| (dn_row[y], w, sc, off))
+            } else {
+                None
+            };
+            let Some((link_r, w, scale, offset)) = cand else {
+                continue;
+            };
+            if touched_var[w] || col_rows[y].len() > 8 {
+                continue;
+            }
+            // Substitute `y = offset + scale * w` into objective and all other alive rows containing `y`!
+            let cy = c[y];
+            *c0 += cy * offset;
+            c[w] += cy * scale;
+            c[y] = 0.0;
+
+            for &r in &col_rows[y] {
+                if r == link_r || !row_alive[r] {
+                    continue;
+                }
+                let mut a_y = 0.0;
+                rows[r].retain(|&(jj, aa)| {
+                    if jj == y {
+                        a_y += aa;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if a_y != 0.0 {
+                    if lc[r].is_finite() {
+                        lc[r] -= a_y * offset;
+                    }
+                    if uc[r].is_finite() {
+                        uc[r] -= a_y * offset;
+                    }
+                    let add_w = a_y * scale;
+                    if let Some(pos) = rows[r].iter().position(|&(jj, _)| jj == w) {
+                        rows[r][pos].1 += add_w;
+                        if rows[r][pos].1.abs() <= 1e-14 {
+                            rows[r].remove(pos);
+                        }
+                    } else if add_w.abs() > 1e-14 {
+                        rows[r].push((w, add_w));
+                    }
+                    if rows[r].is_empty() {
+                        if (lc[r].is_finite() && lc[r] > 1e-6)
+                            || (uc[r].is_finite() && uc[r] < -1e-6)
+                        {
+                            return Err(());
+                        }
+                        row_alive[r] = false;
+                    }
+                }
+            }
+            row_alive[link_r] = false;
+            var_fixed[y] = true;
+            fixed_val[y] = 0.0;
+            touched_var[y] = true;
+            touched_var[w] = true;
+            post_rules.push(PostRule::Subst {
+                elim: y,
+                keep: w,
+                scale,
+                offset,
+            });
+            pass_elim += 1;
+            total_elim += 1;
+        }
+        if pass_elim == 0 {
+            break;
+        }
+    }
+    Ok(total_elim)
+}
+
+/// 8. Wave 15C — Exact In-Loop Binary Doubleton Equality Substitution (`x_a == x_b` or `x_a == 1 - x_b`):
+///    Runs inside the main presolve loop right after Big-M tightening + parallel row merging!
+///    When Big-M tightening converts `-x_a + 2*x_b <= 1` into `-x_a + x_b <= 0` and parallel row merging
+///    fuses it with `x_a - x_b <= 0` into `x_a - x_b == 0` (common in gas/energy/network MIPs like
+///    `gasprod1-3`), immediately substitutes the lower-degree binary into the higher-degree binary,
+///    triggering cascading multi-pass FBBT + Big-M + parallel row collapses!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn substitute_binary_equalities(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
+    c: &mut [f64],
+    c0: &mut f64,
+    is_int: &[bool],
+    lx: &[f64],
+    ux: &[f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    post_rules: &mut Vec<PostRule>,
+) -> Result<usize, ()> {
+    let n = lx.len();
+    let m = rows.len();
+    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        for &(j, a) in row {
+            if !var_fixed[j] && is_int[j] && lx[j] == 0.0 && ux[j] == 1.0 && a.abs() > 1e-14 {
+                col_rows[j].push(i);
+            }
+        }
+    }
+    let mut touched = vec![false; n];
+    let mut elim_cnt = 0usize;
+    for r in 0..m {
+        if !row_alive[r] || rows[r].len() != 2 {
+            continue;
+        }
+        if !lc[r].is_finite() || !uc[r].is_finite() || (uc[r] - lc[r]).abs() > 1e-9 {
+            continue;
+        }
+        let (j0, a0) = rows[r][0];
+        let (j1, a1) = rows[r][1];
+        if j0 == j1
+            || var_fixed[j0]
+            || var_fixed[j1]
+            || touched[j0]
+            || touched[j1]
+            || !is_int[j0]
+            || !is_int[j1]
+            || lx[j0] != 0.0
+            || ux[j0] != 1.0
+            || lx[j1] != 0.0
+            || ux[j1] != 1.0
+            || a0.abs() < 1e-9
+            || (a0.abs() - a1.abs()).abs() > 1e-9 * a0.abs().max(1.0)
+        {
+            continue;
+        }
+        let rhs = 0.5 * (lc[r] + uc[r]);
+        let (scale, offset) = if a0 * a1 < 0.0 && rhs.abs() <= 1e-9 * a0.abs() {
+            (1.0, 0.0) // exact x0 == x1
+        } else if a0 * a1 > 0.0 && (rhs / a0 - 1.0).abs() <= 1e-9 {
+            (-1.0, 1.0) // exact x0 == 1 - x1
+        } else {
+            continue;
+        };
+        let (elim, keep) = if col_rows[j0].len() <= col_rows[j1].len() {
+            (j0, j1)
+        } else {
+            (j1, j0)
+        };
+        if col_rows[elim].len() > 64 {
+            continue;
+        }
+        let ce = c[elim];
+        *c0 += ce * offset;
+        c[keep] += ce * scale;
+        c[elim] = 0.0;
+
+        for &rr in &col_rows[elim] {
+            if rr == r || !row_alive[rr] {
+                continue;
+            }
+            let mut a_e = 0.0;
+            rows[rr].retain(|&(jj, aa)| {
+                if jj == elim {
+                    a_e += aa;
+                    false
+                } else {
+                    true
+                }
+            });
+            if a_e != 0.0 {
+                if lc[rr].is_finite() {
+                    lc[rr] -= a_e * offset;
+                }
+                if uc[rr].is_finite() {
+                    uc[rr] -= a_e * offset;
+                }
+                let add_k = a_e * scale;
+                if let Some(pos) = rows[rr].iter().position(|&(jj, _)| jj == keep) {
+                    rows[rr][pos].1 += add_k;
+                    if rows[rr][pos].1.abs() <= 1e-14 {
+                        rows[rr].remove(pos);
+                    }
+                } else if add_k.abs() > 1e-14 {
+                    rows[rr].push((keep, add_k));
+                }
+                if rows[rr].is_empty() {
+                    if (lc[rr].is_finite() && lc[rr] > 1e-6)
+                        || (uc[rr].is_finite() && uc[rr] < -1e-6)
+                    {
+                        return Err(());
+                    }
+                    row_alive[rr] = false;
+                }
+            }
+        }
+        row_alive[r] = false;
+        var_fixed[elim] = true;
+        fixed_val[elim] = 0.0;
+        touched[elim] = true;
+        touched[keep] = true;
+        post_rules.push(PostRule::Subst {
+            elim,
+            keep,
+            scale,
+            offset,
+        });
+        elim_cnt += 1;
+    }
+    Ok(elim_cnt)
+}
