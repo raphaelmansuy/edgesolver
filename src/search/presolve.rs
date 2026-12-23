@@ -11,6 +11,7 @@
 //! - Exact Ruiz L-infinity geometric row/column equilibration (`D_r^{-1} A D_c^{-1}`)
 //!   with exact unscaling back to original coordinates for Neumaier-Shcherbina certification.
 mod gates;
+mod probing;
 mod strengthen;
 use super::lp::{LinearProgram, LinearRow};
 
@@ -349,6 +350,8 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
 
     let mut clique_active = lp.is_int.contains(&true);
     let mut deg1_active = true;
+    let mut probed_done = false;
+    let mut probed_conflicts: Vec<(usize, usize)> = Vec::new();
     for pass in 0..10 {
         let mut changed = false;
 
@@ -640,7 +643,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             );
             if elim_deg1 > 0 {
                 changed = true;
-            } else {
+            } else if !changed {
                 deg1_active = false;
             }
         }
@@ -683,6 +686,22 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             } else if c[j] <= 0.0 && can_inc[j] && ux[j].is_finite() {
                 lx[j] = ux[j];
                 changed = true;
+            }
+        }
+
+        if !changed && !probed_done && lp.is_int.contains(&true) {
+            probed_done = true;
+            match probing::probe_binaries(
+                &rows, &lc, &uc, &row_alive, &lp.is_int, &mut lx, &mut ux, &var_fixed,
+            ) {
+                Ok(out) => {
+                    probed_conflicts = out.conflicts;
+                    if out.fixed_vars > 0 || out.tightened_bounds > 0 {
+                        changed = true;
+                        deg1_active = true;
+                    }
+                }
+                Err(()) => return PresolveOutcome::Infeasible,
             }
         }
 
@@ -1710,6 +1729,19 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                     } else {
                         break;
                     }
+                }
+            }
+        }
+        // Merge exact binary conflicts discovered by in-presolve sparse-worklist binary probing!
+        for &(ou, ov) in &probed_conflicts {
+            if let (Some(u), Some(v)) = (orig_to_new[ou], orig_to_new[ov])
+                && u != v
+            {
+                if cliques[u].len() < 64 && !cliques[u].contains(&v) {
+                    cliques[u].push(v);
+                }
+                if cliques[v].len() < 64 && !cliques[v].contains(&u) {
+                    cliques[v].push(u);
                 }
             }
         }

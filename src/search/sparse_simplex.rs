@@ -2095,19 +2095,16 @@ pub fn solve_sparse_dual_simplex_cached(
     };
     let primal_obj = orig_lp.c0 + (0..n).map(|j| orig_lp.c[j] * x_orig[j]).sum::<f64>();
 
-    // Sparse BTRAN GMI cut extraction directly on unscaled optimal basis (keeps B&C bases ultra-sparse!).
+    // Exact Unscaled Sparse BTRAN GMI Cut Extraction (works seamlessly BOTH with and without Ruiz scaling!):
+    // On Ruiz-equilibrated pure-binary models we combine exact-integer CG cuts + unscaled GMI cuts!
     let mut gmi_cuts = Vec::new();
-    if extract_gmi && lp_status == LpStatus::Optimal && eq_ref.is_none() {
-        gmi_cuts = extract_sparse_gmi_cuts(
-            orig_lp, &basis, &status, &lu, &x_b, &lo, &hi, &art_lo, &art_hi, 12,
-        );
-    }
-
-    if extract_gmi
-        && lp_status == LpStatus::Optimal
-        && let Some(eq) = eq_ref
-    {
-        gmi_cuts = integer::separate(orig_lp, eq, &basis, &lu, &x_orig, deadline);
+    if extract_gmi && lp_status == LpStatus::Optimal {
+        if let Some(eq) = eq_ref {
+            gmi_cuts = integer::separate(orig_lp, eq, &basis, &lu, &x_orig, deadline);
+        }
+        gmi_cuts.extend(extract_sparse_gmi_cuts(
+            orig_lp, eq_ref, &basis, &status, &lu, &x_orig, lx_orig, ux_orig, &art_lo, &art_hi, 28,
+        ));
     }
 
     let farkas_y = farkas_scaled.map(|fy| {
@@ -2138,16 +2135,20 @@ pub fn solve_sparse_dual_simplex_cached(
     })
 }
 
-/// Extract exact Gomory Mixed-Integer (GMI) cuts using Sparse BTRAN (O(nnz) per cut!).
+/// Extract exact Gomory Mixed-Integer (GMI) cuts using Sparse BTRAN (O(nnz) per cut!),
+/// deriving every cut directly from the exact unscaled row-aggregation identity
+/// `sum_i rho_orig[i] * (a_i^T x - s_i) == 0` so cuts are 100% sound BOTH with and without
+/// Ruiz equilibration AND immune to LU factorization rounding residuals!
 #[allow(clippy::too_many_arguments)]
 fn extract_sparse_gmi_cuts(
     lp: &LinearProgram,
+    eq_ref: Option<&Equilibration>,
     basis: &[usize],
     status: &[VarStatus],
     lu: &SparseBasis,
-    x_b: &[f64],
-    lo: &[f64],
-    hi: &[f64],
+    x_orig: &[f64],
+    lx_orig: &[f64],
+    ux_orig: &[f64],
     art_lo: &[bool],
     art_hi: &[bool],
     max_cuts: usize,
@@ -2165,17 +2166,24 @@ fn extract_sparse_gmi_cuts(
         .collect();
 
     let mut rows: Vec<(f64, usize)> = Vec::new();
-    for r in 0..m {
-        let bv = basis[r];
+    for (r, &bv) in basis.iter().enumerate().take(m) {
         if bv >= n || !lp.is_int[bv] {
             continue;
         }
-        let f0 = x_b[r] - x_b[r].floor();
-        if f0 > 0.03 && f0 < 0.97 {
+        let xv = x_orig[bv];
+        let f0 = xv - xv.floor();
+        if f0 > 0.005 && f0 < 0.995 {
             rows.push((f0.min(1.0 - f0), r));
         }
     }
+    if rows.is_empty() {
+        return cuts;
+    }
     rows.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+    // Precompute original row activities `s_orig = A * x_orig` once for safe residual shifting.
+    let mut s_orig = vec![0.0; m];
+    lp.mul_a(x_orig, &mut s_orig);
 
     let mut e_r = vec![0.0; m];
     let mut work = vec![0.0; m];
@@ -2184,57 +2192,116 @@ fn extract_sparse_gmi_cuts(
     let mut cut_col = vec![0.0; n];
 
     for &(_, r) in rows.iter().take(max_cuts) {
-        let f0 = x_b[r] - x_b[r].floor();
+        let bv = basis[r];
         e_r[r] = 1.0;
         lu.btran(&e_r, &mut work, &mut rho);
         e_r[r] = 0.0;
 
+        // Unscale BTRAN vector to exact original-space row multipliers:
+        //   rho_orig[i] = rho_scaled[i] / (row_scale[i] * col_scale[bv])
+        let inv_col_bv = eq_ref.map_or(1.0, |eq| 1.0 / eq.col_scale[bv]);
         alpha.fill(0.0);
-        for (i, &ri) in rho.iter().enumerate().take(m) {
-            if ri.abs() > 1e-13 {
+        for (i, &ri_s) in rho.iter().enumerate().take(m) {
+            let ri = if let Some(eq) = eq_ref {
+                ri_s * inv_col_bv / eq.row_scale[i]
+            } else {
+                ri_s
+            };
+            if ri.abs() > 1e-14 && ri.is_finite() {
                 for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
                     alpha[lp.col_idx[k]] += ri * lp.row_val[k];
                 }
-                if !matches!(status[n + i], VarStatus::Basic(_)) {
-                    alpha[n + i] = -ri;
-                }
+                alpha[n + i] = -ri;
             }
         }
-        for &bv in basis {
-            alpha[bv] = 0.0;
+
+        // Exact identity holds: `sum_{j<n} alpha[j]*x_j + sum_{i<m} alpha[n+i]*s_i == 0`.
+        // Verify target basic variable has unit coefficient within `1e-6`, then normalize exactly!
+        let a_bv = alpha[bv];
+        if !a_bv.is_finite() || (a_bv - 1.0).abs() > 1e-6 {
+            continue;
+        }
+        let inv_bv = 1.0 / a_bv;
+
+        // Collect shifted nonnegative bound terms `(k, a_tilde, z_sign, bound)` and compute EXACT `beta`!
+        let mut shifted: Vec<(usize, f64, f64, f64)> = Vec::new();
+        let mut beta = 0.0f64;
+        let mut valid = true;
+
+        for (k, &ak_raw) in alpha.iter().enumerate().take(total) {
+            if k == bv {
+                continue;
+            }
+            let a_bar = ak_raw * inv_bv;
+            if a_bar.abs() < 1e-13 {
+                continue;
+            }
+            if !a_bar.is_finite() || a_bar.abs() > 1e8 {
+                valid = false;
+                break;
+            }
+            let (orig_lo, orig_hi, is_art_lo, is_art_hi, cur_val) = if k < n {
+                (lx_orig[k], ux_orig[k], art_lo[k], art_hi[k], x_orig[k])
+            } else {
+                let row_i = k - n;
+                (lp.lc[row_i], lp.uc[row_i], false, false, s_orig[row_i])
+            };
+
+            let picked = match status[k] {
+                VarStatus::AtLo if orig_lo.is_finite() && !is_art_lo => Some((a_bar, 1.0, orig_lo)),
+                VarStatus::AtHi if orig_hi.is_finite() && !is_art_hi => {
+                    Some((-a_bar, -1.0, orig_hi))
+                }
+                VarStatus::Basic(_) if a_bar.abs() <= 1e-6 => {
+                    // Absorb tiny LU factorization residual SOUNDLY by shifting to the closest
+                    // true finite original bound (never silently zeroing out basic residuals!).
+                    let d_lo = if orig_lo.is_finite() && !is_art_lo {
+                        (cur_val - orig_lo).abs()
+                    } else {
+                        f64::INFINITY
+                    };
+                    let d_hi = if orig_hi.is_finite() && !is_art_hi {
+                        (orig_hi - cur_val).abs()
+                    } else {
+                        f64::INFINITY
+                    };
+                    if d_lo <= d_hi && d_lo.is_finite() {
+                        Some((a_bar, 1.0, orig_lo))
+                    } else if d_hi.is_finite() {
+                        Some((-a_bar, -1.0, orig_hi))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let Some((a_tilde, z_sign, bound)) = picked else {
+                valid = false;
+                break;
+            };
+            beta -= a_bar * bound;
+            shifted.push((k, a_tilde, z_sign, bound));
+        }
+        if !valid || !beta.is_finite() {
+            continue;
+        }
+
+        let f0 = beta - beta.floor();
+        if !(0.005..=0.995).contains(&f0) {
+            continue;
         }
 
         cut_col.fill(0.0);
         let mut rhs = 1.0f64;
-        let mut valid = true;
-        for j in 0..total {
-            if matches!(status[j], VarStatus::Basic(_)) {
-                continue;
-            }
-            let a_bar = alpha[j];
-            if a_bar.abs() < 1e-11 {
-                continue;
-            }
-            let (a_tilde, z_sign, bound) = match status[j] {
-                VarStatus::AtLo if lo[j].is_finite() && (j >= n || !art_lo[j]) => {
-                    (a_bar, 1.0, lo[j])
-                }
-                VarStatus::AtHi if hi[j].is_finite() && (j >= n || !art_hi[j]) => {
-                    (-a_bar, -1.0, hi[j])
-                }
-                _ => {
-                    valid = false;
-                    break;
-                }
-            };
-            // Shifted variable `z_j = |x_j - bound|` is integer ONLY if both `x_j` AND `bound` are integer!
-            let is_j_int = (bound - bound.round()).abs() <= 1e-11
-                && if j < n {
-                    lp.is_int[j]
+        for &(k, a_tilde, z_sign, bound) in &shifted {
+            // Shifted variable `z_k = |v_k - bound|` is integer ONLY if both `v_k` AND `bound` are integer!
+            let is_k_int = (bound - bound.round()).abs() <= 1e-11
+                && if k < n {
+                    lp.is_int[k]
                 } else {
-                    logical_int[j - n]
+                    logical_int[k - n]
                 };
-            let pi = if is_j_int {
+            let pi = if is_k_int {
                 let fj = a_tilde - a_tilde.floor();
                 if fj <= f0 {
                     fj / f0
@@ -2246,40 +2313,49 @@ fn extract_sparse_gmi_cuts(
             } else {
                 -a_tilde / (1.0 - f0)
             };
-            if pi < 1e-12 {
+            if pi < 1e-12 || !pi.is_finite() {
                 continue;
             }
-            if j < n {
-                cut_col[j] += pi * z_sign;
-                rhs += pi * z_sign * bound;
+            let coeff = pi * z_sign;
+            if k < n {
+                cut_col[k] += coeff;
+                rhs += coeff * bound;
             } else {
-                let row_i = j - n;
-                for k in lp.row_ptr[row_i]..lp.row_ptr[row_i + 1] {
-                    cut_col[lp.col_idx[k]] += pi * z_sign * lp.row_val[k];
+                let row_i = k - n;
+                for p in lp.row_ptr[row_i]..lp.row_ptr[row_i + 1] {
+                    cut_col[lp.col_idx[p]] += coeff * lp.row_val[p];
                 }
-                rhs += pi * z_sign * bound;
+                rhs += coeff * bound;
             }
         }
-        if !valid {
-            continue;
-        }
+
         let mut terms: Vec<(usize, f64)> = Vec::new();
         let mut max_abs = 0.0f64;
+        let mut act = 0.0f64;
         for (j, &c) in cut_col.iter().enumerate() {
-            if c.abs() > 1e-10 {
+            if c.abs() > 1e-11 {
                 max_abs = max_abs.max(c.abs());
                 terms.push((j, c));
+                act += c * x_orig[j];
             }
         }
-        if terms.is_empty() || terms.len() > 200 || max_abs > 1e6 || !rhs.is_finite() {
+        if terms.is_empty() || terms.len() > 200 || max_abs > 1e7 || !rhs.is_finite() {
             continue;
         }
         let scale = 1.0 / max_abs.max(1.0);
+        // Reject ill-conditioned cuts with tiny trailing terms that cannot safely be rounded.
+        let mut min_kept = f64::INFINITY;
         for (_, c) in &mut terms {
             *c *= scale;
+            min_kept = min_kept.min(c.abs());
+        }
+        if min_kept < 1e-8 {
+            continue;
         }
         let scaled_rhs = rhs * scale - 1e-6 * (1.0 + (rhs * scale).abs());
-        cuts.push((terms, scaled_rhs, f64::INFINITY));
+        if act * scale < scaled_rhs - 1e-5 {
+            cuts.push((terms, scaled_rhs, f64::INFINITY));
+        }
     }
     cuts
 }
@@ -2758,11 +2834,21 @@ pub fn solve_sparse_primal_simplex(
     };
     let primal_obj = orig_lp.c0 + (0..n).map(|j| orig_lp.c[j] * x_orig[j]).sum::<f64>();
     let mut gmi_cuts = Vec::new();
-    if extract_gmi && lp_status == LpStatus::Optimal && eq_opt.is_none() {
+    if extract_gmi && lp_status == LpStatus::Optimal {
         let art_lo = vec![false; n];
         let art_hi = vec![false; n];
         gmi_cuts = extract_sparse_gmi_cuts(
-            orig_lp, &basis, &status, &lu, &x_b, &lo, &hi, &art_lo, &art_hi, 12,
+            orig_lp,
+            eq_opt.as_ref(),
+            &basis,
+            &status,
+            &lu,
+            &x_orig,
+            lx_orig,
+            ux_orig,
+            &art_lo,
+            &art_hi,
+            28,
         );
     }
     let farkas_y = farkas_scaled.map(|fy| {

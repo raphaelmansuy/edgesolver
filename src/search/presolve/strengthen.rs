@@ -7,7 +7,7 @@
 //! Every reduction is strictly permutation-invariant, scale-invariant, and mathematically sound
 //! (preserving exact primal feasibility and optimal objective value).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::PostRule;
 
@@ -540,127 +540,147 @@ pub(super) fn eliminate_implied_free_deg1_cols(
     let m = rows.len();
     let mut total_elim = 0usize;
     let mut col_deg = vec![0u32; n];
-    let mut col_row = vec![0usize; n];
+    // XOR-linked sole-row tracker: whenever `col_deg[j] == 1`, `col_row_xor[j]` is mathematically
+    // guaranteed to equal the exact index of `j`'s sole remaining alive row in O(1) space & time!
+    let mut col_row_xor = vec![0usize; n];
+    let mut in_queue = vec![false; n];
+    let mut queue: VecDeque<usize> = VecDeque::new();
 
-    for _pass in 0..4 {
-        col_deg.fill(0);
-        for (i, row) in rows.iter().enumerate() {
-            if !row_alive[i] {
-                continue;
-            }
-            for &(j, a) in row {
-                if !var_fixed[j] && a.abs() > 1e-14 {
-                    col_deg[j] = col_deg[j].saturating_add(1);
-                    col_row[j] = i;
-                }
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        for &(j, a) in row {
+            if !var_fixed[j] && a.abs() > 1e-14 {
+                col_deg[j] = col_deg[j].saturating_add(1);
+                col_row_xor[j] ^= i;
             }
         }
+    }
+    for j in 0..n {
+        if !var_fixed[j] && !is_int[j] && col_deg[j] == 1 {
+            in_queue[j] = true;
+            queue.push_back(j);
+        }
+    }
 
-        let mut pass_elim = 0usize;
-        for e in 0..n {
-            if var_fixed[e] || is_int[e] || col_deg[e] != 1 {
-                continue;
-            }
-            let i = col_row[e];
-            if i >= m || !row_alive[i] || !(2..=9).contains(&rows[i].len()) {
-                continue;
-            }
-            let Some(&(_, a_e)) = rows[i].iter().find(|&&(j, _)| j == e) else {
-                continue;
-            };
-            if a_e.abs() < 1e-7 {
-                continue;
-            }
+    // Single O(n + nnz) topological work-queue pass: peels arbitrarily deep DAG chains (40+ layers)!
+    while let Some(e) = queue.pop_front() {
+        in_queue[e] = false;
+        if var_fixed[e] || is_int[e] || col_deg[e] != 1 {
+            continue;
+        }
+        let i = col_row_xor[e];
+        if i >= m || !row_alive[i] || !(2..=9).contains(&rows[i].len()) {
+            continue;
+        }
+        let Some(&(_, a_e)) = rows[i].iter().find(|&&(j, _)| j == e) else {
+            continue;
+        };
+        if a_e.abs() < 1e-7 {
+            continue;
+        }
 
-            // Determine exact binding RHS `b` (equality or dual-forced one-sided inequality).
-            let is_eq = lc[i].is_finite() && uc[i].is_finite() && (uc[i] - lc[i]).abs() <= 1e-10;
-            let rhs_opt = if is_eq {
-                Some(0.5 * (lc[i] + uc[i]))
-            } else if c[e] <= 0.0 {
-                // Minimizing wants `x_e` as LARGE as possible -> binds on an upper constraint!
-                if a_e > 0.0 && uc[i].is_finite() && !lc[i].is_finite() {
-                    Some(uc[i])
-                } else if a_e < 0.0 && lc[i].is_finite() && !uc[i].is_finite() {
-                    Some(lc[i])
-                } else {
-                    None
-                }
-            } else if c[e] >= 0.0 {
-                // Minimizing wants `x_e` as SMALL as possible -> binds on a lower constraint!
-                if a_e > 0.0 && lc[i].is_finite() && !uc[i].is_finite() {
-                    Some(lc[i])
-                } else if a_e < 0.0 && uc[i].is_finite() && !lc[i].is_finite() {
-                    Some(uc[i])
-                } else {
-                    None
-                }
+        // Determine exact binding RHS `b` (equality or dual-forced one-sided inequality).
+        let is_eq = lc[i].is_finite() && uc[i].is_finite() && (uc[i] - lc[i]).abs() <= 1e-10;
+        let rhs_opt = if is_eq {
+            Some(0.5 * (lc[i] + uc[i]))
+        } else {
+            let upper_b = if a_e > 0.0 && uc[i].is_finite() && !lc[i].is_finite() {
+                Some(uc[i])
+            } else if a_e < 0.0 && lc[i].is_finite() && !uc[i].is_finite() {
+                Some(lc[i])
             } else {
                 None
             };
-            let Some(b) = rhs_opt else {
-                continue;
+            let lower_b = if a_e > 0.0 && lc[i].is_finite() && !uc[i].is_finite() {
+                Some(lc[i])
+            } else if a_e < 0.0 && uc[i].is_finite() && !lc[i].is_finite() {
+                Some(uc[i])
+            } else {
+                None
             };
+            if c[e] < 0.0 {
+                upper_b
+            } else if c[e] > 0.0 {
+                lower_b
+            } else {
+                upper_b.or(lower_b)
+            }
+        };
+        let Some(b) = rhs_opt else {
+            continue;
+        };
 
-            // Verify every other term in row `i` is unfixed, well-conditioned, and implies `x_e in [lx[e], ux[e]]`.
-            let offset = b / a_e;
-            if !offset.is_finite() {
+        // Verify every other term in row `i` is unfixed, well-conditioned, and implies `x_e in [lx[e], ux[e]]`.
+        let offset = b / a_e;
+        if !offset.is_finite() {
+            continue;
+        }
+        let mut f_min = offset;
+        let mut f_max = offset;
+        let mut ok = true;
+        let mut terms = Vec::with_capacity(rows[i].len() - 1);
+        for &(k, a_k) in &rows[i] {
+            if k == e {
                 continue;
             }
-            let mut f_min = offset;
-            let mut f_max = offset;
-            let mut ok = true;
-            let mut terms = Vec::with_capacity(rows[i].len() - 1);
-            for &(k, a_k) in &rows[i] {
-                if k == e {
-                    continue;
-                }
-                if var_fixed[k] {
-                    ok = false;
-                    break;
-                }
-                let sc = -a_k / a_e;
-                if !sc.is_finite() || sc.abs() > 1e4 || sc.abs() < 1e-4 {
-                    ok = false;
-                    break;
-                }
-                let (t_lo, t_hi) = if sc >= 0.0 {
-                    (sc * lx[k], sc * ux[k])
-                } else {
-                    (sc * ux[k], sc * lx[k])
-                };
-                if !t_lo.is_finite() || !t_hi.is_finite() {
-                    ok = false;
-                    break;
-                }
-                f_min += t_lo;
-                f_max += t_hi;
-                terms.push((k, sc));
+            if var_fixed[k] {
+                ok = false;
+                break;
             }
-            if !ok || f_min < lx[e] - 1e-9 || f_max > ux[e] + 1e-9 {
-                continue;
+            let sc = -a_k / a_e;
+            if !sc.is_finite() || sc.abs() > 1e4 || sc.abs() < 1e-4 {
+                ok = false;
+                break;
             }
+            let (t_lo, t_hi) = if sc >= 0.0 {
+                (sc * lx[k], sc * ux[k])
+            } else {
+                (sc * ux[k], sc * lx[k])
+            };
+            if !t_lo.is_finite() || !t_hi.is_finite() {
+                ok = false;
+                break;
+            }
+            f_min += t_lo;
+            f_max += t_hi;
+            terms.push((k, sc));
+        }
+        if !ok || f_min < lx[e] - 1e-9 || f_max > ux[e] + 1e-9 {
+            continue;
+        }
 
-            // Exact zero-fill substitution into objective and deletion of `x_e` + row `i`!
-            let ce = c[e];
-            *c0 += ce * offset;
-            for &(k, sc) in &terms {
-                c[k] += ce * sc;
+        // Exact zero-fill substitution into objective and deletion of `x_e` + row `i`!
+        let ce = c[e];
+        *c0 += ce * offset;
+        for &(k, sc) in &terms {
+            c[k] += ce * sc;
+        }
+        c[e] = 0.0;
+        row_alive[i] = false;
+        var_fixed[e] = true;
+        fixed_val[e] = 0.0;
+        col_deg[e] = 0;
+        col_row_xor[e] = 0;
+
+        // Update XOR-linked degrees of neighbors and cascade newly degree-1 continuous vars!
+        for &(k, a_k) in &rows[i] {
+            if k != e && !var_fixed[k] && a_k.abs() > 1e-14 {
+                col_deg[k] = col_deg[k].saturating_sub(1);
+                col_row_xor[k] ^= i;
+                if col_deg[k] == 1 && !is_int[k] && !in_queue[k] {
+                    in_queue[k] = true;
+                    queue.push_back(k);
+                }
             }
-            c[e] = 0.0;
-            row_alive[i] = false;
-            var_fixed[e] = true;
-            fixed_val[e] = 0.0;
-            post_rules.push(PostRule::LinearSubst {
-                elim: e,
-                offset,
-                terms,
-            });
-            pass_elim += 1;
-            total_elim += 1;
         }
-        if pass_elim == 0 {
-            break;
-        }
+        post_rules.push(PostRule::LinearSubst {
+            elim: e,
+            offset,
+            terms,
+        });
+        total_elim += 1;
     }
     total_elim
 }

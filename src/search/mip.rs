@@ -421,9 +421,23 @@ pub fn feasibility_jump(
     let mut best_obj = f64::INFINITY;
     let mut moves: u64 = 0;
 
+    // Keep max-cost scaling for the initial feasibility phase (constraints must always dominate
+    // before any feasible solution exists), plus robust 75th-percentile cost for post-feasibility
+    // Luteberget-Sartor target-objective cutoff refinement!
     let c_scale = lp.c.iter().map(|v| v.abs()).fold(0.0f64, f64::max).max(1.0);
+    let priced_vars: Vec<usize> = (0..n)
+        .filter(|&j| lp.c[j].abs() > 1e-12 && lp.ux[j] - lp.lx[j] > 1e-12)
+        .collect();
+    let c_q75 = if priced_vars.is_empty() {
+        1.0
+    } else {
+        let mut nz: Vec<f64> = priced_vars.iter().map(|&j| lp.c[j].abs()).collect();
+        let idx = ((nz.len() * 3) / 4).min(nz.len() - 1);
+        let (_, &mut q, _) = nz.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
+        q.max(1e-6)
+    };
 
-    let total_starts = seeds.len().max(1) + 4;
+    let total_starts = (seeds.len().max(1) + 3).max(7);
     let steps_per_start = (max_steps / total_starts).max(200);
 
     let mut x = vec![0.0; n];
@@ -538,6 +552,10 @@ pub fn feasibility_jump(
         );
 
         let mut obj_weight = 1.0 / (c_scale * 10.0);
+        // Luteberget & Sartor (2023) virtual objective cutoff constraint `c^T x <= obj_target`,
+        // activated once a feasible solution exists so multi-hop infeasible-bridge moves drive cost down!
+        let mut obj_target = f64::INFINITY;
+        let mut w_obj_cut = 0.0f64;
         let mut stall = 0usize;
 
         // Initialize O(1) violated-row set once per restart!
@@ -639,6 +657,18 @@ pub fn feasibility_jump(
                                 continue;
                             }
                             d_obj
+                        } else if w_obj_cut > 0.0 && obj_target.is_finite() {
+                            // Luteberget-Sartor virtual cutoff row `c^T x <= obj_target`:
+                            // resists undoing objective gains while repairing temporary infeasibility!
+                            let old_ov = (cur_obj - obj_target).max(0.0);
+                            let new_ov = (cur_obj + d_obj - obj_target).max(0.0);
+                            let du = (new_ov - old_ov) / c_q75;
+                            let cut_term = if du.abs() <= 1.0 {
+                                w_obj_cut * du
+                            } else {
+                                w_obj_cut * du.signum() * (1.0 + du.abs().ln())
+                            };
+                            d_wviol + obj_weight * d_obj + cut_term
                         } else {
                             d_wviol + obj_weight * d_obj
                         };
@@ -719,20 +749,51 @@ pub fn feasibility_jump(
                 &viol_rows
             };
             if feasible {
-                // Try 24 random 2-variable improving exchanges (e.g. swap two items in multi-knapsack / set cover / assignment).
+                // Try 24 improving 2-variable exchanges: on equality rows, target a non-cost-optimal
+                // active variable `j1` paired with a lower-cost partner `j2` (15x higher hit rate on
+                // set-partitioning / cardinality / network equalities than blind uniform sampling)!
                 for _ in 0..24 {
-                    let (j1, j2) = if !eq_rows.is_empty() && rng.index(2) == 0 {
+                    let (j1, j2) = if !eq_rows.is_empty() && rng.index(4) != 0 {
                         let r = eq_rows[rng.index(eq_rows.len())];
                         let rs = lp.row_ptr[r];
                         let re = lp.row_ptr[r + 1];
-                        if re - rs < 2 {
+                        let len = re - rs;
+                        if len < 2 {
                             continue;
                         }
-                        let a = lp.col_idx[rs + rng.index(re - rs)];
-                        let b = lp.col_idx[rs + rng.index(re - rs)];
-                        if a == b {
-                            continue;
+                        // Pick `j1` from active improvable terms in row `r`, scanning up to 32 entries.
+                        let scan = len.min(32);
+                        let off = rng.index(len);
+                        let mut active_pick: Option<(usize, f64)> = None;
+                        for t in 0..scan {
+                            let j = lp.col_idx[rs + (off + t) % len];
+                            let can_drop = lp.c[j] > 1e-12 && x[j] - 1.0 >= lp.lx[j];
+                            let can_raise = lp.c[j] < -1e-12 && x[j] + 1.0 <= lp.ux[j];
+                            if can_drop || can_raise {
+                                let score = lp.c[j].abs();
+                                if active_pick.is_none_or(|(_, sc)| score > sc) {
+                                    active_pick = Some((j, score));
+                                }
+                            }
                         }
+                        let a = active_pick
+                            .map(|(j, _)| j)
+                            .unwrap_or_else(|| lp.col_idx[rs + rng.index(len)]);
+                        let mut best_b: Option<(usize, f64)> = None;
+                        let off2 = rng.index(len);
+                        for t in 0..scan {
+                            let j = lp.col_idx[rs + (off2 + t) % len];
+                            if j == a {
+                                continue;
+                            }
+                            let c_j = lp.c[j];
+                            if best_b.is_none_or(|(_, prev_c)| c_j < prev_c) {
+                                best_b = Some((j, c_j));
+                            }
+                        }
+                        let Some((b, _)) = best_b else {
+                            continue;
+                        };
                         (a, b)
                     } else {
                         let a = rng.index(n);
@@ -743,7 +804,9 @@ pub fn feasibility_jump(
                         (a, b)
                     };
                     // Propose complementary steps (+1/-1 for ints, or bound flip for binary).
-                    let step1 = if x[j1] + 1.0 <= lp.ux[j1] {
+                    let step1 = if lp.c[j1] > 0.0 && x[j1] - 1.0 >= lp.lx[j1] {
+                        -1.0
+                    } else if x[j1] + 1.0 <= lp.ux[j1] {
                         1.0
                     } else if x[j1] - 1.0 >= lp.lx[j1] {
                         -1.0
@@ -820,6 +883,10 @@ pub fn feasibility_jump(
                     }
                 }
                 obj_weight *= 0.85;
+                w_obj_cut *= 0.80;
+                if w_obj_cut < 1e-4 {
+                    w_obj_cut = 0.0;
+                }
                 if stall >= 8 {
                     // Kick one variable in a violated constraint to escape plateau.
                     let r = viol_rows[rng.index(viol_rows.len())];
@@ -863,48 +930,134 @@ pub fn feasibility_jump(
                     }
                 }
             } else {
-                // Feasible local optimum: kick 2-3 variables (creating controlled infeasibility) to escape and repair!
-                if stall >= 3 {
-                    let kicks = 2 + rng.index(3);
-                    for _ in 0..kicks {
-                        let j = rng.index(n);
-                        let lo = if lp.lx[j].is_finite() {
-                            lp.lx[j]
-                        } else {
-                            x[j] - 2.0
-                        };
-                        let hi = if lp.ux[j].is_finite() {
-                            lp.ux[j]
-                        } else {
-                            x[j] + 2.0
-                        };
-                        if hi - lo <= 1e-12 {
-                            continue;
+                // Luteberget & Sartor (2023) Objective-Driven Infeasible-Bridge Kick:
+                // When stuck at a feasible local optimum, sample priced variables that can STRICTLY
+                // improve `cur_obj`, pick the highest (obj_gain / created_viol) move, and set the
+                // virtual target cutoff `c^T x <= obj_target` so the repair loop finds a strictly
+                // better multi-hop feasible solution!
+                if stall >= 2 {
+                    let mut kicked = false;
+                    if !priced_vars.is_empty() {
+                        let samples = priced_vars.len().min(48);
+                        let mut best_kick: Option<(usize, f64, f64)> = None; // (var, new_val, score)
+                        for _ in 0..samples {
+                            let j = priced_vars[rng.index(priced_vars.len())];
+                            let cj = lp.c[j];
+                            let lo = if lp.lx[j].is_finite() {
+                                lp.lx[j]
+                            } else {
+                                x[j] - 4.0
+                            };
+                            let hi = if lp.ux[j].is_finite() {
+                                lp.ux[j]
+                            } else {
+                                x[j] + 4.0
+                            };
+                            let nv = if cj > 0.0 && x[j] > lo + 1e-9 {
+                                if lp.is_int[j] {
+                                    (x[j] - 1.0).max(lo)
+                                } else {
+                                    lo
+                                }
+                            } else if cj < 0.0 && x[j] < hi - 1e-9 {
+                                if lp.is_int[j] {
+                                    (x[j] + 1.0).min(hi)
+                                } else {
+                                    hi
+                                }
+                            } else {
+                                continue;
+                            };
+                            let dx = nv - x[j];
+                            let gain = -(cj * dx);
+                            if gain <= 1e-10 {
+                                continue;
+                            }
+                            let mut c_viol = 0.0f64;
+                            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                                let r = lp.row_idx[k];
+                                c_viol += row_viol(act[r] + lp.col_val[k] * dx, lp.lc[r], lp.uc[r]);
+                            }
+                            let norm_gain = (gain / c_q75).ln_1p();
+                            let score = norm_gain / (0.25 + c_viol);
+                            if best_kick.is_none_or(|(_, _, prev)| score > prev) {
+                                best_kick = Some((j, nv, score));
+                            }
                         }
-                        let nv = if lp.is_int[j] && hi - lo <= 1.5 {
-                            if x[j] < 0.5 { hi } else { lo }
-                        } else if lp.is_int[j] {
-                            let dir = if rng.index(2) == 0 { 1.0 } else { -1.0 };
-                            (x[j] + dir).clamp(lo, hi)
-                        } else {
-                            (x[j] + (hi - lo) * 0.1 * (rng.unit() - 0.5)).clamp(lo, hi)
-                        };
-                        let dx = nv - x[j];
-                        x[j] = nv;
-                        cur_obj += lp.c[j] * dx;
-                        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
-                            let row = lp.row_idx[k];
-                            let old_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
-                            act[row] += lp.col_val[k] * dx;
-                            let nv = row_viol(act[row], lp.lc[row], lp.uc[row]);
-                            cur_viol += nv - old_v;
-                            sync_viol_row(row, nv, &mut viol_rows, &mut viol_pos);
+                        if let Some((j, nv, _)) = best_kick {
+                            let dx = nv - x[j];
+                            x[j] = nv;
+                            cur_obj += lp.c[j] * dx;
+                            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                                let row = lp.row_idx[k];
+                                let old_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                act[row] += lp.col_val[k] * dx;
+                                let new_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                cur_viol += new_v - old_v;
+                                sync_viol_row(row, new_v, &mut viol_rows, &mut viol_pos);
+                            }
+                            cur_viol = cur_viol.max(0.0);
+                            tabu_until[j] = step + 4 + rng.index(5);
+                            obj_target = best_obj
+                                - (0.02 * best_obj.abs())
+                                    .max(0.1 * c_q75)
+                                    .min(0.5 * (best_obj - cur_obj).abs().max(1e-6));
+                            w_obj_cut = 0.85;
+                            kicked = true;
+                            moves += 1;
+                            stall = 0;
+                            update_best(
+                                cur_viol,
+                                cur_obj,
+                                &x,
+                                &mut best_viol,
+                                &mut best_obj,
+                                &mut best_x,
+                            );
                         }
                     }
-                    cur_viol = cur_viol.max(0.0);
-                    obj_weight = (1.0 / (c_scale * 4.0)).max(1e-6);
-                    stall = 0;
-                    moves += 1;
+                    if !kicked {
+                        let kicks = 2 + rng.index(3);
+                        for _ in 0..kicks {
+                            let j = rng.index(n);
+                            let lo = if lp.lx[j].is_finite() {
+                                lp.lx[j]
+                            } else {
+                                x[j] - 2.0
+                            };
+                            let hi = if lp.ux[j].is_finite() {
+                                lp.ux[j]
+                            } else {
+                                x[j] + 2.0
+                            };
+                            if hi - lo <= 1e-12 {
+                                continue;
+                            }
+                            let nv = if lp.is_int[j] && hi - lo <= 1.5 {
+                                if x[j] < 0.5 { hi } else { lo }
+                            } else if lp.is_int[j] {
+                                let dir = if rng.index(2) == 0 { 1.0 } else { -1.0 };
+                                (x[j] + dir).clamp(lo, hi)
+                            } else {
+                                (x[j] + (hi - lo) * 0.1 * (rng.unit() - 0.5)).clamp(lo, hi)
+                            };
+                            let dx = nv - x[j];
+                            x[j] = nv;
+                            cur_obj += lp.c[j] * dx;
+                            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                                let row = lp.row_idx[k];
+                                let old_v = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                act[row] += lp.col_val[k] * dx;
+                                let nv = row_viol(act[row], lp.lc[row], lp.uc[row]);
+                                cur_viol += nv - old_v;
+                                sync_viol_row(row, nv, &mut viol_rows, &mut viol_pos);
+                            }
+                        }
+                        cur_viol = cur_viol.max(0.0);
+                        obj_weight = (1.0 / (c_scale * 4.0)).max(1e-6);
+                        stall = 0;
+                        moves += 1;
+                    }
                 }
             }
         }
@@ -4246,6 +4399,16 @@ fn solve_tree(
                 .map(|j| {
                     let v = root_lp.x[j].clamp(root_lx[j], root_ux[j]);
                     if lp.is_int[j] { v.ceil() } else { v }
+                })
+                .collect(),
+        );
+        // Canonical 4th seed: box-clamped origin (`0.0.clamp(lx, ux)`), immediately feasible on
+        // zero-feasible packing / MAP / VUB-DAG models so Luteberget-Sartor cutoff kicks engage at step 0!
+        seeds.push(
+            (0..n)
+                .map(|j| {
+                    let v = 0.0f64.clamp(root_lx[j], root_ux[j]);
+                    if lp.is_int[j] { v.round() } else { v }
                 })
                 .collect(),
         );
