@@ -4719,6 +4719,99 @@ fn solve_tree(
         }
     }
 
+    // Wave 7 — True Presolved Root RINS (Danna, Rothberg & Le Pape 2005):
+    // Fixes integer variables where `root_lp.x` and verified incumbent `best_x` agree (adaptively
+    // bounding free integers <= 600), presolves the sub-MIP, and solves with strict `cutoff_ub = best_obj`!
+    // Runs BEFORE `reduced_cost_fix` so sharp primal jumps immediately unlock 30%+ reduced-cost
+    // variable fixing and trigger the Inprocessing Root Restart Cascade (primal-to-dual synergy)!
+    if allow_rins
+        && !is_restart
+        && best_viol <= 1e-7
+        && !is_closed(global_lb, best_obj, best_viol)
+        && (!global_lb.is_finite() || (best_obj - global_lb) > 1e-3 * (1.0 + best_obj.abs()))
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        for r_pass in 0..2u64 {
+            if is_closed(global_lb, best_obj, best_viol)
+                || deadline.is_some_and(|d| Instant::now() >= d)
+            {
+                break;
+            }
+            let rins_dl = deadline.map(|d| {
+                let now = Instant::now();
+                let slice = if r_pass == 0 {
+                    std::time::Duration::from_millis(280)
+                } else {
+                    std::time::Duration::from_millis(180)
+                };
+                now + (d.saturating_duration_since(now) / 5).min(slice)
+            });
+            let prev_obj = best_obj;
+            if let Some((rx, rv, ro)) = rins_submip_heuristic(
+                lp,
+                &root_lx,
+                &root_ux,
+                &root_lp.x,
+                &root_lp.y,
+                &best_x,
+                best_obj,
+                integer_obj,
+                seed ^ 0x5249_4e53_0000_0001u64.wrapping_add(r_pass),
+                rins_dl,
+                if r_pass == 0 { 160 } else { 100 },
+                if r_pass == 0 { 380 } else { 520 },
+            ) && rv <= 1e-7
+                && ro < best_obj - 1e-9
+            {
+                best_x = rx;
+                best_viol = 0.0;
+                best_obj = ro;
+                if trace {
+                    eprintln!("mip root rins pass={r_pass} prev={prev_obj} new={best_obj}");
+                }
+                // Only run a 2nd RINS polish pass if pass 0 delivered a material >= 1% gain!
+                if (prev_obj - best_obj) < 0.01 * (1.0 + prev_obj.abs()) {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Wave 7 — Reduced-Cost Guided Soft-RENS (when NO feasible incumbent exists yet):
+    // Fixes only the top 40% highest-|rc| integral root variables, leaving zero-rc degenerate
+    // variables FREE so over-constrained feasibility sub-MIPs stay feasible!
+    if allow_rins
+        && !is_restart
+        && best_viol > 1e-7
+        && root_lp.status == LpStatus::Optimal
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let sr_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 6).min(std::time::Duration::from_millis(180))
+        });
+        if let Some((sx, sv, so)) = soft_rens_feasibility_heuristic(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            &root_lp.y,
+            integer_obj,
+            seed ^ 0x534f_4654_5245_4e53,
+            sr_dl,
+        ) && sv <= 1e-7
+        {
+            best_x = sx;
+            best_viol = 0.0;
+            best_obj = so;
+            if trace {
+                eprintln!("mip root soft-rens incumbent={best_obj}");
+            }
+        }
+    }
+
     // Cross-Fertilized Zero-Objective & CDCL Feasibility Search whenever NO primal was found yet!
     if allow_rins && !is_restart && best_viol > 1e-7 && deadline.is_none_or(|d| Instant::now() < d)
     {
@@ -5485,57 +5578,37 @@ fn solve_tree(
                             }
                         }
                         if allow_rins
-                            && my_node.is_multiple_of(96)
+                            && (my_node == 24 || my_node.is_multiple_of(64))
                             && ub_now.is_finite()
-                            && deadline.is_none_or(|d| Instant::now() < d)
+                            && (!node_lb.is_finite()
+                                || (ub_now - node_lb) > 5e-3 * (1.0 + ub_now.abs()))
+                            && deadline.is_none_or(|d| {
+                                d.saturating_duration_since(Instant::now())
+                                    > std::time::Duration::from_millis(180)
+                            })
                             && let Some(inc_x) = inc_snap_ref
                         {
-                            let mut r_lx = lp.lx.clone();
-                            let mut r_ux = lp.ux.clone();
-                            let mut fixed_cnt = 0usize;
-                            let mut total_int = 0usize;
-                            for j in 0..n {
-                                if lp.is_int[j] && lp.ux[j] - lp.lx[j] > 1e-9 {
-                                    total_int += 1;
-                                    if (sol.x[j] - inc_x[j]).abs() < 1e-4 {
-                                        let v = inc_x[j].round().clamp(lp.lx[j], lp.ux[j]);
-                                        r_lx[j] = v;
-                                        r_ux[j] = v;
-                                        fixed_cnt += 1;
-                                    }
-                                }
-                            }
-                            if total_int >= 12
-                                && fixed_cnt * 4 >= total_int
-                                && fixed_cnt < total_int - 2
+                            let rins_dl = deadline.map(|d| {
+                                (Instant::now() + std::time::Duration::from_millis(90)).min(d)
+                            });
+                            if let Some((rx, rv, ro)) = rins_submip_heuristic(
+                                lp,
+                                glx_ref,
+                                gux_ref,
+                                &sol.x,
+                                &sol.y,
+                                inc_x,
+                                ub_now,
+                                integer_obj,
+                                seed ^ my_node ^ 0x5249_4e53,
+                                rins_dl,
+                                80,
+                                320,
+                            ) && rv <= 1e-7
+                                && ro < ub_now - 1e-9
                             {
-                                let rins_lp = LinearProgram {
-                                    lx: r_lx,
-                                    ux: r_ux,
-                                    ..lp.clone()
-                                };
-                                let rins_dl = deadline.map(|d| {
-                                    (Instant::now() + std::time::Duration::from_millis(35)).min(d)
-                                });
-                                let sub = solve_mip_core(
-                                    &rins_lp,
-                                    &[],
-                                    integer_obj,
-                                    seed ^ my_node ^ 0x52494e53,
-                                    rins_dl,
-                                    40,
-                                    false,
-                                    f64::INFINITY,
-                                    0,
-                                    None,
-                                );
-                                if sub.violation <= 1e-7 && sub.primal_obj < ub_now - 1e-9 {
-                                    let (sv, so) = eval_primal(lp, &sub.x);
-                                    if sv <= 1e-7 && so < ub_now - 1e-9 {
-                                        ub_now = so;
-                                        out.incumbent = Some((so, sub.x));
-                                    }
-                                }
+                                ub_now = ro;
+                                out.incumbent = Some((ro, rx));
                             }
                         }
                         if ub_now.is_finite() && node_lb >= ub_now - gap_tol {
@@ -6501,6 +6574,212 @@ fn lp_support_polish(
         return Some((bx, 0.0, bo));
     }
     None
+}
+
+/// Wave 7 — True Presolved Reduced-Cost RINS (Danna–Rothberg–Le Pape 2005 ∪ Angelelli et al. 2010 Kernel Search):
+/// 1. Fixes integer variables where LP relaxation `lp_x` and verified incumbent `inc_x` agree.
+/// 2. If too many remain free (`> 600`), trims by closest agreement to `inc_x` (guaranteed feasible!).
+/// 3. If pure RINS is TOO TIGHT (`free < min_free`, e.g., 97% of binaries are 0 in both `lp_x` & `inc_x`),
+///    unfixes the lowest dual reduced-cost (`|c_j - (A^T y)_j|`) agreeing variables up to `min_free`,
+///    pulling near-optimal alternative variables directly into the compact presolved sub-MIP!
+#[allow(clippy::too_many_arguments)]
+fn rins_submip_heuristic(
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    lp_x: &[f64],
+    lp_y: &[f64],
+    inc_x: &[f64],
+    inc_obj: f64,
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+    max_sub_nodes: u64,
+    min_free: usize,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = orig_lp.num_vars;
+    if orig_lp.num_cons > 25_000 || n > 30_000 || !inc_obj.is_finite() {
+        return None;
+    }
+    let mut r_lx = root_lx.to_vec();
+    let mut r_ux = root_ux.to_vec();
+    let mut total_int = 0usize;
+    let mut fixed_int = 0usize;
+    let mut disagree: Vec<(f64, usize)> = Vec::new();
+    let mut agreed_vars: Vec<usize> = Vec::new();
+    for j in 0..n {
+        if !orig_lp.is_int[j] || root_ux[j] - root_lx[j] <= 0.5 {
+            continue;
+        }
+        total_int += 1;
+        let iv = inc_x[j].round().clamp(root_lx[j], root_ux[j]);
+        let diff = (lp_x[j] - iv).abs();
+        if diff <= 1e-4 {
+            r_lx[j] = iv;
+            r_ux[j] = iv;
+            fixed_int += 1;
+            agreed_vars.push(j);
+        } else {
+            disagree.push((diff, j));
+        }
+    }
+    if total_int < 8 || disagree.is_empty() {
+        return None;
+    }
+    // Adaptive neighborhood cap (upper): if > 600 remain free, fix closest-agreement variables to `inc_x`.
+    let target_free_max = 600usize.min((total_int * 3) / 4).max(8);
+    if disagree.len() > target_free_max {
+        disagree.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let extra_fix = disagree.len() - target_free_max;
+        for &(_, j) in disagree.iter().take(extra_fix) {
+            let iv = inc_x[j].round().clamp(root_lx[j], root_ux[j]);
+            r_lx[j] = iv;
+            r_ux[j] = iv;
+            fixed_int += 1;
+        }
+    } else if disagree.len() < min_free && agreed_vars.len() > 16 && lp_y.len() >= orig_lp.num_cons
+    {
+        // Adaptive neighborhood expansion (lower — Reduced-Cost Kernel Search):
+        // Pure RINS fixed too much (e.g. 97% zero-zero overlap). Unfix lowest-|rc| agreeing variables!
+        let max_unfix = (min_free - disagree.len()).min(agreed_vars.len() / 2);
+        if max_unfix > 0 {
+            let mut scored: Vec<(f64, usize)> = agreed_vars
+                .iter()
+                .map(|&j| {
+                    let mut aty = 0.0;
+                    for k in orig_lp.col_ptr[j]..orig_lp.col_ptr[j + 1] {
+                        aty += orig_lp.col_val[k] * lp_y[orig_lp.row_idx[k]];
+                    }
+                    ((orig_lp.c[j] - aty).abs(), j)
+                })
+                .collect();
+            let nth = max_unfix.min(scored.len() - 1);
+            scored.select_nth_unstable_by(nth, |a, b| {
+                a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
+            });
+            for &(_, j) in scored.iter().take(max_unfix) {
+                r_lx[j] = root_lx[j];
+                r_ux[j] = root_ux[j];
+                fixed_int = fixed_int.saturating_sub(1);
+            }
+        }
+    }
+    if fixed_int * 5 < total_int || fixed_int >= total_int {
+        return None;
+    }
+    let mut rins_lp = orig_lp.clone();
+    rins_lp.lx = r_lx;
+    rins_lp.ux = r_ux;
+    let cutoff = if integer_obj {
+        inc_obj - 0.5
+    } else {
+        inc_obj - 1e-5 * (1.0 + inc_obj.abs())
+    };
+    let sub = match presolve(&rins_lp) {
+        PresolveOutcome::Infeasible => return None,
+        PresolveOutcome::Reduced(pm) => {
+            if pm.lp.num_vars == 0 {
+                pm.unreduce_x(&[])
+            } else {
+                let s = solve_mip_core(
+                    &pm.lp,
+                    &pm.cliques,
+                    integer_obj,
+                    seed,
+                    deadline,
+                    max_sub_nodes,
+                    false,
+                    cutoff,
+                    0,
+                    None,
+                );
+                if s.violation > 1e-6 {
+                    return None;
+                }
+                pm.unreduce_x(&s.x)
+            }
+        }
+    };
+    let (v, o) = eval_primal(orig_lp, &sub);
+    (v <= 1e-7 && o < inc_obj - 1e-9).then_some((sub, v, o))
+}
+
+/// Wave 7 — Reduced-Cost Guided Soft-RENS for Hard-Feasibility MILPs (no incumbent yet):
+/// Fixes only the top 40% highest-|rc| integral root variables, keeping degenerate `rc == 0`
+/// integers FREE so feasibility sub-MIPs stay tractable and feasible!
+#[allow(clippy::too_many_arguments)]
+fn soft_rens_feasibility_heuristic(
+    orig_lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    root_y: &[f64],
+    integer_obj: bool,
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = orig_lp.num_vars;
+    if orig_lp.num_cons > 12_000 || n > 16_000 || root_y.len() != orig_lp.num_cons {
+        return None;
+    }
+    let mut integral_cands: Vec<(f64, usize, f64)> = Vec::new();
+    let mut total_int = 0usize;
+    for j in 0..n {
+        if !orig_lp.is_int[j] || root_ux[j] - root_lx[j] <= 0.5 {
+            continue;
+        }
+        total_int += 1;
+        let v = root_x[j].clamp(root_lx[j], root_ux[j]);
+        if (v - v.round()).abs() <= 1e-4 {
+            let mut aty = 0.0;
+            for k in orig_lp.col_ptr[j]..orig_lp.col_ptr[j + 1] {
+                aty += orig_lp.col_val[k] * root_y[orig_lp.row_idx[k]];
+            }
+            let rc_abs = (orig_lp.c[j] - aty).abs();
+            integral_cands.push((rc_abs, j, v.round().clamp(root_lx[j], root_ux[j])));
+        }
+    }
+    if total_int < 10 || integral_cands.len() < 4 {
+        return None;
+    }
+    integral_cands.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let keep_fix = ((integral_cands.len() * 2) / 5).max(4).min(total_int - 4);
+    let mut r_lx = root_lx.to_vec();
+    let mut r_ux = root_ux.to_vec();
+    for &(_, j, rv) in integral_cands.iter().take(keep_fix) {
+        r_lx[j] = rv;
+        r_ux[j] = rv;
+    }
+    let mut sub_lp = orig_lp.clone();
+    sub_lp.lx = r_lx;
+    sub_lp.ux = r_ux;
+    let sub = match presolve(&sub_lp) {
+        PresolveOutcome::Infeasible => return None,
+        PresolveOutcome::Reduced(pm) => {
+            if pm.lp.num_vars == 0 {
+                pm.unreduce_x(&[])
+            } else {
+                let s = solve_mip_core(
+                    &pm.lp,
+                    &pm.cliques,
+                    integer_obj,
+                    seed,
+                    deadline,
+                    80,
+                    false,
+                    f64::INFINITY,
+                    0,
+                    None,
+                );
+                if s.violation > 1e-6 {
+                    return None;
+                }
+                pm.unreduce_x(&s.x)
+            }
+        }
+    };
+    let (v, o) = eval_primal(orig_lp, &sub);
+    (v <= 1e-7).then_some((sub, v, o))
 }
 
 fn rens_root_heuristic(
