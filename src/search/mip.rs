@@ -3628,7 +3628,7 @@ fn solve_tree(
         && lp.lx.iter().all(|&l| l >= 0.)
         && lp.ux.iter().all(|&u| u <= 1.);
     let root_lp_iters = work.root_iterations;
-    let root_deadline = deadline.map(|d| {
+    let mut root_deadline = deadline.map(|d| {
         let now = Instant::now();
         if d <= now {
             now
@@ -3650,6 +3650,17 @@ fn solve_tree(
             } else {
                 d.duration_since(now) / 4
             }
+        }
+    });
+    // TRIZ #15 Dynamic Root Cut Ceiling: when cuts are actively lifting the dual bound
+    // (`gain > 0.005 * scale`), smoothly extend `root_deadline` up to 45% of total budget
+    // rather than starving a surging cut loop at 25%.
+    let max_root_deadline = deadline.map(|d| {
+        let now = Instant::now();
+        if d <= now {
+            now
+        } else {
+            now + d.duration_since(now) * 9 / 20
         }
     });
     let mut active_lp = lp.clone();
@@ -3796,7 +3807,8 @@ fn solve_tree(
                   root_lp: &lp::LpSolution,
                   root_basis: &Option<BasisState>,
                   cuts: &[LinearRow],
-                  want_gmi: bool| {
+                  want_gmi: bool,
+                  dl: Option<Instant>| {
         let m_old = active_lp.num_cons;
         let next_lp = active_lp.with_extra_rows(cuts);
         let m_new = next_lp.num_cons;
@@ -3816,7 +3828,7 @@ fn solve_tree(
             ext_basis.as_ref(),
             root_lp_iters / 2,
             want_gmi,
-            root_deadline,
+            dl,
         );
         (next_lp, solved)
     };
@@ -3851,7 +3863,7 @@ fn solve_tree(
             if cuts.is_empty() {
                 break;
             }
-            let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false);
+            let (next, (sol, basis, _, _)) = extend(cur, x, basis, &cuts, false, root_deadline);
             total_lp_iters += sol.iterations as u64;
             // The auxiliary basis is disposable even on a time limit.
             // The rows remain valid for the original integer problem.
@@ -3889,6 +3901,7 @@ fn solve_tree(
     }
     let max_nodes = max_nodes.saturating_sub(kernel.as_ref().map_or(0, |k| k.nodes));
     let mut before_tail = None;
+    let mut stall_rounds = 0u8;
     for _cut_round in 0..max_cut_rounds {
         if root_deadline.is_some_and(|d| Instant::now() >= d)
             || active_lp.num_cons >= lp.num_cons + max_total_cuts
@@ -3937,8 +3950,14 @@ fn solve_tree(
         if cuts.is_empty() {
             break;
         }
-        let (next_lp, (next_sol, next_basis, next_gmi, _)) =
-            extend(&active_lp, &root_lp, &root_basis, &cuts, true);
+        let (next_lp, (next_sol, next_basis, next_gmi, _)) = extend(
+            &active_lp,
+            &root_lp,
+            &root_basis,
+            &cuts,
+            true,
+            root_deadline,
+        );
         total_lp_iters += next_sol.iterations as u64;
         if next_sol.status == LpStatus::Infeasible {
             return MipResult {
@@ -3981,7 +4000,22 @@ fn solve_tree(
         if improved {
             // Keep the original branching point when probing past a
             // marginal gain. Only safe bounds escape the extra rounds.
-            if before_tail.is_none() && !significant {
+            if significant {
+                before_tail = None;
+                stall_rounds = 0;
+                // TRIZ #15 Dynamic Root Cut Extension: if cuts are surging upward, extend root deadline up to 45%.
+                if gain > 5e-3 * scale
+                    && let (Some(rd), Some(max_rd)) = (root_deadline, max_root_deadline)
+                    && rd < max_rd
+                {
+                    let now = Instant::now();
+                    if rd.saturating_duration_since(now) < std::time::Duration::from_millis(180) {
+                        let bump = (max_rd.saturating_duration_since(rd))
+                            .min(std::time::Duration::from_millis(350));
+                        root_deadline = Some(rd + bump);
+                    }
+                }
+            } else if before_tail.is_none() {
                 before_tail = Some((active_lp, root_lp, root_basis, root_lb));
             }
             root_lb = root_lb.max(next_lb);
@@ -4032,6 +4066,34 @@ fn solve_tree(
             // pseudocosts and queue priorities for the retained LP basis.
             if next_lb.is_finite() {
                 discarded_cut_lb = discarded_cut_lb.max(next_lb);
+            }
+            // TRIZ #15 + #22 Speculative Degenerate-Face Cut Lookahead:
+            // On degenerate optimal faces (e.g. LB = 0 big-M models), Round 0 cuts off the
+            // fractional vertex without moving the scalar bound yet. Allow up to 2 speculative
+            // rounds when `x*` materially shifts (`||dx||_inf > 1e-2`), rolling back cleanly via
+            // `before_tail` if no subsequent bound lift materializes!
+            let dx_inf = next_sol
+                .x
+                .iter()
+                .zip(&root_lp.x)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f64, f64::max);
+            if !is_restart
+                && next_basis.is_some()
+                && next_sol.status == LpStatus::Optimal
+                && stall_rounds < 2
+                && _cut_round < 6
+                && dx_inf > 1e-2
+            {
+                if before_tail.is_none() {
+                    before_tail = Some((active_lp, root_lp, root_basis, root_lb));
+                }
+                active_lp = next_lp;
+                root_lp = next_sol;
+                root_basis = next_basis;
+                gmi_pool = next_gmi;
+                stall_rounds += 1;
+                continue;
             }
             break;
         }
@@ -6077,7 +6139,65 @@ fn lp_support_polish(
     let n = lp.num_vars;
     let n_int = lp.is_int.iter().filter(|&&b| b).count();
     let n_cont = n.saturating_sub(n_int);
-    if n_int < 4 || n_cont < 4 || lp.num_cons > 4_000 || n > 8_000 {
+    if n_int < 4 || n_cont < 4 {
+        return None;
+    }
+    // TRIZ #25 Large-Scale Zero-LP FBBT Bound-Push Continuous Completion (ONLY when too large for
+    // simplex `lp_support_polish`, so small/medium models keep 100% of their 80ms simplex budget!):
+    if lp.num_cons > 4_000 || n > 8_000 {
+        let eq_rows = lp
+            .lc
+            .iter()
+            .zip(&lp.uc)
+            .filter(|(l, u)| l.is_finite() && u.is_finite() && (*u - *l).abs() <= 1e-9)
+            .count();
+        if warm.is_none()
+            && n <= 250_000
+            && lp.num_cons <= 400_000
+            && n_int * 8 <= n_cont
+            && eq_rows * 20 <= lp.num_cons
+        {
+            let mut flx = root_lx.to_vec();
+            let mut fux = root_ux.to_vec();
+            let mut cand = vec![0.0; n];
+            let mut best_zero_lp: Option<(Vec<f64>, f64)> = None;
+            for &thresh in &[0.5, 0.25, 0.75, 0.1, 0.9] {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    break;
+                }
+                flx.copy_from_slice(root_lx);
+                fux.copy_from_slice(root_ux);
+                for j in 0..n {
+                    if lp.is_int[j] {
+                        let v = root_x[j].clamp(root_lx[j], root_ux[j]);
+                        let fl = v.floor();
+                        let rounded = if v - fl >= thresh { v.ceil() } else { fl }
+                            .clamp(root_lx[j], root_ux[j]);
+                        flx[j] = rounded;
+                        fux[j] = rounded;
+                    }
+                }
+                if !fbbt(lp, &mut flx, &mut fux) {
+                    continue;
+                }
+                for j in 0..n {
+                    cand[j] = if lp.is_int[j] {
+                        flx[j]
+                    } else if lp.c[j] < -1e-12 && fux[j].is_finite() {
+                        fux[j]
+                    } else if lp.c[j] > 1e-12 && flx[j].is_finite() {
+                        flx[j]
+                    } else {
+                        root_x[j].clamp(flx[j], fux[j])
+                    };
+                }
+                let (v, o) = eval_primal(lp, &cand);
+                if v <= 1e-7 && best_zero_lp.as_ref().is_none_or(|b| o < b.1 - 1e-9) {
+                    best_zero_lp = Some((cand.clone(), o));
+                }
+            }
+            return best_zero_lp.map(|(x, o)| (x, 0.0, o));
+        }
         return None;
     }
     let eq = Equilibration::maybe_build(lp);

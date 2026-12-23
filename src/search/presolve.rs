@@ -11,6 +11,7 @@
 //! - Exact Ruiz L-infinity geometric row/column equilibration (`D_r^{-1} A D_c^{-1}`)
 //!   with exact unscaling back to original coordinates for Neumaier-Shcherbina certification.
 mod gates;
+mod strengthen;
 use super::lp::{LinearProgram, LinearRow};
 
 #[derive(Clone, Debug)]
@@ -346,7 +347,9 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         }
     }
 
-    for _pass in 0..8 {
+    let mut clique_active = lp.is_int.contains(&true);
+    let mut deg1_active = true;
+    for pass in 0..10 {
         let mut changed = false;
 
         // 1. Substitute newly fixed variables (`ux[j] - lx[j] <= 1e-10`).
@@ -576,6 +579,70 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                     }
                 }
             }
+            // Binary Big-M Coefficient Tightening on one-sided `>=` rows (all finite min_act):
+            if lc[i].is_finite() && !uc[i].is_finite() && min_inf == 0 && min_act < lc[i] - 1e-7 {
+                let t = strengthen::tighten_ge_bigm_row(
+                    &mut rows[i],
+                    &mut lc[i],
+                    &lp.is_int,
+                    &lx,
+                    &ux,
+                    &mut min_act,
+                );
+                if t > 0 {
+                    bigm_tightened += t;
+                    changed = true;
+                }
+            }
+        }
+
+        // 2b. Exact O(nnz) Parallel / Duplicate Row Merging (once on Pass 0):
+        if pass == 0 && (64..=200_000).contains(&m) {
+            match strengthen::merge_parallel_rows(&mut rows, &mut lc, &mut uc, &mut row_alive) {
+                Ok(merged) if merged > 0 => changed = true,
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+
+        // 2c. Exact SOS1 Clique-Aware FBBT, Binary Fixing & Clique Coefficient Tightening:
+        if clique_active && pass < 4 {
+            match strengthen::clique_fbbt_and_tighten(
+                &mut rows, &lc, &uc, &row_alive, &lp.is_int, &mut lx, &mut ux, &var_fixed,
+            ) {
+                Ok((fixed_c, tight_c)) => {
+                    bigm_tightened += tight_c;
+                    if fixed_c > 0 || tight_c > 0 {
+                        changed = true;
+                    } else {
+                        clique_active = false;
+                    }
+                }
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+
+        // 2d. Zero-Fill Implied-Free Degree-1 Continuous Variable Elimination (any problem scale):
+        if deg1_active && (pass == 1 || (!changed && pass < 6)) {
+            let elim_deg1 = strengthen::eliminate_implied_free_deg1_cols(
+                &rows,
+                &lc,
+                &uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &lx,
+                &ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            );
+            if elim_deg1 > 0 {
+                changed = true;
+            } else {
+                deg1_active = false;
+            }
         }
 
         // 3. Dual Dominance Fixing (only safe for variables with no active opposing constraints):
@@ -627,7 +694,10 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     // 4. Gurobi/HiGHS-Class Industrial Presolve (Achterberg et al. 2020):
     //    4a. Dual-Forced Equality Conversion + Degree-2 Continuous Doubleton Substitution
     //    4b. Parallel Continuous Column + Matching Binary VUB Aggregation
-    if n <= 80_000 && m <= 80_000 && lp.is_int.iter().any(|&b| b) {
+    //    Gated on ALIVE dimensions so huge models that collapsed in Passes 0..15 unlock Step 4!
+    let alive_vars = var_fixed.iter().filter(|&&f| !f).count();
+    let alive_rows = row_alive.iter().filter(|&&a| a).count();
+    if alive_vars <= 80_000 && alive_rows <= 80_000 && lp.is_int.iter().any(|&b| b) {
         // 4a. Presolve 2.0 Iterative Exact Integer & Continuous Doubleton Equality Elimination
         //     + Dual-Forced Equality Conversion (crushes equality chains like `neos-3083819-nubu` 10×!)
         let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
