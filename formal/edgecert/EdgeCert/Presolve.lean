@@ -168,4 +168,15 @@ theorem fourier_motzkin_deg2_elim_sound
   refine ⟨⟨himp_lo, himp_hi, hcomb⟩, ?_⟩
   exact Int.mul_le_mul_of_nonpos_left hfeas_up hc
 
+/-- **Theorem 17 (`dual_record_monotone_sound`):**
+    Formalizes `DualRecord::observe` / `DualRecord::retain` across Barrier, Simplex, and rPDHG
+    iterates (`src/search/ipm.rs`, `src/search/lp.rs`):
+    If `best_lb <= opt` and `new_lb <= opt`, then `maxInt best_lb new_lb <= opt` — retaining the
+    strongest certified dual bound observed at any intermediate iteration is 100% globally sound! -/
+theorem dual_record_monotone_sound (best_lb new_lb opt : Int)
+    (h1 : best_lb ≤ opt) (h2 : new_lb ≤ opt) :
+    maxInt best_lb new_lb ≤ opt := by
+  unfold maxInt
+  split <;> omega
+
 end EdgeCert
