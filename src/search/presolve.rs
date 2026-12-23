@@ -693,7 +693,8 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             }
         }
 
-        // 2d. Zero-Fill Implied-Free Degree-1 Continuous Variable Elimination (any problem scale):
+        // 2d. Zero-Fill Implied-Free Degree-1 Continuous Variable Elimination + Wave 18A Multi-Term
+        //     Implied-Free Equality Aggregation, Fill-Canceling Sparsification & Subset Row Domination:
         if deg1_active && (pass == 1 || (!changed && pass < 6)) {
             let elim_deg1 = strengthen::eliminate_implied_free_deg1_cols(
                 &rows,
@@ -713,6 +714,38 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                 changed = true;
             } else if !changed {
                 deg1_active = false;
+            }
+        }
+        if pass == 1 || (!changed && pass < 4) {
+            match strengthen::aggregate_multiterm_implied_free_eqs(
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &lx,
+                &ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            ) {
+                Ok(elim_mt) if elim_mt > 0 => {
+                    changed = true;
+                    deg1_active = true;
+                }
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+        if pass == 1 {
+            if strengthen::sparsify_via_equalities(&mut rows, &mut lc, &mut uc, &row_alive, n) > 0 {
+                changed = true;
+            }
+            if strengthen::prune_subset_dominated_rows(&mut rows, &lc, &uc, &mut row_alive, &lx) > 0
+            {
+                changed = true;
             }
         }
 
@@ -1412,6 +1445,19 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                 }
             }
         }
+        // Wave 18A-5 — Exact General-Integer Parallel Column Folding (`Y = x_keep + x_merged`):
+        let _ = strengthen::fold_parallel_int_columns(
+            &mut rows,
+            &row_alive,
+            &c,
+            &lp.is_int,
+            &mut lx,
+            &mut ux,
+            &mut var_fixed,
+            &mut fixed_val,
+            &mut col_merged_into,
+            &mut post_rules,
+        );
         // 4c. Parallel Row Merging (eliminating duplicate/proportional rows while taking tightest `[lc, uc]`)!
         let mut row_groups: std::collections::HashMap<Vec<(usize, u64)>, usize> =
             std::collections::HashMap::new();

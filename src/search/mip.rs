@@ -57,9 +57,10 @@ use super::{
     cuts::{
         filter_cuts, filter_cuts_with_obj, separate_aggregated_cmir_cuts,
         separate_aggregated_cmir_cuts_with_implied, separate_clique_cuts, separate_cmir_cuts,
-        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
-        separate_network_cutset_cuts, separate_odd_hole_cuts, separate_probed_vub_cuts,
-        separate_rlt1_cuts, separate_two_row_split_cuts_with_implied, separate_zero_half_cuts,
+        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_gf2_zero_half_cuts,
+        separate_lot_sizing_ls_cuts, separate_mixing_set_cuts, separate_network_cutset_cuts,
+        separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
+        separate_two_row_split_cuts_with_implied, separate_zero_half_cuts,
     },
     ipm::{solve_ipm, solve_ipm_cancellable},
     lp::{LinearProgram, LinearRow, LpStatus},
@@ -1311,6 +1312,9 @@ struct Pseudocosts {
     vsids: Vec<f64>,
     vsids_inc: f64,
     col_deg_norm: Vec<f64>,
+    /// Wave 18E-19 — Cutoff-Count History (Achterberg 2009 Hybrid Branching):
+    /// Counts how often branching on `j` pruned/fathomed a child by infeasibility or bound!
+    cutoffs: Vec<f64>,
 }
 
 // Resolve a scarce aggregate before exploring nearly interchangeable
@@ -1375,6 +1379,13 @@ impl Pseudocosts {
             vsids: vec![0.0; n],
             vsids_inc: 1.0,
             col_deg_norm: vec![0.0; n],
+            cutoffs: vec![0.0; n],
+        }
+    }
+
+    fn record_cutoff(&mut self, j: usize) {
+        if j < self.cutoffs.len() {
+            self.cutoffs[j] += 1.0;
         }
     }
 
@@ -1458,7 +1469,8 @@ impl Pseudocosts {
         };
         let pscost = (f_down * psi_d).max(1e-6) * (f_up * psi_u).max(1e-6);
         let vsids_n = (self.vsids[j] / self.vsids_inc.max(1.0)).min(10.0);
-        pscost + 1e-3 * vsids_n + 1e-4 * self.col_deg_norm[j]
+        let cut_n = (self.cutoffs[j] / (self.cnt_down[j] + self.cnt_up[j] + 1) as f64).min(2.0);
+        pscost + 1e-3 * vsids_n + 5e-4 * cut_n + 1e-4 * self.col_deg_norm[j]
     }
 }
 
@@ -4359,10 +4371,16 @@ fn solve_tree(
         raw_cuts.extend(separate_lot_sizing_ls_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 64,
         ));
+        raw_cuts.extend(separate_mixing_set_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 24,
+        ));
         raw_cuts.extend(separate_rlt1_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
         ));
         raw_cuts.extend(separate_zero_half_cuts(&active_lp, &root_lp.x, 12));
+        raw_cuts.extend(separate_gf2_zero_half_cuts(
+            &active_lp, &root_lp.x, &root_lx, 12,
+        ));
         // SCIP/HiGHS cut-density discipline: reject overly dense cuts that destroy LP basis sparsity!
         if n >= 120 {
             raw_cuts.retain(|(terms, _, _)| terms.len() <= max_cut_nnz);
@@ -5174,6 +5192,36 @@ fn solve_tree(
         }
     }
 
+    // Wave 18F-24 — Objective Feasibility Pump 2.0 with FBBT Constraint Propagation (Fischetti & Salvagnin 2009):
+    // Triggered ONLY when no feasible incumbent has been found yet (`best_viol > 1e-7`), zero cost otherwise!
+    if allow_rins
+        && !is_restart
+        && best_viol > 1e-7
+        && root_lp.status == LpStatus::Optimal
+        && deadline.is_none_or(|d| Instant::now() < d)
+    {
+        let fp_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 7).min(std::time::Duration::from_millis(160))
+        });
+        if let Some((fpx, fpv, fpo)) = super::heuristics::feasibility_pump_2(
+            lp,
+            &root_lx,
+            &root_ux,
+            &root_lp.x,
+            seed ^ 0x4650_3230_0000_0001,
+            fp_dl,
+        ) && fpv <= 1e-7
+        {
+            best_x = fpx;
+            best_viol = 0.0;
+            best_obj = fpo;
+            if trace {
+                eprintln!("mip root fp2 incumbent={best_obj}");
+            }
+        }
+    }
+
     // Cross-Fertilized Zero-Objective & CDCL Feasibility Search whenever NO primal was found yet!
     if allow_rins && !is_restart && best_viol > 1e-7 && deadline.is_none_or(|d| Instant::now() < d)
     {
@@ -5711,6 +5759,12 @@ fn solve_tree(
             .map_or(1, usize::from)
             .min(8);
         let mut dive_bandit = BanditSelector::new(3, 1.1, 0.95);
+        // Wave 18F-23 — Unified UCB1 ALNS Bandit LNS Orchestrator (Hendel 2022 / SCIP 10.1):
+        // Dynamically allocates mid-horizon LNS waves across 3 neighborhoods:
+        //   Arm 0 = DINS + Fischetti–Lodi Local Branching
+        //   Arm 1 = Reduced-Cost Kernel RINS
+        //   Arm 2 = Crossover + Proximity Search Polish
+        let mut alns_bandit = BanditSelector::new(3, 1.2, 0.95);
         struct EpochOut {
             unresolved: f64,
             lp_iters: u64,
@@ -6194,6 +6248,9 @@ fn solve_tree(
                 }
                 if let Some((bv, is_up, gain, step)) = o.branch_rec {
                     pseudocosts.record(bv, is_up, gain, step);
+                    if o.children.is_empty() {
+                        pseudocosts.record_cutoff(bv);
+                    }
                 }
                 pseudocosts.merge_probes(&mut o.probes);
                 if let Some(tr) = o.learned_trail {
@@ -6281,8 +6338,10 @@ fn solve_tree(
                 if best_viol <= 1e-7
                     && (!cur_lb.is_finite() || (best_obj - cur_lb) > 5e-3 * (1.0 + best_obj.abs()))
                 {
-                    let cand = if lns_round.is_multiple_of(2) {
-                        dins_local_branching_lns(
+                    let arm = alns_bandit.select();
+                    let prev_obj = best_obj;
+                    let cand = match arm {
+                        0 => dins_local_branching_lns(
                             lp,
                             &global_root_lx,
                             &global_root_ux,
@@ -6295,9 +6354,8 @@ fn solve_tree(
                             lns_budget,
                             120,
                             if lns_round == 0 { 24 } else { 36 },
-                        )
-                    } else {
-                        rins_submip_heuristic(
+                        ),
+                        1 => rins_submip_heuristic(
                             lp,
                             &global_root_lx,
                             &global_root_ux,
@@ -6310,19 +6368,34 @@ fn solve_tree(
                             lns_budget,
                             120,
                             360,
-                        )
+                        ),
+                        _ => super::heuristics::crossover_heuristic(
+                            lp,
+                            &global_root_lx,
+                            &global_root_ux,
+                            &best_x,
+                            node_x,
+                            integer_obj,
+                            seed ^ (lns_round as u64).wrapping_mul(0x4352_4f53),
+                            lns_budget,
+                        ),
                     };
+                    let mut reward = 0.0;
                     if let Some((lx_cand, lv, lo)) = cand
                         && lv <= 1e-7
                         && lo < best_obj - 1e-9
                     {
+                        reward = ((prev_obj - lo) / (1.0 + prev_obj.abs())).clamp(0.05, 1.0);
                         best_x = lx_cand;
                         best_viol = 0.0;
                         best_obj = lo;
                         if trace {
-                            eprintln!("mip tree lns round={lns_round} incumbent={best_obj}");
+                            eprintln!(
+                                "mip tree alns arm={arm} round={lns_round} incumbent={best_obj}"
+                            );
                         }
                     }
+                    alns_bandit.update(arm, reward);
                     lns_round += 1;
                 } else if best_viol > 1e-7
                     && deadline.is_none_or(|d| {

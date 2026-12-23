@@ -303,4 +303,64 @@ theorem implied_integer_equality_sound
     x_c = rhs - a * x_int := by
   omega
 
+/-- **Theorem 26 (`multiterm_implied_free_subst_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::aggregate_multiterm_implied_free_eqs` (Wave 18A-1,
+    Achterberg et al. 2020 §3.3.2):
+    If continuous `x_e` satisfies equality `x_e + a1 * x1 + a2 * x2 = rhs` AND the implied expression
+    `rhs - a1 * x1 - a2 * x2` always stays within `[lx_e, ux_e]`, then eliminating `x_e` via
+    `x_e := rhs - a1 * x1 - a2 * x2` preserves exact bounds and objective `c_e * x_e`! -/
+theorem multiterm_implied_free_subst_sound
+    (a1 a2 rhs lx_e ux_e c_e x1 x2 : Int)
+    (hlo : lx_e ≤ rhs - a1 * x1 - a2 * x2)
+    (hhi : rhs - a1 * x1 - a2 * x2 ≤ ux_e) :
+    ∃ x_e : Int, lx_e ≤ x_e ∧ x_e ≤ ux_e ∧
+      x_e + a1 * x1 + a2 * x2 = rhs ∧
+      c_e * x_e = c_e * rhs - (c_e * a1) * x1 - (c_e * a2) * x2 := by
+  refine ⟨rhs - a1 * x1 - a2 * x2, hlo, hhi, by omega, ?_⟩
+  simp only [Int.mul_sub, Int.mul_assoc]
+
+/-- **Theorem 27 (`equality_row_sparsify_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::sparsify_via_equalities` (Wave 18A-2, Achterberg et al. 2020 §3.5.3):
+    Subtracting any scalar multiple `alpha` of an equality row `e_lhs = e_rhs` from a constraint
+    `r_lhs <= r_rhs` yields an exact equivalent constraint `r_lhs - alpha * e_lhs <= r_rhs - alpha * e_rhs`! -/
+theorem equality_row_sparsify_sound
+    (e_lhs e_rhs r_lhs r_rhs alpha : Int)
+    (heq : e_lhs = e_rhs) :
+    (r_lhs ≤ r_rhs) ↔ (r_lhs - alpha * e_lhs ≤ r_rhs - alpha * e_rhs) := by
+  rw [heq]
+  omega
+
+/-- **Theorem 28 (`subset_row_domination_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::prune_subset_dominated_rows` (Wave 18A-4, Achterberg et al. 2020 §3.4):
+    For nonnegative variables `x1, x2, x3 >= 0` with `a_sup >= a_sub` on `{x1, x2}`, `a3 >= 0`, and `u_sup <= u_sub`,
+    the superset `<=` row `a1_s*x1 + a2_s*x2 + a3*x3 <= u_sup` strictly implies `a1*x1 + a2*x2 <= u_sub`! -/
+theorem subset_row_domination_sound
+    (a1 a2 a1_s a2_s a3 u_sub u_sup x1 x2 x3 : Int)
+    (hx1 : 0 ≤ x1) (hx2 : 0 ≤ x2) (hx3 : 0 ≤ x3)
+    (h1 : a1 ≤ a1_s) (h2 : a2 ≤ a2_s) (h3 : 0 ≤ a3) (hu : u_sup ≤ u_sub)
+    (hsup : a1_s * x1 + a2_s * x2 + a3 * x3 ≤ u_sup) :
+    a1 * x1 + a2 * x2 ≤ u_sub := by
+  have hm1 : a1 * x1 ≤ a1_s * x1 := Int.mul_le_mul_of_nonneg_right h1 hx1
+  have hm2 : a2 * x2 ≤ a2_s * x2 := Int.mul_le_mul_of_nonneg_right h2 hx2
+  have hm3 : 0 ≤ a3 * x3 := Int.mul_nonneg h3 hx3
+  omega
+
+/-- **Theorem 29 (`mixing_set_facet_sound`):**
+    Formalizes `src/search/cuts.rs::separate_mixing_set_cuts` (Wave 18D, Günlük & Pochet 2001):
+    For a 2-row mixing set `s >= 0`, `y1, y2 in {0, 1}`, `0 <= h2 <= h1`,
+    `s + h1 * y1 >= h1`, and `s + h2 * y2 >= h2`, the mixing-set facet inequality
+    `s + (h1 - h2) * y1 + h2 * y2 >= h1` is valid for EVERY feasible `(s, y1, y2)`! -/
+theorem mixing_set_facet_sound
+    (s h1 h2 y1 y2 : Int)
+    (hs : 0 ≤ s) (hh2 : 0 ≤ h2) (hh : h2 ≤ h1)
+    (hy10 : 0 ≤ y1) (hy11 : y1 ≤ 1)
+    (hy20 : 0 ≤ y2) (hy21 : y2 ≤ 1)
+    (hc1 : s + h1 * y1 ≥ h1)
+    (hc2 : s + h2 * y2 ≥ h2) :
+    s + (h1 - h2) * y1 + h2 * y2 ≥ h1 := by
+  have h1c : y1 = 0 ∨ y1 = 1 := by omega
+  have h2c : y2 = 0 ∨ y2 = 1 := by omega
+  rcases h1c with rfl | rfl <;> rcases h2c with rfl | rfl <;>
+    simp only [Int.mul_zero, Int.mul_one, Int.add_zero] at hc1 hc2 ⊢ <;> omega
+
 end EdgeCert

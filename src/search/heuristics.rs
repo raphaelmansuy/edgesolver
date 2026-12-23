@@ -647,3 +647,259 @@ pub(crate) fn zi_round_and_shift(
     let (v, o) = eval_primal_public(lp, &x);
     (v <= 1e-7).then_some((x, v, o))
 }
+
+/// Wave 18F-24 — Objective Feasibility Pump 2.0 with FBBT Constraint Propagation & Cycle Perturbation
+/// (Fischetti & Salvagnin 2009; Achterberg & Berthold 2007 — Gurobi / SCIP 10.1 / HiGHS):
+/// For hard-feasibility MILPs where no incumbent exists yet (`best_viol > 1e-7`), alternates:
+///   1. FBBT-propagated rounding (fixing rounded integers one by one while propagating row activities
+///      so subsequent integers never round into immediate infeasibility!),
+///   2. Hash-table cycle detection + deterministic fractional-priority bit-flip perturbation,
+///   3. Warm-started Sparse Dual Simplex L1-distance projection LP blended with decaying original
+///      objective `(1 - alpha) * ||x_I - x_tilde_I||_1 + alpha * (c / ||c||)^T x`.
+///
+/// Strictly verifies every candidate via `eval_primal_public(lp, &x)` (`viol <= 1e-7`)!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn feasibility_pump_2(
+    lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    x_root: &[f64],
+    seed: u64,
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    if n == 0 || m == 0 || m > 6_000 || n > 12_000 || x_root.len() != n {
+        return None;
+    }
+    let bin_vars: Vec<usize> = (0..n)
+        .filter(|&j| {
+            lp.is_int[j]
+                && root_lx[j] >= -1e-9
+                && root_ux[j] <= 1.0 + 1e-9
+                && root_ux[j] - root_lx[j] > 0.5
+        })
+        .collect();
+    if bin_vars.is_empty() {
+        return None;
+    }
+
+    let c_norm = lp.c.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
+    let mut x_cur = x_root.to_vec();
+    let mut seen_hashes: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut rng = seed ^ 0x4650_3230_5f53_4545;
+    let mut next_u64 = || -> u64 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+
+    let mut pump_lp = lp.clone();
+    let mut warm_basis = None;
+    let mut x_tilde = vec![0.0; n];
+    let mut p_lx = vec![0.0; n];
+    let mut p_ux = vec![0.0; n];
+    let mut order: Vec<(f64, usize)> = Vec::with_capacity(n);
+
+    for round in 0..10usize {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
+        // Step 1: FBBT-Propagated Rounding (FP 2.0) — sort integer vars by ascending fractionality!
+        p_lx.copy_from_slice(root_lx);
+        p_ux.copy_from_slice(root_ux);
+        order.clear();
+        for j in 0..n {
+            if lp.is_int[j] && p_ux[j] - p_lx[j] > 0.5 {
+                let rv = x_cur[j].round().clamp(p_lx[j], p_ux[j]);
+                order.push(((x_cur[j] - rv).abs(), j));
+            }
+        }
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut propagated_ok = true;
+        for &(_, j) in &order {
+            if p_ux[j] - p_lx[j] <= 0.5 {
+                continue;
+            }
+            let rv = x_cur[j].round().clamp(p_lx[j], p_ux[j]);
+            p_lx[j] = rv;
+            p_ux[j] = rv;
+            // Lightweight local 1-hop FBBT propagation on rows touching `j`!
+            if lp.col_ptr[j + 1] - lp.col_ptr[j] <= 32 {
+                for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                    let r = lp.row_idx[k];
+                    let rs = lp.row_ptr[r];
+                    let re = lp.row_ptr[r + 1];
+                    if re - rs > 32 {
+                        continue;
+                    }
+                    let mut min_a = 0.0;
+                    let mut max_a = 0.0;
+                    let mut min_inf = 0usize;
+                    let mut max_inf = 0usize;
+                    for t in rs..re {
+                        let jj = lp.col_idx[t];
+                        let a = lp.row_val[t];
+                        let (lo_t, hi_t) = if a > 0.0 {
+                            (a * p_lx[jj], a * p_ux[jj])
+                        } else {
+                            (a * p_ux[jj], a * p_lx[jj])
+                        };
+                        if lo_t.is_finite() {
+                            min_a += lo_t;
+                        } else {
+                            min_inf += 1;
+                        }
+                        if hi_t.is_finite() {
+                            max_a += hi_t;
+                        } else {
+                            max_inf += 1;
+                        }
+                    }
+                    if (min_inf == 0 && lp.uc[r].is_finite() && min_a > lp.uc[r] + 1e-6)
+                        || (max_inf == 0 && lp.lc[r].is_finite() && max_a < lp.lc[r] - 1e-6)
+                    {
+                        propagated_ok = false;
+                        break;
+                    }
+                    for t in rs..re {
+                        let jj = lp.col_idx[t];
+                        if !lp.is_int[jj] || p_ux[jj] - p_lx[jj] <= 0.5 {
+                            continue;
+                        }
+                        let a = lp.row_val[t];
+                        if a.abs() <= 1e-9 {
+                            continue;
+                        }
+                        if lp.uc[r].is_finite() {
+                            let c_t = if a > 0.0 { a * p_lx[jj] } else { a * p_ux[jj] };
+                            if min_inf == usize::from(!c_t.is_finite()) {
+                                let rhs =
+                                    lp.uc[r] - (min_a - if c_t.is_finite() { c_t } else { 0.0 });
+                                if a > 0.0 {
+                                    p_ux[jj] = p_ux[jj].min((rhs / a + 1e-7).floor());
+                                } else {
+                                    p_lx[jj] = p_lx[jj].max((rhs / a - 1e-7).ceil());
+                                }
+                            }
+                        }
+                        if lp.lc[r].is_finite() {
+                            let c_t = if a > 0.0 { a * p_ux[jj] } else { a * p_lx[jj] };
+                            if max_inf == usize::from(!c_t.is_finite()) {
+                                let rhs =
+                                    lp.lc[r] - (max_a - if c_t.is_finite() { c_t } else { 0.0 });
+                                if a > 0.0 {
+                                    p_lx[jj] = p_lx[jj].max((rhs / a - 1e-7).ceil());
+                                } else {
+                                    p_ux[jj] = p_ux[jj].min((rhs / a + 1e-7).floor());
+                                }
+                            }
+                        }
+                        if p_lx[jj] > p_ux[jj] + 1e-7 {
+                            propagated_ok = false;
+                            break;
+                        }
+                    }
+                    if !propagated_ok {
+                        break;
+                    }
+                }
+            }
+            if !propagated_ok {
+                break;
+            }
+        }
+
+        // Build `x_tilde` from propagated integer assignment (or direct rounding if propagation conflicted).
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for j in 0..n {
+            if lp.is_int[j] {
+                let v = if propagated_ok && p_ux[j] - p_lx[j] <= 0.5 {
+                    p_lx[j].round()
+                } else {
+                    x_cur[j].round().clamp(root_lx[j], root_ux[j])
+                };
+                x_tilde[j] = v;
+                h = h.wrapping_mul(0x0100_0000_01b3) ^ (v as i64 as u64);
+            } else {
+                x_tilde[j] = x_cur[j].clamp(root_lx[j], root_ux[j]);
+            }
+        }
+
+        // Quick feasibility check on `x_tilde` (and continuous recourse LP if pure integers are feasible!).
+        let (v0, o0) = eval_primal_public(lp, &x_tilde);
+        if v0 <= 1e-7 {
+            return Some((x_tilde, v0, o0));
+        }
+        if propagated_ok
+            && lp.is_int.contains(&false)
+            && deadline.is_none_or(|d| Instant::now() < d)
+            && let Some(sr) = super::sparse_simplex::solve_sparse_dual_simplex(
+                lp,
+                Some(&p_lx),
+                Some(&p_ux),
+                None,
+                1_500,
+                false,
+                deadline,
+            )
+            && sr.sol.status == super::lp::LpStatus::Optimal
+        {
+            let (vc, oc) = eval_primal_public(lp, &sr.sol.x);
+            if vc <= 1e-7 {
+                return Some((sr.sol.x, vc, oc));
+            }
+        }
+
+        // Step 2: Cycle Detection + Perturbation (flip top-T fractional binaries on cycle!).
+        if !seen_hashes.insert(h) {
+            let mut fracs: Vec<(f64, usize)> = bin_vars
+                .iter()
+                .map(|&j| {
+                    let frac = (x_cur[j] - x_tilde[j]).abs();
+                    let jitter = ((next_u64() & 0xffff) as f64) * 1e-6;
+                    (frac + jitter, j)
+                })
+                .collect();
+            fracs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+            let flip_n = (bin_vars.len() / 10).clamp(4, 32).min(fracs.len());
+            for &(_, j) in fracs.iter().take(flip_n) {
+                x_tilde[j] = 1.0 - x_tilde[j];
+            }
+        }
+
+        // Step 3: Solve Objective-Blended L1 Distance Projection LP via Warm-Started Dual Simplex!
+        let alpha = 0.4 * 0.65_f64.powi(round as i32);
+        let beta = 1.0 - alpha;
+        for j in 0..n {
+            let mut cj = alpha * (lp.c[j] / c_norm);
+            if lp.is_int[j] && root_lx[j] >= -1e-9 && root_ux[j] <= 1.0 + 1e-9 {
+                cj += if x_tilde[j] < 0.5 { beta } else { -beta };
+            }
+            pump_lp.c[j] = cj;
+        }
+        let Some(sr) = super::sparse_simplex::solve_sparse_dual_simplex(
+            &pump_lp,
+            Some(root_lx),
+            Some(root_ux),
+            warm_basis.as_ref(),
+            1_200,
+            false,
+            deadline,
+        ) else {
+            break;
+        };
+        if sr.sol.status != super::lp::LpStatus::Optimal {
+            break;
+        }
+        warm_basis = sr.basis;
+        x_cur = sr.sol.x;
+        let (vp, op) = eval_primal_public(lp, &x_cur);
+        if vp <= 1e-7 {
+            return Some((x_cur, vp, op));
+        }
+    }
+    None
+}

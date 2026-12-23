@@ -6,6 +6,8 @@
 //!
 //! Every cut is mathematically sound for all feasible integer points and padded
 //! with a conservative IEEE-754 safety tolerance so no valid incumbent is ever cut off.
+use std::collections::HashMap;
+
 use super::{
     lp::{LinearProgram, LinearRow},
     presolve::ImpliedBound,
@@ -2536,6 +2538,361 @@ pub fn separate_two_row_split_cuts_with_implied(
                     out.push(c_row);
                 }
             }
+        }
+    }
+    filter_cuts(out, x_star, max_cuts)
+}
+
+/// Wave 18D-16 — Exact Continuous Mixing-Set Facet Separator (Günlük & Pochet 2001):
+/// Detects mixing sets `s' + M_k * y_k >= h_k` (`s' = s - lx[s] >= 0` continuous, `y_k in {0, 1}`,
+/// `M_k >= h_k > 0`) sharing the same continuous variable `s`, sorts by descending `h_k`, and runs
+/// the exact O(p) convex-hull separation for star/mixing inequalities
+/// `s' + sum_{r=1}^t (h_{i_r} - h_{i_{r+1}}) * y_{i_r} >= h_{i_1}` (`h_{i_{t+1}} = 0`)!
+pub fn separate_mixing_set_cuts(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    if n < 3 || m < 2 || max_cuts == 0 || n > 60_000 || m > 60_000 {
+        return Vec::new();
+    }
+    // Collect 2-variable mixing rows `(s_var, h_k, y_var)` grouped by continuous variable `s_var`.
+    let mut groups: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+    for i in 0..m {
+        let s = lp.row_ptr[i];
+        let e = lp.row_ptr[i + 1];
+        if e - s != 2 {
+            continue;
+        }
+        let (j0, a0) = (lp.col_idx[s], lp.row_val[s]);
+        let (j1, a1) = (lp.col_idx[s + 1], lp.row_val[s + 1]);
+        let (sv, a_s, yv, a_y) = if !lp.is_int[j0]
+            && lp.is_int[j1]
+            && lx[j0].is_finite()
+            && lx[j1] >= -1e-9
+            && ux[j1] <= 1.0 + 1e-9
+        {
+            (j0, a0, j1, a1)
+        } else if !lp.is_int[j1]
+            && lp.is_int[j0]
+            && lx[j1].is_finite()
+            && lx[j0] >= -1e-9
+            && ux[j0] <= 1.0 + 1e-9
+        {
+            (j1, a1, j0, a0)
+        } else {
+            continue;
+        };
+        if a_s.abs() <= 1e-9 || a_y.abs() <= 1e-9 {
+            continue;
+        }
+        // Check `>=` orientation: `a_s * s + a_y * y >= lc` with `a_s > 0, a_y > 0`,
+        // OR `<=` orientation: `-a_s * s - a_y * y <= uc` (`a_s < 0, a_y < 0`)!
+        let (m_coeff, rhs_raw) = if lp.lc[i].is_finite() && a_s > 0.0 && a_y > 0.0 {
+            (a_y / a_s, lp.lc[i] / a_s)
+        } else if lp.uc[i].is_finite() && a_s < 0.0 && a_y < 0.0 {
+            (a_y / a_s, lp.uc[i] / a_s)
+        } else {
+            continue;
+        };
+        let h_k = rhs_raw - lx[sv];
+        if h_k > 1e-5 && h_k.is_finite() && m_coeff >= h_k - 1e-6 * h_k.max(1.0) {
+            let entry = groups.entry(sv).or_default();
+            if entry.len() < 64 {
+                entry.push((h_k, yv));
+            }
+        }
+    }
+
+    let mut out: Vec<LinearRow> = Vec::new();
+    for (sv, mut items) in groups {
+        if items.len() < 2 {
+            continue;
+        }
+        // Sort descending by `h_k`, deduplicating by binary variable `yv` (keeping strongest/largest `h_k`).
+        items.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut dedup: Vec<(f64, usize)> = Vec::with_capacity(items.len());
+        for (hk, yv) in items {
+            if !dedup.iter().any(|&(_, prev_y)| prev_y == yv) {
+                dedup.push((hk, yv));
+            }
+        }
+        if dedup.len() < 2 {
+            continue;
+        }
+        let s_shift = (x_star[sv] - lx[sv]).max(0.0);
+        // Try starting chain at each `start` (up to 6 strongest `h_k`) and greedily descend `x*[y_k]`!
+        for start in 0..dedup.len().min(6) {
+            let (h0, y0) = dedup[start];
+            let mut chain: Vec<(f64, usize)> = vec![(h0, y0)];
+            let mut prev_y_val = x_star[y0].clamp(0.0, 1.0);
+            for &(hk, yk) in &dedup[start + 1..] {
+                let yv = x_star[yk].clamp(0.0, 1.0);
+                if yv < prev_y_val - 1e-4 && hk < chain.last().unwrap().0 - 1e-6 {
+                    chain.push((hk, yk));
+                    prev_y_val = yv;
+                    if chain.len() >= 16 {
+                        break;
+                    }
+                }
+            }
+            if chain.len() < 2 {
+                continue;
+            }
+            let mut lhs_val = s_shift;
+            let mut terms: Vec<(usize, f64)> = Vec::with_capacity(chain.len() + 1);
+            terms.push((sv, 1.0));
+            for idx in 0..chain.len() {
+                let h_cur = chain[idx].0;
+                let h_next = if idx + 1 < chain.len() {
+                    chain[idx + 1].0
+                } else {
+                    0.0
+                };
+                let coeff = h_cur - h_next;
+                if coeff > 1e-9 {
+                    let yk = chain[idx].1;
+                    terms.push((yk, coeff));
+                    lhs_val += coeff * x_star[yk];
+                }
+            }
+            let viol = h0 - lhs_val;
+            if viol > 1e-4 * (1.0 + h0.abs()) {
+                let rhs_orig = h0 + lx[sv];
+                let pad = 1e-6 * (1.0 + rhs_orig.abs());
+                out.push((terms, rhs_orig - pad, f64::INFINITY));
+            }
+        }
+    }
+    filter_cuts(out, x_star, max_cuts)
+}
+
+/// Wave 18D-17 — Exact GF(2) Gaussian-Elimination Multi-Row Zero-Half (`0-1/2`) Cuts
+/// (Koster–Zymolka–Kutschka 2009):
+/// Packs tight integer-coefficient `<=` rows into 64-bit parity masks, eliminates fractional-variable
+/// parity bits over GF(2) while tracking the exact row-combination mask `comb_mask: u64`, and emits
+/// exact shifted Chvátal–Gomory `0-1/2` cuts `sum floor(S_j/2) * (x_j - lx_j) <= floor(S_rhs/2)`
+/// for every odd-RHS multi-row combination!
+pub fn separate_gf2_zero_half_cuts(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    if n < 2 || m < 2 || max_cuts == 0 || n > 20_000 || m > 20_000 {
+        return Vec::new();
+    }
+    struct IntRow {
+        terms: Vec<(usize, i64)>,
+        rhs_shifted: i64,
+        slack: f64,
+    }
+    let mut cand_rows: Vec<IntRow> = Vec::new();
+    for i in 0..m {
+        let s = lp.row_ptr[i];
+        let e = lp.row_ptr[i + 1];
+        let len = e - s;
+        if !(2..=32).contains(&len) {
+            continue;
+        }
+        // Check `<=` or `>=` (flipped to `<=`) with all pure-integer, finite-lx variables & exact integer coeffs!
+        let mut try_orient = |sign: f64, rhs_raw: f64| {
+            if !rhs_raw.is_finite() || rhs_raw.abs() > 1e8 {
+                return;
+            }
+            let mut act = 0.0;
+            let mut shift = 0.0;
+            let mut terms = Vec::with_capacity(len);
+            let mut has_frac = false;
+            for k in s..e {
+                let j = lp.col_idx[k];
+                if !lp.is_int[j] || !lx[j].is_finite() || (lx[j] - lx[j].round()).abs() > 1e-8 {
+                    return;
+                }
+                let a = sign * lp.row_val[k];
+                if (a - a.round()).abs() > 1e-7 || a.abs() > 1e6 {
+                    return;
+                }
+                let ai = a.round() as i64;
+                if ai == 0 {
+                    continue;
+                }
+                let f = x_star[j] - x_star[j].floor();
+                if f > 0.01 && f < 0.99 {
+                    has_frac = true;
+                }
+                act += (ai as f64) * x_star[j];
+                shift += (ai as f64) * lx[j].round();
+                terms.push((j, ai));
+            }
+            if !has_frac || terms.len() < 2 {
+                return;
+            }
+            let rhs_f = sign * rhs_raw - shift;
+            if (rhs_f - rhs_f.round()).abs() > 1e-7 || rhs_f.abs() > 1e9 {
+                return;
+            }
+            let slack = sign * rhs_raw - act;
+            if (-1e-5..=0.25).contains(&slack) {
+                cand_rows.push(IntRow {
+                    terms,
+                    rhs_shifted: rhs_f.round() as i64,
+                    slack: slack.max(0.0),
+                });
+            }
+        };
+        if lp.uc[i].is_finite() {
+            try_orient(1.0, lp.uc[i]);
+        }
+        if lp.lc[i].is_finite() && (lp.uc[i] - lp.lc[i]).abs() > 1e-9 {
+            try_orient(-1.0, lp.lc[i]);
+        }
+        if cand_rows.len() >= 96 {
+            break;
+        }
+    }
+    if cand_rows.len() < 2 {
+        return Vec::new();
+    }
+    cand_rows.sort_unstable_by(|a, b| a.slack.total_cmp(&b.slack));
+    cand_rows.truncate(48);
+
+    // Map up to 64 active variables (prioritizing highest fractionality `min(f, 1-f)`!) into bit positions `0..64`.
+    let mut var_score: HashMap<usize, f64> = HashMap::new();
+    for r in &cand_rows {
+        for &(j, a) in &r.terms {
+            if a & 1 != 0 {
+                let f = x_star[j] - x_star[j].floor();
+                let frac = f.min(1.0 - f);
+                let sc = if frac > 0.01 {
+                    10.0 + frac
+                } else {
+                    (x_star[j] - lx[j]).min(1.0)
+                };
+                let e = var_score.entry(j).or_insert(0.0);
+                if sc > *e {
+                    *e = sc;
+                }
+            }
+        }
+    }
+    let mut ranked: Vec<(f64, usize)> = var_score.into_iter().map(|(j, s)| (s, j)).collect();
+    ranked.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.truncate(64);
+    let mut col_bit: HashMap<usize, usize> = HashMap::with_capacity(ranked.len());
+    for (bit, &(_, j)) in ranked.iter().enumerate() {
+        col_bit.insert(j, bit);
+    }
+
+    // Build GF(2) rows: `(par_mask, rhs_par, comb_mask)`!
+    let k_rows = cand_rows.len();
+    let mut par = vec![0u64; k_rows];
+    let mut rpar = vec![0u8; k_rows];
+    let mut comb = vec![0u64; k_rows];
+    for (idx, r) in cand_rows.iter().enumerate() {
+        let mut pm = 0u64;
+        for &(j, a) in &r.terms {
+            if (a & 1) != 0
+                && let Some(&bit) = col_bit.get(&j)
+            {
+                pm |= 1u64 << bit;
+            }
+        }
+        par[idx] = pm;
+        rpar[idx] = (r.rhs_shifted.rem_euclid(2)) as u8;
+        comb[idx] = 1u64 << idx;
+    }
+
+    // Fast GF(2) Gaussian elimination over bit columns `0..ranked.len()`!
+    let mut pivot_row = 0usize;
+    for bit in 0..ranked.len() {
+        let mask = 1u64 << bit;
+        let Some(p) = (pivot_row..k_rows).find(|&i| (par[i] & mask) != 0) else {
+            continue;
+        };
+        par.swap(pivot_row, p);
+        rpar.swap(pivot_row, p);
+        comb.swap(pivot_row, p);
+        let p_par = par[pivot_row];
+        let p_rpar = rpar[pivot_row];
+        let p_comb = comb[pivot_row];
+        for i in 0..k_rows {
+            if i != pivot_row && (par[i] & mask) != 0 {
+                par[i] ^= p_par;
+                rpar[i] ^= p_rpar;
+                comb[i] ^= p_comb;
+            }
+        }
+        pivot_row += 1;
+        if pivot_row >= k_rows {
+            break;
+        }
+    }
+
+    // Emit exact shifted `0-1/2` cuts for every odd-RHS combination (`rpar[i] == 1`) with >= 2 combined rows!
+    let mut out: Vec<LinearRow> = Vec::new();
+    let mut sum_map: HashMap<usize, i64> = HashMap::new();
+    for i in 0..k_rows {
+        if rpar[i] != 1 || comb[i].count_ones() < 2 || comb[i].count_ones() > 8 {
+            continue;
+        }
+        sum_map.clear();
+        let mut rhs_s: i64 = 0;
+        let mut c_bits = comb[i];
+        let mut overflow = false;
+        while c_bits != 0 {
+            let r_idx = c_bits.trailing_zeros() as usize;
+            c_bits &= c_bits - 1;
+            let row = &cand_rows[r_idx];
+            if let Some(nr) = rhs_s.checked_add(row.rhs_shifted) {
+                rhs_s = nr;
+            } else {
+                overflow = true;
+                break;
+            }
+            for &(j, a) in &row.terms {
+                let entry = sum_map.entry(j).or_insert(0);
+                if let Some(na) = entry.checked_add(a) {
+                    *entry = na;
+                } else {
+                    overflow = true;
+                    break;
+                }
+            }
+            if overflow {
+                break;
+            }
+        }
+        if overflow || rhs_s.rem_euclid(2) != 1 {
+            continue;
+        }
+        // Exact `floor(S_j / 2) * (x_j - lx_j) <= floor(rhs_s / 2)`!
+        let rhs_cut_shifted = rhs_s.div_euclid(2) as f64;
+        let mut cut_terms: Vec<(usize, f64)> = Vec::with_capacity(sum_map.len());
+        let mut cut_rhs = rhs_cut_shifted;
+        let mut lhs_val = 0.0;
+        let mut max_abs = 0.0f64;
+        for (j, sj) in &sum_map {
+            let cj = sj.div_euclid(2) as f64;
+            if cj.abs() > 0.5 {
+                cut_terms.push((*j, cj));
+                cut_rhs += cj * lx[*j].round();
+                lhs_val += cj * x_star[*j];
+                max_abs = max_abs.max(cj.abs());
+            }
+        }
+        if cut_terms.is_empty() || max_abs > 1e6 || !cut_rhs.is_finite() {
+            continue;
+        }
+        if lhs_val - cut_rhs > 1e-4 {
+            let pad = 1e-6 * (1.0 + cut_rhs.abs());
+            out.push((cut_terms, f64::NEG_INFINITY, cut_rhs + pad));
         }
     }
     filter_cuts(out, x_star, max_cuts)

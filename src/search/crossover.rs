@@ -415,6 +415,52 @@ pub(super) fn attempt(
         }
     }
 
+    // 4b. Wave 18C-13 — Dual Superbasic Push Phase (Megiddo 1991 / Bixby & Saltzman 1994):
+    //     Recompute vertex dual prices `y = B^{-T} c_B` and flip any dual-violating finite-bounded
+    //     nonbasic variables cleanly across `[lo, hi]` BEFORE handing the basis to Dual Simplex cleanup!
+    if deadline.is_none_or(|d| Instant::now() < d) {
+        let mut c_b = vec![0.0; m];
+        let mut y_v = vec![0.0; m];
+        for (r, &bv) in basis.iter().enumerate() {
+            c_b[r] = if bv < n { lp.c[bv] } else { 0.0 };
+        }
+        lu.btran(&c_b, &mut work, &mut y_v);
+        for j in 0..n {
+            if matches!(status[j], VarStatus::Basic(_)) || !lo[j].is_finite() || !hi[j].is_finite()
+            {
+                continue;
+            }
+            let mut aty = 0.0;
+            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                aty += lp.col_val[k] * y_v[lp.row_idx[k]];
+            }
+            let dj = lp.c[j] - aty;
+            match status[j] {
+                VarStatus::AtLo if dj < -1e-7 => {
+                    status[j] = VarStatus::AtHi;
+                }
+                VarStatus::AtHi if dj > 1e-7 => {
+                    status[j] = VarStatus::AtLo;
+                }
+                _ => {}
+            }
+        }
+        for (i, &ds) in y_v.iter().enumerate().take(m) {
+            let s_id = n + i;
+            if matches!(status[s_id], VarStatus::Basic(_))
+                || !lo[s_id].is_finite()
+                || !hi[s_id].is_finite()
+            {
+                continue;
+            }
+            match status[s_id] {
+                VarStatus::AtLo if ds < -1e-7 => status[s_id] = VarStatus::AtHi,
+                VarStatus::AtHi if ds > 1e-7 => status[s_id] = VarStatus::AtLo,
+                _ => {}
+            }
+        }
+    }
+
     // 5. Hand the clean vertex `BasisState` straight into Sparse Dual Simplex for exact polish & GMI cuts!
     let warm_basis = BasisState { basis, status };
     let max_cleanup = (4 * m).clamp(4_000, 30_000);

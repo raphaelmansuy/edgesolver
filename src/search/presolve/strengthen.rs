@@ -1948,3 +1948,536 @@ pub(super) fn detect_implied_integers(
     }
     implied
 }
+
+/// 12. Wave 18A-1 — Multi-Term Implied-Free Continuous Equality Aggregation (Achterberg et al. 2020 §3.3.2):
+///     Substitutes an implied-free continuous variable `x_e` out of an alive equality row of length
+///     `3 <= len <= 8` (`x_e = (rhs - sum_{k!=e} a_k x_k) / a_e`) whenever `col_deg[e] <= 3` (strictly
+///     bounded fill-in!) and the implied interval `[imp_lo, imp_hi]` lies entirely inside `[lx[e], ux[e]]`.
+///     Shrinks multi-period gas/energy/network models (`gasprod1-3`, `thor50dday`, `h80x6320d`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn aggregate_multiterm_implied_free_eqs(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
+    c: &mut [f64],
+    c0: &mut f64,
+    is_int: &[bool],
+    lx: &[f64],
+    ux: &[f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    post_rules: &mut Vec<PostRule>,
+) -> Result<usize, ()> {
+    let n = lx.len();
+    let m = rows.len();
+    if n < 3 || m == 0 || n > 120_000 || m > 120_000 {
+        return Ok(0);
+    }
+    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        for &(j, a) in row {
+            if !var_fixed[j] && a.abs() > 1e-14 {
+                col_rows[j].push(i);
+            }
+        }
+    }
+    let mut touched = vec![false; n];
+    let mut elim_cnt = 0usize;
+
+    for r in 0..m {
+        if !row_alive[r] || !(3..=8).contains(&rows[r].len()) {
+            continue;
+        }
+        if !lc[r].is_finite() || !uc[r].is_finite() || (uc[r] - lc[r]).abs() > 1e-9 {
+            continue;
+        }
+        if rows[r].iter().any(|&(j, _)| var_fixed[j] || touched[j]) {
+            continue;
+        }
+        let rhs = 0.5 * (lc[r] + uc[r]);
+        // Pick an implied-free continuous variable `e` with `col_deg[e] <= 3` and clean pivot ratio!
+        let mut chosen: Option<(usize, f64)> = None;
+        for &(e, ae) in &rows[r] {
+            if is_int[e] || ae.abs() < 1e-4 || col_rows[e].len() > 3 || col_rows[e].len() < 2 {
+                continue;
+            }
+            // Check ratio stability `|a_k / a_e| <= 1e4` and compute exact implied interval of `x_e`.
+            let mut imp_lo = rhs;
+            let mut imp_hi = rhs;
+            let mut stable = true;
+            for &(k, ak) in &rows[r] {
+                if k == e {
+                    continue;
+                }
+                if (ak / ae).abs() > 1e4 {
+                    stable = false;
+                    break;
+                }
+                // `rhs - sum_{k!=e} ak * x_k`: min uses max(ak*x_k), max uses min(ak*x_k).
+                let (lo_t, hi_t) = if ak > 0.0 {
+                    (ak * lx[k], ak * ux[k])
+                } else {
+                    (ak * ux[k], ak * lx[k])
+                };
+                if hi_t.is_finite() {
+                    imp_lo -= hi_t;
+                } else {
+                    imp_lo = f64::NEG_INFINITY;
+                }
+                if lo_t.is_finite() {
+                    imp_hi -= lo_t;
+                } else {
+                    imp_hi = f64::INFINITY;
+                }
+            }
+            if !stable {
+                continue;
+            }
+            let (e_lo, e_hi) = if ae > 0.0 {
+                (imp_lo / ae, imp_hi / ae)
+            } else {
+                (imp_hi / ae, imp_lo / ae)
+            };
+            let lo_ok = !lx[e].is_finite() || (e_lo.is_finite() && e_lo >= lx[e] - 1e-7);
+            let hi_ok = !ux[e].is_finite() || (e_hi.is_finite() && e_hi <= ux[e] + 1e-7);
+            if lo_ok && hi_ok {
+                chosen = Some((e, ae));
+                break;
+            }
+        }
+        let Some((elim, ae)) = chosen else {
+            continue;
+        };
+        let offset = rhs / ae;
+        let terms: Vec<(usize, f64)> = rows[r]
+            .iter()
+            .filter(|&&(k, _)| k != elim)
+            .map(|&(k, ak)| (k, -ak / ae))
+            .collect();
+        if !offset.is_finite() || terms.iter().any(|&(_, sc)| !sc.is_finite()) {
+            continue;
+        }
+        // Substitute `x[elim] = offset + sum (k, sc) * x[k]` into objective & other alive rows!
+        let ce = c[elim];
+        *c0 += ce * offset;
+        for &(k, sc) in &terms {
+            c[k] += ce * sc;
+        }
+        c[elim] = 0.0;
+
+        for &rr in &col_rows[elim] {
+            if rr == r || !row_alive[rr] {
+                continue;
+            }
+            let mut a_e = 0.0;
+            rows[rr].retain(|&(jj, aa)| {
+                if jj == elim {
+                    a_e += aa;
+                    false
+                } else {
+                    true
+                }
+            });
+            if a_e != 0.0 {
+                if lc[rr].is_finite() {
+                    lc[rr] -= a_e * offset;
+                }
+                if uc[rr].is_finite() {
+                    uc[rr] -= a_e * offset;
+                }
+                for &(k, sc) in &terms {
+                    let add = a_e * sc;
+                    if let Some(pos) = rows[rr].iter().position(|&(jj, _)| jj == k) {
+                        rows[rr][pos].1 += add;
+                        if rows[rr][pos].1.abs() <= 1e-13 {
+                            rows[rr].remove(pos);
+                        }
+                    } else if add.abs() > 1e-13 {
+                        rows[rr].push((k, add));
+                    }
+                }
+                if rows[rr].is_empty() {
+                    if (lc[rr].is_finite() && lc[rr] > 1e-6)
+                        || (uc[rr].is_finite() && uc[rr] < -1e-6)
+                    {
+                        return Err(());
+                    }
+                    row_alive[rr] = false;
+                }
+            }
+        }
+        row_alive[r] = false;
+        var_fixed[elim] = true;
+        fixed_val[elim] = 0.0;
+        touched[elim] = true;
+        for &(k, _) in &terms {
+            touched[k] = true;
+        }
+        post_rules.push(PostRule::LinearSubst {
+            elim,
+            offset,
+            terms,
+        });
+        elim_cnt += 1;
+    }
+    Ok(elim_cnt)
+}
+
+/// 13. Wave 18A-2 — Exact Fill-Canceling Row Sparsification via Sparse Equalities (Achterberg et al. 2020 §3.5.3):
+///     Whenever a sparse equality row `r_eq` (`2 <= len <= 4`) has `supp(r_eq) ⊂ supp(r_long)`
+///     and subtracting `alpha * r_eq` from `r_long` cancels >= 2 nonzeros to `0.0` with ZERO new fill-in,
+///     performs `r_long <- r_long - alpha * r_eq` (exact equivalence!), reducing matrix density.
+pub(super) fn sparsify_via_equalities(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &[bool],
+    n: usize,
+) -> usize {
+    let m = rows.len();
+    if n == 0 || !(16..=80_000).contains(&m) {
+        return 0;
+    }
+    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut eq_rows: Vec<usize> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] || row.len() < 2 || row.len() > 96 {
+            continue;
+        }
+        if (2..=4).contains(&row.len())
+            && lc[i].is_finite()
+            && uc[i].is_finite()
+            && (uc[i] - lc[i]).abs() <= 1e-9
+        {
+            eq_rows.push(i);
+        }
+        for &(j, a) in row {
+            if a.abs() > 1e-13 && col_rows[j].len() < 48 {
+                col_rows[j].push(i);
+            }
+        }
+    }
+    let mut total_cancels = 0usize;
+    let mut ops = 0usize;
+    for r_eq in eq_rows {
+        if ops >= 4_000 || !row_alive[r_eq] {
+            break;
+        }
+        let eq_terms = rows[r_eq].clone();
+        if !(2..=4).contains(&eq_terms.len()) {
+            continue;
+        }
+        let rhs_eq = 0.5 * (lc[r_eq] + uc[r_eq]);
+        // Pick rarest column in `r_eq` to locate candidate superset rows in O(1)!
+        let Some(&(rare_c, _)) = eq_terms.iter().min_by_key(|&&(j, _)| col_rows[j].len()) else {
+            continue;
+        };
+        if col_rows[rare_c].len() < 2 {
+            continue;
+        }
+        for &r_long in &col_rows[rare_c] {
+            if r_long == r_eq
+                || !row_alive[r_long]
+                || rows[r_long].len() < eq_terms.len() + 2
+                || rows[r_long].len() > 96
+            {
+                continue;
+            }
+            ops += 1;
+            if ops >= 4_000 {
+                break;
+            }
+            // Verify strict subset `supp(r_eq) ⊂ supp(r_long)` and compute ratio `alpha` on first term!
+            let mut matched = [0.0f64; 4];
+            let mut all_in = true;
+            for (idx, &(c_eq, _)) in eq_terms.iter().enumerate() {
+                if let Some(&(_, al)) = rows[r_long].iter().find(|&&(cl, _)| cl == c_eq) {
+                    matched[idx] = al;
+                } else {
+                    all_in = false;
+                    break;
+                }
+            }
+            if !all_in {
+                continue;
+            }
+            let a_eq0 = eq_terms[0].1;
+            if a_eq0.abs() < 1e-8 {
+                continue;
+            }
+            let alpha = matched[0] / a_eq0;
+            if !alpha.is_finite() || alpha.abs() < 1e-4 || alpha.abs() > 1e4 {
+                continue;
+            }
+            let mut cancels = 0usize;
+            for (idx, &(_, ae)) in eq_terms.iter().enumerate() {
+                let rem = matched[idx] - alpha * ae;
+                if rem.abs() <= 1e-11 * matched[idx].abs().max(1.0) {
+                    cancels += 1;
+                }
+            }
+            if cancels >= 2 {
+                // Exact zero-fill row subtraction `r_long <- r_long - alpha * r_eq`!
+                for &(c_eq, ae) in &eq_terms {
+                    if let Some(pos) = rows[r_long].iter().position(|&(cl, _)| cl == c_eq) {
+                        let prev = rows[r_long][pos].1;
+                        let nv = prev - alpha * ae;
+                        if nv.abs() <= 1e-11 * prev.abs().max(1.0) {
+                            rows[r_long].remove(pos);
+                        } else {
+                            rows[r_long][pos].1 = nv;
+                        }
+                    }
+                }
+                if lc[r_long].is_finite() {
+                    lc[r_long] -= alpha * rhs_eq;
+                }
+                if uc[r_long].is_finite() {
+                    uc[r_long] -= alpha * rhs_eq;
+                }
+                total_cancels += cancels;
+            }
+        }
+    }
+    total_cancels
+}
+
+/// 14. Wave 18A-4 — Proper-Subset Support Row-Domination Pruning (Achterberg et al. 2020 §3.4):
+///     For alive sparse one-sided nonnegative rows (`2 <= len <= 10`, `lx[j] >= 0`, `a_j >= 0`):
+///     - `<=` case: if `supp(r_sub) ⊂ supp(r_sup)`, `a_sup[j] >= a_sub[j]` on `supp(r_sub)`, and
+///       `uc[r_sup] <= uc[r_sub]`, then `r_sup` strictly dominates `r_sub` (`row_alive[r_sub] = false`)!
+///     - `>=` case: if `supp(r_sub) ⊂ supp(r_sup)`, `a_sub[j] <= a_sup[j]` on `supp(r_sub)`, and
+///       `lc[r_sub] >= lc[r_sup]`, then `r_sub` strictly dominates `r_sup` (`row_alive[r_sup] = false`)!
+pub(super) fn prune_subset_dominated_rows(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &[f64],
+    uc: &[f64],
+    row_alive: &mut [bool],
+    lx: &[f64],
+) -> usize {
+    let m = rows.len();
+    let n = lx.len();
+    if n == 0 || !(16..=80_000).contains(&m) {
+        return 0;
+    }
+    let mut is_pos_le = vec![false; m];
+    let mut is_pos_ge = vec![false; m];
+    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+
+    for i in 0..m {
+        if !row_alive[i] || !(2..=10).contains(&rows[i].len()) {
+            continue;
+        }
+        let le = !lc[i].is_finite() && uc[i].is_finite();
+        let ge = lc[i].is_finite() && !uc[i].is_finite();
+        if !le && !ge {
+            continue;
+        }
+        if !rows[i]
+            .iter()
+            .all(|&(j, a)| lx[j].is_finite() && lx[j] >= -1e-12 && a >= -1e-12)
+        {
+            continue;
+        }
+        if rows[i].windows(2).any(|w| w[0].0 > w[1].0) {
+            rows[i].sort_unstable_by_key(|&(j, _)| j);
+        }
+        if le {
+            is_pos_le[i] = true;
+        } else {
+            is_pos_ge[i] = true;
+        }
+        for &(j, _) in &rows[i] {
+            if col_rows[j].len() < 32 {
+                col_rows[j].push(i);
+            }
+        }
+    }
+
+    let mut pruned = 0usize;
+    let mut checks = 0usize;
+    for r_sub in 0..m {
+        if checks >= 20_000 || !row_alive[r_sub] || (!is_pos_le[r_sub] && !is_pos_ge[r_sub]) {
+            continue;
+        }
+        let le = is_pos_le[r_sub];
+        let Some(&(rare_c, _)) = rows[r_sub].iter().min_by_key(|&&(j, _)| col_rows[j].len()) else {
+            continue;
+        };
+        let sub_len = rows[r_sub].len();
+        for &r_sup in &col_rows[rare_c] {
+            if !row_alive[r_sub] {
+                break;
+            }
+            if r_sup == r_sub
+                || !row_alive[r_sup]
+                || rows[r_sup].len() <= sub_len
+                || (le && !is_pos_le[r_sup])
+                || (!le && !is_pos_ge[r_sup])
+            {
+                continue;
+            }
+            checks += 1;
+            if checks >= 20_000 {
+                break;
+            }
+            if le && uc[r_sup] > uc[r_sub] + 1e-9 * (1.0 + uc[r_sub].abs()) {
+                continue;
+            }
+            if !le && lc[r_sub] < lc[r_sup] - 1e-9 * (1.0 + lc[r_sup].abs()) {
+                continue;
+            }
+            // Two-pointer check on sorted column indices: verify `supp(r_sub) ⊂ supp(r_sup)` & coeff order!
+            let sup = &rows[r_sup];
+            let mut p_sup = 0usize;
+            let mut ok = true;
+            for &(c_sub, a_sub) in &rows[r_sub] {
+                while p_sup < sup.len() && sup[p_sup].0 < c_sub {
+                    p_sup += 1;
+                }
+                if p_sup >= sup.len() || sup[p_sup].0 != c_sub {
+                    ok = false;
+                    break;
+                }
+                let a_sup = sup[p_sup].1;
+                let tol = 1e-11 * a_sub.abs().max(a_sup.abs()).max(1.0);
+                if a_sup < a_sub - tol {
+                    ok = false;
+                    break;
+                }
+                p_sup += 1;
+            }
+            if ok {
+                if le {
+                    // Superset `<=` row strictly dominates subset `<=` row!
+                    row_alive[r_sub] = false;
+                } else {
+                    // Subset `>=` row strictly dominates superset `>=` row!
+                    row_alive[r_sup] = false;
+                }
+                pruned += 1;
+            }
+        }
+    }
+    pruned
+}
+
+/// 15. Wave 18A-5 — Exact General-Integer Parallel Column Folding (Achterberg et al. 2020 §3.5.2):
+///     Collapses identical-cost, identical-column integer twins `(x_keep, x_merged)` into a single
+///     aggregate integer variable `Y = x_keep + x_merged in [lx_k + lx_m, ux_k + ux_m]` via exact
+///     integer-preserving `PostRule::Split`, reducing `2^k` symmetric clone states down to `k + 1`!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fold_parallel_int_columns(
+    rows: &mut [Vec<(usize, f64)>],
+    row_alive: &[bool],
+    c: &[f64],
+    is_int: &[bool],
+    lx: &mut [f64],
+    ux: &mut [f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    col_merged_into: &mut [bool],
+    post_rules: &mut Vec<PostRule>,
+) -> usize {
+    let n = lx.len();
+    if !(2..=60_000).contains(&n) || rows.len() > 80_000 {
+        return 0;
+    }
+    let mut col_inc: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        for &(j, a) in row {
+            if !var_fixed[j]
+                && is_int[j]
+                && lx[j].is_finite()
+                && ux[j].is_finite()
+                && a.abs() > 1e-14
+            {
+                col_inc[j].push((i, a));
+            }
+        }
+    }
+    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+    for j in 0..n {
+        if var_fixed[j] || !is_int[j] || !lx[j].is_finite() || !ux[j].is_finite() {
+            continue;
+        }
+        let inc = &col_inc[j];
+        if inc.is_empty() || inc.len() > 32 {
+            continue;
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (inc.len() as u64);
+        let cq = (c[j] * 1e6).round() as i64;
+        h = h.wrapping_mul(0x0100_0000_01b3) ^ (cq as u64);
+        for &(r, a) in inc {
+            let aq = (a * 1e6).round() as i64;
+            h = h.wrapping_mul(0x0100_0000_01b3) ^ (r as u64);
+            h = h.wrapping_mul(0x0100_0000_01b3) ^ (aq as u64);
+        }
+        buckets.entry(h).or_default().push(j);
+    }
+    let mut folded = 0usize;
+    for grp in buckets.into_values() {
+        if grp.len() < 2 {
+            continue;
+        }
+        for idx_m in 1..grp.len() {
+            let jm = grp[idx_m];
+            if var_fixed[jm] {
+                continue;
+            }
+            for &jk in &grp[..idx_m] {
+                if var_fixed[jk] || (c[jk] - c[jm]).abs() > 1e-12 * c[jk].abs().max(1.0) {
+                    continue;
+                }
+                if col_inc[jk].len() != col_inc[jm].len() {
+                    continue;
+                }
+                let exact_eq =
+                    col_inc[jk]
+                        .iter()
+                        .zip(col_inc[jm].iter())
+                        .all(|(&(rk, ak), &(rm, am))| {
+                            rk == rm && (ak - am).abs() <= 1e-12 * ak.abs().max(1.0)
+                        });
+                if exact_eq {
+                    let keep_lo = lx[jk];
+                    let keep_hi = ux[jk];
+                    let merged_lo = lx[jm];
+                    let merged_hi = ux[jm];
+                    if (keep_hi + merged_hi) - (keep_lo + merged_lo) > 1e6 {
+                        continue;
+                    }
+                    // Strip `jm` from every alive row it touches and widen `jk` cleanly!
+                    for &(r, _) in &col_inc[jm] {
+                        if row_alive[r] {
+                            rows[r].retain(|&(jj, _)| jj != jm);
+                        }
+                    }
+                    lx[jk] = keep_lo + merged_lo;
+                    ux[jk] = keep_hi + merged_hi;
+                    var_fixed[jm] = true;
+                    fixed_val[jm] = 0.0;
+                    col_merged_into[jk] = true;
+                    post_rules.push(PostRule::Split {
+                        keep: jk,
+                        merged: jm,
+                        keep_lo,
+                        keep_hi,
+                        merged_lo,
+                        merged_hi,
+                    });
+                    folded += 1;
+                    break;
+                }
+            }
+        }
+    }
+    folded
+}
