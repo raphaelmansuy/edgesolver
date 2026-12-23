@@ -722,6 +722,7 @@ impl SparseBasis {
     /// Precondition: `work` and `out` are ALL ZERO on entry; `work` is restored to ALL ZERO on exit,
     /// and `nz_out` lists every nonzero index in `out` (caller clears `out[i] = 0.0` for `&i in nz_out`).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn btran_unit(
         &self,
         leave_r: usize,
@@ -732,19 +733,52 @@ impl SparseBasis {
         vis_gen: &mut u32,
         dfs_stk: &mut Vec<(usize, usize)>,
         order: &mut Vec<usize>,
+        seeds_buf: &mut Vec<usize>,
     ) {
         let m = self.m;
         nz_out.clear();
         if m <= 160 {
-            let mut e_r = vec![0.0; m];
-            e_r[leave_r] = 1.0;
-            self.btran(&e_r, work, out);
-            work[..m].fill(0.0);
-            for (i, slot) in out.iter_mut().enumerate().take(m) {
-                if slot.abs() > 1e-14 {
+            // Zero-allocation in-place unit BTRAN directly from `out` (eliminates per-pivot Vec alloc!).
+            out[leave_r] = 1.0;
+            for eta in self.etas.iter().rev() {
+                let mut acc = 0.0;
+                for &(r, v) in &eta.entries {
+                    acc += v * out[r];
+                }
+                out[eta.piv_row] = (out[eta.piv_row] - acc) / eta.piv_val;
+            }
+            for &k in &self.u_order {
+                let pc = self.p_col[k];
+                let val = out[pc] / self.u_diag[k];
+                work[self.p_row[k]] = val;
+                if val != 0.0 {
+                    for &(j, u_kj) in &self.u_rows[k] {
+                        out[j] -= u_kj * val;
+                    }
+                }
+                out[pc] = 0.0;
+            }
+            for re in self.row_etas.iter().rev() {
+                let val = work[re.target_row];
+                if val != 0.0 {
+                    for &(src_r, mult) in &re.entries {
+                        work[src_r] -= mult * val;
+                    }
+                }
+            }
+            for k in (0..m).rev() {
+                let mut acc = work[self.p_row[k]];
+                for &(i, l_ik) in &self.l_cols[k] {
+                    acc -= l_ik * work[i];
+                }
+                work[self.p_row[k]] = acc;
+            }
+            for i in 0..m {
+                let v = work[i];
+                work[i] = 0.0;
+                if v.abs() > 1e-14 {
+                    out[i] = v;
                     nz_out.push(i);
-                } else {
-                    *slot = 0.0;
                 }
             }
             return;
@@ -786,9 +820,10 @@ impl SparseBasis {
             *vis_gen = 1;
         }
         let g2 = *vis_gen;
-        let seeds_u: Vec<usize> = order.iter().map(|&c| self.inv_p_col[c]).collect();
+        seeds_buf.clear();
+        seeds_buf.extend(order.iter().map(|&c| self.inv_p_col[c]));
         order.clear();
-        for start_k in seeds_u {
+        for &start_k in seeds_buf.iter() {
             if vis[start_k] == g2 {
                 continue;
             }
@@ -1377,6 +1412,7 @@ pub fn solve_sparse_dual_simplex_cached(
     let mut btran_gen = 0u32;
     let mut btran_stk: Vec<(usize, usize)> = Vec::with_capacity(64);
     let mut btran_ord: Vec<usize> = Vec::with_capacity(128);
+    let mut btran_seeds: Vec<usize> = Vec::with_capacity(32);
     let mut rho_pairs: Vec<(usize, f64)> = Vec::with_capacity(128);
     let mut enter_pairs: Vec<(usize, f64)> = Vec::with_capacity(128);
     let mut nz_piv: Vec<usize> = Vec::with_capacity(128);
@@ -1497,6 +1533,7 @@ pub fn solve_sparse_dual_simplex_cached(
                         &mut btran_gen,
                         &mut btran_stk,
                         &mut btran_ord,
+                        &mut btran_seeds,
                     );
                     let mut n2 = 0.0f64;
                     let mut cur_p: Vec<(usize, f64)> = Vec::with_capacity(nz_rho.len());
@@ -1638,6 +1675,7 @@ pub fn solve_sparse_dual_simplex_cached(
                 &mut btran_gen,
                 &mut btran_stk,
                 &mut btran_ord,
+                &mut btran_seeds,
             );
         }
 

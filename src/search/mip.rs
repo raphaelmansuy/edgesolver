@@ -55,9 +55,10 @@ use super::{
     clauses::WatchedClauseDb,
     crossover,
     cuts::{
-        filter_cuts, separate_aggregated_cmir_cuts, separate_clique_cuts, separate_cmir_cuts,
-        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
-        separate_network_cutset_cuts, separate_odd_hole_cuts, separate_rlt1_cuts,
+        filter_cuts, separate_aggregated_cmir_cuts, separate_aggregated_cmir_cuts_with_implied,
+        separate_clique_cuts, separate_cmir_cuts, separate_disaggregated_vub_cuts,
+        separate_flow_cover_cuts, separate_lot_sizing_ls_cuts, separate_network_cutset_cuts,
+        separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
         separate_zero_half_cuts,
     },
     ipm::solve_ipm,
@@ -3518,18 +3519,39 @@ fn solve_tree(
             }
         } else if lp.num_cons <= 6_000
             && lp.row_val.len() <= 120_000
-            && let Some(mut sr) = solve_sparse_dual_simplex(
-                lp,
-                Some(&root_lx),
-                Some(&root_ux),
-                None,
-                80_000,
-                false,
-                deadline,
-            )
+            && let Some(mut sr) = {
+                // Wave 9C — Adaptive Tail-Guard Pure-LP Portfolio:
+                // Give Sparse Dual Simplex half the budget (capped at 450 ms on multi-second budgets)
+                // so degenerate simplex stalls immediately hand off to Sparse LDL^T IPM + Crossover!
+                let sim_dl = deadline.map(|d| {
+                    let now = Instant::now();
+                    let rem = d.saturating_duration_since(now);
+                    if rem > std::time::Duration::from_millis(600) {
+                        now + (rem / 2).min(std::time::Duration::from_millis(450))
+                    } else {
+                        d
+                    }
+                });
+                solve_sparse_dual_simplex(
+                    lp,
+                    Some(&root_lx),
+                    Some(&root_ux),
+                    None,
+                    80_000,
+                    false,
+                    sim_dl,
+                )
+            }
             && history.finished(&mut sr.sol)
         {
             sr.sol
+        } else if lp.num_cons <= 80_000
+            && lp.num_vars <= 200_000
+            && let Some(mut ipm_sol) =
+                solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
+            && history.finished(&mut ipm_sol)
+        {
+            ipm_sol
         } else if lp.num_cons <= 6_000
             && lp.row_val.len() <= 120_000
             && let Some(mut sr) = solve_sparse_primal_simplex(
@@ -3544,13 +3566,6 @@ fn solve_tree(
             && history.finished(&mut sr.sol)
         {
             sr.sol
-        } else if lp.num_cons <= 80_000
-            && lp.num_vars <= 200_000
-            && let Some(mut ipm_sol) =
-                solve_ipm(lp, Some(&root_lx), Some(&root_ux), 1e-7, 50, deadline)
-            && history.finished(&mut ipm_sol)
-        {
-            ipm_sol
         } else {
             history.fallback(lp.solve_rpdhg(
                 Some(&root_lx),
@@ -3748,7 +3763,33 @@ fn solve_tree(
         }
         let warm = wx.zip(wy);
         let sol = cur_lp.solve_rpdhg(Some(lx), Some(ux), warm, 1e-5, rpdhg_iters, dl);
-        (history.fallback(sol), None, vec![], None)
+        let sol = history.fallback(sol);
+        // Wave 9B — Active-Face First-Order (rPDHG / GPU HPR-LP) -> Certified Vertex Basis Crossover:
+        // When cold-start rPDHG converges cleanly on a medium LP, crash a vertex basis to unlock
+        // O(1)-pivot B&B warm starts and exact Sparse BTRAN GMI cuts!
+        if wb.is_none()
+            && wx.is_none()
+            && matches!(sol.status, LpStatus::Optimal)
+            && cur_lp.num_cons <= 6_000
+            && cur_lp.row_val.len() <= 120_000
+            && dl.is_none_or(|d| {
+                d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(80)
+            })
+        {
+            let cross_dl = dl.map(|d| {
+                let now = Instant::now();
+                now + (d.saturating_duration_since(now) / 4)
+                    .min(std::time::Duration::from_millis(120))
+            });
+            if let Some(mut cr) =
+                crossover::attempt(cur_lp, Some(lx), Some(ux), &sol, want_gmi, cross_dl)
+                && matches!(cr.sol.status, LpStatus::Optimal | LpStatus::Infeasible)
+            {
+                cr.sol = History::after(&sol).fallback(cr.sol);
+                return (cr.sol, cr.basis, cr.gmi_cuts, cr.farkas_y);
+            }
+        }
+        (sol, None, vec![], None)
     };
 
     // 1. Root LP relaxation (3-Tier LP + GMI cuts when eligible).
@@ -4063,12 +4104,19 @@ fn solve_tree(
             break;
         }
         let cut_start = trace.then(Instant::now);
+        let implied_bounds = original.map_or(&[][..], |(_, pre, _)| pre.implied_bounds.as_slice());
         let mut raw_cuts = std::mem::take(&mut gmi_pool);
+        raw_cuts.extend(separate_probed_vub_cuts(implied_bounds, &root_lp.x, 48));
         raw_cuts.extend(separate_network_cutset_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
         ));
-        raw_cuts.extend(separate_aggregated_cmir_cuts(
-            &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
+        raw_cuts.extend(separate_aggregated_cmir_cuts_with_implied(
+            &active_lp,
+            &root_lp.x,
+            &root_lx,
+            &root_ux,
+            implied_bounds,
+            48,
         ));
         raw_cuts.extend(separate_clique_cuts(cliques, &root_lp.x, 48));
         raw_cuts.extend(separate_odd_hole_cuts(cliques, &root_lp.x, 24));
@@ -4326,6 +4374,24 @@ fn solve_tree(
         })
         .collect();
     let (mut rv, mut ro) = eval_primal(lp, &rounded);
+    // Wave 9A — Wallace (2010) ZI-Round + Continuous Shifting (HiGHS `Z` + `I`, O(nnz) zero-LP!):
+    // Snaps fractional integers within exact feasible slacks & polishes continuous costs immediately!
+    if !is_restart && !is_closed(global_lb, ro, rv) && deadline.is_none_or(|d| Instant::now() < d) {
+        let zi_dl = deadline.map(|d| {
+            let now = Instant::now();
+            now + (d.saturating_duration_since(now) / 16).min(std::time::Duration::from_millis(60))
+        });
+        if let Some((zx, zv, zo)) =
+            super::heuristics::zi_round_and_shift(lp, &root_lx, &root_ux, &root_lp.x, zi_dl)
+            && zv <= 1e-7
+            && (rv > 1e-7 || zo < ro - 1e-9)
+        {
+            if trace {
+                eprintln!("mip zi-round incumbent={zo}");
+            }
+            (rounded, rv, ro) = (zx, 0.0, zo);
+        }
+    }
     if wide_binary && !is_restart && rv > 1e-7 {
         let now = Instant::now();
         let end = now + std::time::Duration::from_millis(150);

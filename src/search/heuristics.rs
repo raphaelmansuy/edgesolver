@@ -383,3 +383,267 @@ pub(crate) fn hpr_guided_dive_and_recourse(
     let (v, o) = eval_primal_public(orig_lp, &x_clean);
     (v <= 1e-7).then_some((x_clean, v, o))
 }
+
+/// Wave 9A — Wallace (2010) ZI-Round + Continuous Slack-Freeing Shifting (HiGHS `Z` + `I`):
+/// Strictly O(nnz) per pass, zero LP solves, scales cleanly up to `n = 250_000`!
+/// Starts from a continuous relaxation point `root_x`, maintains exact feasible row activities,
+/// iteratively snaps/shifts fractional integer variables inside exact feasible slack intervals,
+/// frees blocking slacks via continuous shifting, and polishes continuous costs at zero violation!
+pub(crate) fn zi_round_and_shift(
+    lp: &LinearProgram,
+    root_lx: &[f64],
+    root_ux: &[f64],
+    root_x: &[f64],
+    deadline: Option<Instant>,
+) -> Option<(Vec<f64>, f64, f64)> {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    if n == 0 || m == 0 || n > 250_000 || m > 400_000 || root_x.len() < n {
+        return None;
+    }
+
+    let mut x: Vec<f64> = (0..n)
+        .map(|j| root_x[j].clamp(root_lx[j], root_ux[j]))
+        .collect();
+    let mut act = vec![0.0f64; m];
+    lp.mul_a(&x, &mut act);
+
+    // Require starting continuous relaxation to be nearly primal-feasible (otherwise ZI slacks are invalid).
+    let mut max_row_viol = 0.0f64;
+    for (i, &ai) in act.iter().enumerate().take(m) {
+        if lp.lc[i].is_finite() && ai < lp.lc[i] {
+            max_row_viol = max_row_viol.max(lp.lc[i] - ai);
+        }
+        if lp.uc[i].is_finite() && ai > lp.uc[i] {
+            max_row_viol = max_row_viol.max(ai - lp.uc[i]);
+        }
+    }
+    if max_row_viol > 1e-4 {
+        return None;
+    }
+
+    // Helper: compute exact maximum feasible `(max_dn, max_up)` shift for variable `j` preserving ALL row bounds.
+    let feasible_shift_range = |j: usize, xj: f64, act: &[f64]| -> (f64, f64) {
+        let mut max_dn = if root_lx[j].is_finite() {
+            (xj - root_lx[j]).max(0.0)
+        } else {
+            1e9
+        };
+        let mut max_up = if root_ux[j].is_finite() {
+            (root_ux[j] - xj).max(0.0)
+        } else {
+            1e9
+        };
+        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+            let r = lp.row_idx[k];
+            let a = lp.col_val[k];
+            if a.abs() <= 1e-12 {
+                continue;
+            }
+            let s_lo = if lp.lc[r].is_finite() {
+                (act[r] - lp.lc[r]).max(0.0)
+            } else {
+                f64::INFINITY
+            };
+            let s_hi = if lp.uc[r].is_finite() {
+                (lp.uc[r] - act[r]).max(0.0)
+            } else {
+                f64::INFINITY
+            };
+            if a > 0.0 {
+                max_dn = max_dn.min(s_lo / a);
+                max_up = max_up.min(s_hi / a);
+            } else {
+                let na = -a;
+                max_dn = max_dn.min(s_hi / na);
+                max_up = max_up.min(s_lo / na);
+            }
+            if max_dn <= 1e-12 && max_up <= 1e-12 {
+                break;
+            }
+        }
+        (max_dn.max(0.0), max_up.max(0.0))
+    };
+
+    let apply_shift = |j: usize, dx: f64, x: &mut [f64], act: &mut [f64]| {
+        x[j] += dx;
+        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+            act[lp.row_idx[k]] += lp.col_val[k] * dx;
+        }
+    };
+
+    let mut frac_ints: Vec<(f64, usize)> = Vec::new();
+    let mut tight_rows: Vec<usize> = Vec::new();
+
+    for pass in 0..8usize {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
+        frac_ints.clear();
+        for (j, &xj) in x.iter().enumerate().take(n) {
+            if lp.is_int[j] {
+                let f = xj - xj.floor();
+                if f > 1e-6 && f < 1.0 - 1e-6 {
+                    frac_ints.push((f.min(1.0 - f), j));
+                }
+            }
+        }
+        if frac_ints.is_empty() {
+            break;
+        }
+        frac_ints.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut moved = false;
+        tight_rows.clear();
+        for &(_, j) in &frac_ints {
+            let xj = x[j];
+            let f = xj - xj.floor();
+            if f <= 1e-6 || f >= 1.0 - 1e-6 {
+                continue;
+            }
+            let (max_dn, max_up) = feasible_shift_range(j, xj, &act);
+            let can_dn = max_dn + 1e-9 >= f;
+            let can_up = max_up + 1e-9 >= 1.0 - f;
+            let dx = if can_dn && can_up {
+                if lp.c[j] > 1e-12 {
+                    -f
+                } else if lp.c[j] < -1e-12 {
+                    1.0 - f
+                } else if f <= 0.5 {
+                    -f
+                } else {
+                    1.0 - f
+                }
+            } else if can_dn {
+                -f
+            } else if can_up {
+                1.0 - f
+            } else {
+                let p_dn = if f > 1e-9 { max_dn / f } else { 0.0 };
+                let p_up = if 1.0 - f > 1e-9 {
+                    max_up / (1.0 - f)
+                } else {
+                    0.0
+                };
+                if p_dn >= p_up && max_dn > 1e-6 {
+                    -(0.5 * max_dn)
+                } else if max_up > 1e-6 {
+                    0.5 * max_up
+                } else {
+                    if tight_rows.len() < 128 {
+                        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                            let r = lp.row_idx[k];
+                            let s_lo = if lp.lc[r].is_finite() {
+                                (act[r] - lp.lc[r]).abs()
+                            } else {
+                                f64::INFINITY
+                            };
+                            let s_hi = if lp.uc[r].is_finite() {
+                                (lp.uc[r] - act[r]).abs()
+                            } else {
+                                f64::INFINITY
+                            };
+                            if s_lo.min(s_hi) <= 1e-5 {
+                                tight_rows.push(r);
+                            }
+                        }
+                    }
+                    0.0
+                }
+            };
+            if dx.abs() > 1e-12 {
+                apply_shift(j, dx, &mut x, &mut act);
+                moved = true;
+            }
+        }
+
+        // Step 2: Continuous Slack-Freeing Shifting (`I`) on tight rows blocking fractional integers!
+        if !tight_rows.is_empty() && pass < 6 {
+            tight_rows.sort_unstable();
+            tight_rows.dedup();
+            for &r in tight_rows.iter().take(64) {
+                let tight_lo = lp.lc[r].is_finite() && (act[r] - lp.lc[r]).abs() <= 1e-5;
+                let tight_hi = lp.uc[r].is_finite() && (lp.uc[r] - act[r]).abs() <= 1e-5;
+                if tight_lo && tight_hi {
+                    continue;
+                }
+                let want_inc_act = tight_lo;
+                for k in lp.row_ptr[r]..lp.row_ptr[r + 1] {
+                    let j = lp.col_idx[k];
+                    if lp.is_int[j] {
+                        continue;
+                    }
+                    let a = lp.row_val[k];
+                    if a.abs() <= 1e-12 {
+                        continue;
+                    }
+                    let (max_dn, max_up) = feasible_shift_range(j, x[j], &act);
+                    let want_up = (want_inc_act && a > 0.0) || (!want_inc_act && a < 0.0);
+                    let step = if want_up && max_up > 1e-6 {
+                        0.5 * max_up.min(1.0)
+                    } else if !want_up && max_dn > 1e-6 {
+                        -(0.5 * max_dn.min(1.0))
+                    } else {
+                        0.0
+                    };
+                    if step.abs() > 1e-12 {
+                        apply_shift(j, step, &mut x, &mut act);
+                        moved = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !moved {
+            break;
+        }
+    }
+
+    // Check if all integer variables snapped cleanly to integers!
+    let mut all_int = true;
+    for j in 0..n {
+        if lp.is_int[j] {
+            let rv = x[j].round().clamp(root_lx[j], root_ux[j]);
+            if (x[j] - rv).abs() > 1e-5 {
+                all_int = false;
+                break;
+            }
+            let dx = rv - x[j];
+            if dx.abs() > 1e-15 {
+                apply_shift(j, dx, &mut x, &mut act);
+            }
+        }
+    }
+    if !all_int {
+        return None;
+    }
+
+    // Step 3: Exact Cost-Improving Continuous Polish (zero violation, 2 passes)!
+    for _ in 0..2 {
+        let mut improved = false;
+        for j in 0..n {
+            if lp.is_int[j] || lp.c[j].abs() <= 1e-12 {
+                continue;
+            }
+            let (max_dn, max_up) = feasible_shift_range(j, x[j], &act);
+            let dx = if lp.c[j] > 0.0 && max_dn > 1e-9 {
+                -max_dn
+            } else if lp.c[j] < 0.0 && max_up > 1e-9 {
+                max_up
+            } else {
+                0.0
+            };
+            if dx.abs() > 1e-12 {
+                apply_shift(j, dx, &mut x, &mut act);
+                improved = true;
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+
+    let (v, o) = eval_primal_public(lp, &x);
+    (v <= 1e-7).then_some((x, v, o))
+}

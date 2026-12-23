@@ -1,7 +1,9 @@
-//! Numerical MILP certificate candidates, checked rational VIPR export and SAT RUP verification.
+//! Numerical MILP certificate candidates, checked rational VIPR export, Proof Witness Tapes, and SAT RUP verification.
+pub mod tape;
 #[cfg(feature = "vipr")]
 mod vipr;
 use crate::search::lp::LinearProgram;
+pub use tape::{ProofStep, ProofTape};
 
 /// A single certified leaf proof inside a VIPR-style MILP Branch-and-Bound tree!
 #[derive(Clone, Debug)]

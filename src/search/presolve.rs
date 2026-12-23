@@ -14,6 +14,7 @@ mod gates;
 mod probing;
 mod strengthen;
 use super::lp::{LinearProgram, LinearRow};
+pub use probing::ImpliedBound;
 
 #[derive(Clone, Debug)]
 pub struct Equilibration {
@@ -241,6 +242,9 @@ pub struct PresolvedMip {
     /// 100% mathematically verified symmetry-breaking inequalities (`y_0 >= y_1 >= ...`)
     /// discovered via 1-WL color refinement + exact automorphism verification!
     pub sym_cuts: Vec<LinearRow>,
+    /// Exact binary-conditioned implied variable bounds (`x_k <= u0 + (u1-u0) y` / `>= l0 + (l1-l0) y`)
+    /// discovered during Wave 8 sparse-worklist binary probing (in REDUCED variable indices)!
+    pub implied_bounds: Vec<ImpliedBound>,
     pub rows_removed: usize,
     pub vars_fixed: usize,
     pub bigm_tightened: usize,
@@ -352,6 +356,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     let mut deg1_active = true;
     let mut probed_done = false;
     let mut probed_conflicts: Vec<(usize, usize)> = Vec::new();
+    let mut probed_implied: Vec<ImpliedBound> = Vec::new();
     for pass in 0..10 {
         let mut changed = false;
 
@@ -696,6 +701,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             ) {
                 Ok(out) => {
                     probed_conflicts = out.conflicts;
+                    probed_implied = out.implied_bounds;
                     if out.fixed_vars > 0 || out.tightened_bounds > 0 {
                         changed = true;
                         deg1_active = true;
@@ -716,6 +722,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     //    Gated on ALIVE dimensions so huge models that collapsed in Passes 0..15 unlock Step 4!
     let alive_vars = var_fixed.iter().filter(|&&f| !f).count();
     let alive_rows = row_alive.iter().filter(|&&a| a).count();
+    let mut col_merged_into = vec![false; n];
     if alive_vars <= 80_000 && alive_rows <= 80_000 && lp.is_int.iter().any(|&b| b) {
         // 4a. Presolve 2.0 Iterative Exact Integer & Continuous Doubleton Equality Elimination
         //     + Dual-Forced Equality Conversion (crushes equality chains like `neos-3083819-nubu` 10×!)
@@ -946,7 +953,8 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                         continue;
                     }
                     let deg_e = col_rows[elim].iter().filter(|&&r| row_alive[r]).count();
-                    if deg_e > 3 {
+                    let est_fill = deg_e.saturating_sub(1) * rows[i].len().saturating_sub(2);
+                    if deg_e > 4 || est_fill > 8 {
                         continue;
                     }
                     let off_raw = b / a_e;
@@ -1237,6 +1245,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                 continue;
             }
             let keep = grp[0];
+            col_merged_into[keep] = true;
             for &m_var in &grp[1..] {
                 post_rules.push(PostRule::Split {
                     keep,
@@ -1757,6 +1766,27 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
     };
     sym_cuts.extend(probe_cuts);
 
+    let mut implied_bounds: Vec<ImpliedBound> = Vec::new();
+    for ib in &probed_implied {
+        if col_merged_into[ib.var] || col_merged_into[ib.bin_var] {
+            continue;
+        }
+        if let (Some(nv), Some(nb)) = (orig_to_new[ib.var], orig_to_new[ib.bin_var])
+            && nv != nb
+            && reduced_lp.is_int[nb]
+            && reduced_lp.lx[nb] >= -1e-9
+            && reduced_lp.ux[nb] <= 1.0 + 1e-9
+        {
+            implied_bounds.push(ImpliedBound {
+                var: nv,
+                bin_var: nb,
+                is_upper: ib.is_upper,
+                val0: ib.val0,
+                val1: ib.val1,
+            });
+        }
+    }
+
     PresolveOutcome::Reduced(Box::new(PresolvedMip {
         lp: reduced_lp,
         orig_n: n,
@@ -1766,6 +1796,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         post_rules,
         cliques,
         sym_cuts,
+        implied_bounds,
         rows_removed: m - m_red,
         vars_fixed: n - n_red,
         bigm_tightened,

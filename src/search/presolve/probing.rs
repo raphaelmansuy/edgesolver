@@ -9,10 +9,24 @@
 
 use std::collections::{HashMap, VecDeque};
 
+/// Exact binary-conditioned implied variable bound discovered during sparse-worklist probing
+/// (Savelsbergh 1994; Achterberg et al. 2020 §4.2):
+/// - If `is_upper == true`:  `x[var] <= val0 + (val1 - val0) * y[bin_var]` for all `y in {0, 1}`
+/// - If `is_upper == false`: `x[var] >= val0 + (val1 - val0) * y[bin_var]` for all `y in {0, 1}`
+#[derive(Clone, Copy, Debug)]
+pub struct ImpliedBound {
+    pub var: usize,
+    pub bin_var: usize,
+    pub is_upper: bool,
+    pub val0: f64,
+    pub val1: f64,
+}
+
 pub(super) struct ProbingOutcome {
     pub fixed_vars: usize,
     pub tightened_bounds: usize,
     pub conflicts: Vec<(usize, usize)>,
+    pub implied_bounds: Vec<ImpliedBound>,
 }
 
 /// Run sparse worklist FBBT starting from a single tentative bound change `var in [new_lo, new_hi]`.
@@ -230,6 +244,7 @@ pub(super) fn probe_binaries(
             fixed_vars: 0,
             tightened_bounds: 0,
             conflicts: Vec::new(),
+            implied_bounds: Vec::new(),
         });
     }
 
@@ -270,6 +285,7 @@ pub(super) fn probe_binaries(
             fixed_vars: 0,
             tightened_bounds: 0,
             conflicts: Vec::new(),
+            implied_bounds: Vec::new(),
         });
     }
     cands.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -277,9 +293,10 @@ pub(super) fn probe_binaries(
     let mut fixed_vars = 0usize;
     let mut tightened_bounds = 0usize;
     let mut conflicts: Vec<(usize, usize)> = Vec::new();
+    let mut implied_bounds: Vec<ImpliedBound> = Vec::new();
     let mut row_visits = 0usize;
-    const MAX_PROBES: usize = 96;
-    const MAX_ROW_VISITS: usize = 36_000;
+    const MAX_PROBES: usize = 64;
+    const MAX_ROW_VISITS: usize = 20_000;
 
     for &(_, y) in cands.iter().take(MAX_PROBES) {
         if row_visits >= MAX_ROW_VISITS {
@@ -368,6 +385,53 @@ pub(super) fn probe_binaries(
                         }
                     }
                 }
+                // Wave 8A — Exact Probing-Derived Implied Variable Upper/Lower Bounds (Achterberg et al. 2020 §4.2):
+                // If probing `y = 0` (or `y = 1`) strictly tightens a finite-bounded variable `k`,
+                // record exact linear VUB `x_k <= u0 + (u1 - u0) * y` or VLB `x_k >= l0 + (l1 - l0) * y`!
+                if implied_bounds.len() < 4_096 {
+                    let mut touched_k: Vec<usize> = m0.keys().copied().collect();
+                    for &k in m1.keys() {
+                        if !m0.contains_key(&k) {
+                            touched_k.push(k);
+                        }
+                    }
+                    touched_k.sort_unstable();
+                    for k in touched_k {
+                        if k == y || var_fixed[k] || implied_bounds.len() >= 4_096 {
+                            continue;
+                        }
+                        let (l0, u0) = m0.get(&k).copied().unwrap_or((lx[k], ux[k]));
+                        let (l1, u1) = m1.get(&k).copied().unwrap_or((lx[k], ux[k]));
+                        let span = (ux[k] - lx[k]).abs().max(1.0);
+                        if u0.is_finite()
+                            && u1.is_finite()
+                            && (u0 - u1).abs() > 1e-4 * span
+                            && (u0 < ux[k] - 1e-5 * span || u1 < ux[k] - 1e-5 * span)
+                        {
+                            implied_bounds.push(ImpliedBound {
+                                var: k,
+                                bin_var: y,
+                                is_upper: true,
+                                val0: u0,
+                                val1: u1,
+                            });
+                        }
+                        if l0.is_finite()
+                            && l1.is_finite()
+                            && (l0 - l1).abs() > 1e-4 * span
+                            && (l0 > lx[k] + 1e-5 * span || l1 > lx[k] + 1e-5 * span)
+                            && implied_bounds.len() < 4_096
+                        {
+                            implied_bounds.push(ImpliedBound {
+                                var: k,
+                                bin_var: y,
+                                is_upper: false,
+                                val0: l0,
+                                val1: l1,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -376,5 +440,6 @@ pub(super) fn probe_binaries(
         fixed_vars,
         tightened_bounds,
         conflicts,
+        implied_bounds,
     })
 }

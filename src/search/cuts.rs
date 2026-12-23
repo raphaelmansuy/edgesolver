@@ -6,7 +6,70 @@
 //!
 //! Every cut is mathematically sound for all feasible integer points and padded
 //! with a conservative IEEE-754 safety tolerance so no valid incumbent is ever cut off.
-use super::lp::{LinearProgram, LinearRow};
+use super::{
+    lp::{LinearProgram, LinearRow},
+    presolve::ImpliedBound,
+};
+
+/// Wave 8A — Separate exact probing-derived Implied Variable Upper/Lower Bound cuts
+/// (Savelsbergh 1994; Achterberg et al. 2020 §4.2):
+/// - Upper: `x_k - (u1 - u0) * y <= u0`
+/// - Lower: `x_k - (l1 - l0) * y >= l0`
+///
+/// Lazy separation adds ONLY cuts violated at `x_star` (zero matrix bloat in presolve!).
+pub fn separate_probed_vub_cuts(
+    implied: &[ImpliedBound],
+    x_star: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    if implied.is_empty() || max_cuts == 0 {
+        return Vec::new();
+    }
+    let mut scored: Vec<(f64, LinearRow)> = Vec::new();
+    for ib in implied {
+        if ib.var >= x_star.len() || ib.bin_var >= x_star.len() {
+            continue;
+        }
+        let xk = x_star[ib.var];
+        let y = x_star[ib.bin_var];
+        let slope = ib.val1 - ib.val0;
+        if !slope.is_finite() || slope.abs() < 1e-9 || slope.abs() > 1e7 {
+            continue;
+        }
+        let rhs_at_x = ib.val0 + slope * y;
+        if ib.is_upper {
+            let viol = xk - rhs_at_x;
+            let norm = (1.0 + slope * slope).sqrt();
+            if viol > 1e-4 * (1.0 + ib.val0.abs().max(ib.val1.abs())) && viol / norm > 1e-4 {
+                let pad = 1e-7 * (1.0 + ib.val0.abs().max(ib.val1.abs()));
+                scored.push((
+                    viol / norm,
+                    (
+                        vec![(ib.var, 1.0), (ib.bin_var, -slope)],
+                        f64::NEG_INFINITY,
+                        ib.val0 + pad,
+                    ),
+                ));
+            }
+        } else {
+            let viol = rhs_at_x - xk;
+            let norm = (1.0 + slope * slope).sqrt();
+            if viol > 1e-4 * (1.0 + ib.val0.abs().max(ib.val1.abs())) && viol / norm > 1e-4 {
+                let pad = 1e-7 * (1.0 + ib.val0.abs().max(ib.val1.abs()));
+                scored.push((
+                    viol / norm,
+                    (
+                        vec![(ib.var, 1.0), (ib.bin_var, -slope)],
+                        ib.val0 - pad,
+                        f64::INFINITY,
+                    ),
+                ));
+            }
+        }
+    }
+    scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().take(max_cuts).map(|(_, r)| r).collect()
+}
 
 /// Separate Complemented Mixed-Integer Rounding (c-MIR) cuts from linear rows.
 /// Works identically regardless of whether the LP relaxation came from Dense Simplex,
@@ -1177,6 +1240,17 @@ pub fn separate_aggregated_cmir_cuts(
     ux: &[f64],
     max_cuts: usize,
 ) -> Vec<LinearRow> {
+    separate_aggregated_cmir_cuts_with_implied(lp, x_star, lx, ux, &[], max_cuts)
+}
+
+pub fn separate_aggregated_cmir_cuts_with_implied(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    implied: &[ImpliedBound],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
     let n = lp.num_vars;
     let m = lp.num_cons;
     if n == 0 || m == 0 || n > 30_000 || m > 30_000 {
@@ -1246,6 +1320,29 @@ pub fn separate_aggregated_cmir_cuts(
                 if best_vlb[cont_j].is_none_or(|prev| slack < prev.3 - 1e-9) {
                     best_vlb[cont_j] = Some((int_j, slope, l0, slack));
                 }
+            }
+        }
+    }
+
+    // Wave 8A: Inject probing-derived implied VUBs/VLBs directly into `best_vub`/`best_vlb`
+    // so multi-row Marchand–Wolsey c-MIR aggregations can substitute multi-hop implied bounds!
+    for ib in implied {
+        if ib.var >= n || ib.bin_var >= n || lp.is_int[ib.var] {
+            continue;
+        }
+        let slope = ib.val1 - ib.val0;
+        if !slope.is_finite() || slope.abs() < 1e-12 || slope.abs() > 1e7 {
+            continue;
+        }
+        if ib.is_upper {
+            let slack = (ib.val0 + slope * x_star[ib.bin_var] - x_star[ib.var]).max(0.0);
+            if best_vub[ib.var].is_none_or(|prev| slack < prev.3 - 1e-9) {
+                best_vub[ib.var] = Some((ib.bin_var, slope, ib.val0, slack));
+            }
+        } else {
+            let slack = (x_star[ib.var] - (ib.val0 + slope * x_star[ib.bin_var])).max(0.0);
+            if best_vlb[ib.var].is_none_or(|prev| slack < prev.3 - 1e-9) {
+                best_vlb[ib.var] = Some((ib.bin_var, slope, ib.val0, slack));
             }
         }
     }
