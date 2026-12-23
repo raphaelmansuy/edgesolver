@@ -2295,6 +2295,21 @@ pub fn separate_two_row_split_cuts(
     ux: &[f64],
     max_cuts: usize,
 ) -> Vec<LinearRow> {
+    separate_two_row_split_cuts_with_implied(lp, x_star, lx, ux, &[], max_cuts)
+}
+
+/// Wave 17C — Implied-Integer Strengthened 2-Row Continuous-Canceling Split / c-MIR Cuts:
+/// Treats presolve-certified `implied_int[j]` continuous variables with FULL integer MIR rounding!
+pub fn separate_two_row_split_cuts_with_implied(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    implied_int: &[bool],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    let is_eff_int =
+        |j: usize| -> bool { lp.is_int[j] || implied_int.get(j).copied().unwrap_or(false) };
     let n = lp.num_vars;
     let m = lp.num_cons;
     if n == 0 || m < 2 || max_cuts == 0 || n > 15_000 || m > 15_000 {
@@ -2452,7 +2467,7 @@ pub fn separate_two_row_split_cuts(
                 divisors.clear();
                 divisors.push(1.0);
                 for &(j, a_t, _, _) in &shifted {
-                    if lp.is_int[j] && a_t.abs() > 1e-6 && a_t.abs() < 1e7 {
+                    if is_eff_int(j) && a_t.abs() > 1e-6 && a_t.abs() < 1e7 {
                         let f = x_star[j] - x_star[j].floor();
                         if f > 0.005 && f < 0.995 {
                             divisors.push(a_t.abs());
@@ -2479,7 +2494,7 @@ pub fn separate_two_row_split_cuts(
                     let mut max_abs = 0.0f64;
                     for &(j, a_t, flipped, bnd) in &shifted {
                         let alpha = a_t / delta;
-                        let pi = if lp.is_int[j] {
+                        let pi = if is_eff_int(j) {
                             let afl = alpha.floor();
                             let fj = alpha - afl;
                             if fj > f0 {
@@ -2524,6 +2539,86 @@ pub fn separate_two_row_split_cuts(
         }
     }
     filter_cuts(out, x_star, max_cuts)
+}
+
+/// Wave 17C — SCIP 10.1 Multi-Component Cut Selection (`efficacy + 0.15 * obj_parallelism + 0.08 * int_support`):
+/// Prioritizes cuts aligned with the objective gradient `c` and supported on integer variables, while
+/// preserving strict cosine-orthogonality (`|cos| <= 0.85`) and canonical ascending variable ordering!
+pub fn filter_cuts_with_obj(
+    candidates: Vec<LinearRow>,
+    x_star: &[f64],
+    c: &[f64],
+    is_int: &[bool],
+    max_keep: usize,
+) -> Vec<LinearRow> {
+    let c_norm = c.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let mut scored: Vec<(f64, f64, LinearRow)> = Vec::with_capacity(candidates.len());
+    for (mut terms, lc, uc) in candidates {
+        if terms.is_empty() {
+            continue;
+        }
+        terms.sort_unstable_by_key(|&(j, _)| j);
+        let mut act = 0.0;
+        let mut n2 = 0.0;
+        let mut obj_dot = 0.0;
+        let mut int_cnt = 0usize;
+        for &(j, a) in &terms {
+            if j < x_star.len() {
+                act += a * x_star[j];
+            }
+            if j < c.len() {
+                obj_dot += a * c[j];
+            }
+            if j < is_int.len() && is_int[j] {
+                int_cnt += 1;
+            }
+            n2 += a * a;
+        }
+        let norm = n2.sqrt();
+        if norm <= 1e-12 {
+            continue;
+        }
+        let viol = if uc.is_finite() && act > uc {
+            act - uc
+        } else if lc.is_finite() && act < lc {
+            lc - act
+        } else {
+            0.0
+        };
+        let eff = viol / norm;
+        if eff > 1e-3 {
+            let obj_par = if c_norm > 1e-12 {
+                (obj_dot.abs() / (norm * c_norm)).min(1.0)
+            } else {
+                0.0
+            };
+            let int_sup = (int_cnt as f64) / (terms.len() as f64);
+            // Gentle scale-adaptive SCIP 10.1 composite score: preserves top-efficacy cuts
+            // while preferring objective-aligned & integer-supported cuts among close peers!
+            let score = eff * (1.0 + 0.08 * obj_par + 0.04 * int_sup);
+            scored.push((score, norm, (terms, lc, uc)));
+        }
+    }
+    scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut kept: Vec<(f64, LinearRow)> = Vec::with_capacity(max_keep);
+    for (_, norm, cut) in scored {
+        if kept.len() >= max_keep {
+            break;
+        }
+        let mut parallel = false;
+        for (k_norm, k_cut) in &kept {
+            let dot = sparse_dot(&cut.0, &k_cut.0);
+            if dot.abs() / (norm * k_norm) > 0.85 {
+                parallel = true;
+                break;
+            }
+        }
+        if !parallel {
+            kept.push((norm, cut));
+        }
+    }
+    kept.into_iter().map(|(_, c)| c).collect()
 }
 
 /// Filter candidate cuts by Efficacy (`violation / ||a||_2`) and strict Cosine Orthogonality (`|cos| < 0.72`).

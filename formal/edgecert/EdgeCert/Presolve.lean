@@ -268,4 +268,39 @@ theorem probed_bigm_tighten_sound
     simp only [Int.mul_one] at hfeas ⊢
     omega
 
+/-- **Theorem 23 (`implication_cycle_equiv_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::collapse_binary_implication_sccs` (Wave 17A,
+    Savelsbergh 1994 / Tarjan SCC):
+    If binaries `x, y, z in {0, 1}` form a directed implication cycle `x <= y <= z <= x`, then
+    `x = y ∧ y = z` holds at EVERY feasible integer assignment! -/
+theorem implication_cycle_equiv_sound
+    (x y z : Int)
+    (h1 : x ≤ y) (h2 : y ≤ z) (h3 : z ≤ x) :
+    x = y ∧ y = z := by
+  omega
+
+/-- **Theorem 24 (`dominated_row_prune_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::prune_dominated_rows` (Wave 17B, Achterberg et al. 2020 §3.4):
+    For shifted nonnegative variables `z1 >= 0, z2 >= 0`, if `a1 >= b1`, `a2 >= b2`, and `u1 <= u2`,
+    then EVERY point satisfying `a1 * z1 + a2 * z2 <= u1` AUTOMATICALLY satisfies `b1 * z1 + b2 * z2 <= u2`! -/
+theorem dominated_row_prune_sound
+    (a1 a2 b1 b2 u1 u2 z1 z2 : Int)
+    (hz1 : 0 ≤ z1) (hz2 : 0 ≤ z2)
+    (h1 : b1 ≤ a1) (h2 : b2 ≤ a2) (hu : u1 ≤ u2)
+    (hrow1 : a1 * z1 + a2 * z2 ≤ u1) :
+    b1 * z1 + b2 * z2 ≤ u2 := by
+  have hm1 : b1 * z1 ≤ a1 * z1 := Int.mul_le_mul_of_nonneg_right h1 hz1
+  have hm2 : b2 * z2 ≤ a2 * z2 := Int.mul_le_mul_of_nonneg_right h2 hz2
+  omega
+
+/-- **Theorem 25 (`implied_integer_equality_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::detect_implied_integers` (Wave 17C, Savelsbergh 1994):
+    If an equality row `x_c + a * x_int = rhs` has integer `a, x_int, rhs`, then `x_c = rhs - a * x_int`
+    is uniquely determined as an exact integer at EVERY feasible integer assignment! -/
+theorem implied_integer_equality_sound
+    (x_c a x_int rhs : Int)
+    (heq : x_c + a * x_int = rhs) :
+    x_c = rhs - a * x_int := by
+  omega
+
 end EdgeCert

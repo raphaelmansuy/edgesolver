@@ -1251,9 +1251,18 @@ pub(super) fn substitute_monotone_binary_links(
                     }
                     let add_w = a_y * scale;
                     if let Some(pos) = rows[r].iter().position(|&(jj, _)| jj == w) {
-                        rows[r][pos].1 += add_w;
-                        if rows[r][pos].1.abs() <= 1e-14 {
+                        let prev = rows[r][pos].1;
+                        let nv = prev + add_w;
+                        if nv.abs() <= 1e-14 || nv.abs() <= 1e-7 * prev.abs().max(add_w.abs()) {
+                            if lc[r].is_finite() && nv > 0.0 {
+                                lc[r] -= nv;
+                            }
+                            if uc[r].is_finite() && nv < 0.0 {
+                                uc[r] -= nv;
+                            }
                             rows[r].remove(pos);
+                        } else {
+                            rows[r][pos].1 = nv;
                         }
                     } else if add_w.abs() > 1e-14 {
                         rows[r].push((w, add_w));
@@ -1393,9 +1402,18 @@ pub(super) fn substitute_binary_equalities(
                 }
                 let add_k = a_e * scale;
                 if let Some(pos) = rows[rr].iter().position(|&(jj, _)| jj == keep) {
-                    rows[rr][pos].1 += add_k;
-                    if rows[rr][pos].1.abs() <= 1e-14 {
+                    let prev = rows[rr][pos].1;
+                    let nv = prev + add_k;
+                    if nv.abs() <= 1e-14 || nv.abs() <= 1e-7 * prev.abs().max(add_k.abs()) {
+                        if lc[rr].is_finite() && nv > 0.0 {
+                            lc[rr] -= nv;
+                        }
+                        if uc[rr].is_finite() && nv < 0.0 {
+                            uc[rr] -= nv;
+                        }
                         rows[rr].remove(pos);
+                    } else {
+                        rows[rr][pos].1 = nv;
                     }
                 } else if add_k.abs() > 1e-14 {
                     rows[rr].push((keep, add_k));
@@ -1424,4 +1442,509 @@ pub(super) fn substitute_binary_equalities(
         elim_cnt += 1;
     }
     Ok(elim_cnt)
+}
+
+/// 9. Wave 17A — Exact 2-SAT Binary Implication Graph Tarjan SCC Collapsing (Savelsbergh 1994;
+///    Achterberg et al. 2020 §4.3 — Gurobi / SCIP 10.1 / HiGHS):
+///    Builds the exact directed 2-SAT implication graph over all alive 2-binary rows using an exact
+///    4-corner truth table `(0,0),(0,1),(1,0),(1,1)`. Runs iterative O(|V| + |E|) Tarjan SCC:
+///    - `scc[2j] == scc[2j+1]` => exact infeasibility (`Err(())`)!
+///    - Any binary with only one feasible value in a 2-binary row => immediate fixing!
+///    - Any SCC containing >= 2 distinct binary literals => exact equivalence cycle of arbitrary
+///      length `x_1 => x_2 => ... => x_L => x_1`, collapsed onto one representative via `PostRule::Subst`!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn collapse_binary_implication_sccs(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &mut [f64],
+    uc: &mut [f64],
+    row_alive: &mut [bool],
+    c: &mut [f64],
+    c0: &mut f64,
+    is_int: &[bool],
+    lx: &mut [f64],
+    ux: &mut [f64],
+    var_fixed: &mut [bool],
+    fixed_val: &mut [f64],
+    post_rules: &mut Vec<PostRule>,
+) -> Result<usize, ()> {
+    let n = lx.len();
+    if !(2..=120_000).contains(&n) {
+        return Ok(0);
+    }
+    // Map only binary variables appearing in 2-binary rows to compact IDs `0..k`.
+    let mut var_to_compact = vec![usize::MAX; n];
+    let mut compact_to_var: Vec<usize> = Vec::new();
+    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
+    let mut fixed_now = 0usize;
+
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] || row.len() != 2 {
+            continue;
+        }
+        let (j0, a0) = row[0];
+        let (j1, a1) = row[1];
+        if j0 == j1
+            || var_fixed[j0]
+            || var_fixed[j1]
+            || !is_int[j0]
+            || !is_int[j1]
+            || lx[j0] != 0.0
+            || ux[j0] != 1.0
+            || lx[j1] != 0.0
+            || ux[j1] != 1.0
+        {
+            continue;
+        }
+        let l = lc[i];
+        let u = uc[i];
+        let scale = 1.0
+            + a0.abs()
+            + a1.abs()
+            + if l.is_finite() { l.abs() } else { 0.0 }
+            + if u.is_finite() { u.abs() } else { 0.0 };
+        let tol = 1e-5 * scale;
+        let feas = |v0: usize, v1: usize| -> bool {
+            let val = a0 * (v0 as f64) + a1 * (v1 as f64);
+            (!l.is_finite() || val >= l - tol) && (!u.is_finite() || val <= u + tol)
+        };
+        let f00 = feas(0, 0);
+        let f01 = feas(0, 1);
+        let f10 = feas(1, 0);
+        let f11 = feas(1, 1);
+        let cnt = usize::from(f00) + usize::from(f01) + usize::from(f10) + usize::from(f11);
+        if cnt == 0 {
+            return Err(());
+        }
+        if cnt == 4 {
+            continue;
+        }
+        // Check if either variable is already forced by this single row!
+        if !f00 && !f01 {
+            lx[j0] = 1.0;
+            fixed_now += 1;
+            continue;
+        }
+        if !f10 && !f11 {
+            ux[j0] = 0.0;
+            fixed_now += 1;
+            continue;
+        }
+        if !f00 && !f10 {
+            lx[j1] = 1.0;
+            fixed_now += 1;
+            continue;
+        }
+        if !f01 && !f11 {
+            ux[j1] = 0.0;
+            fixed_now += 1;
+            continue;
+        }
+        // Register compact IDs and add exact contrapositive 2-SAT implication edges!
+        let c0_id = if var_to_compact[j0] == usize::MAX {
+            let id = compact_to_var.len();
+            var_to_compact[j0] = id;
+            compact_to_var.push(j0);
+            id
+        } else {
+            var_to_compact[j0]
+        };
+        let c1_id = if var_to_compact[j1] == usize::MAX {
+            let id = compact_to_var.len();
+            var_to_compact[j1] = id;
+            compact_to_var.push(j1);
+            id
+        } else {
+            var_to_compact[j1]
+        };
+        // Literal encoding: `lit(id, 1) = 2*id`, `lit(id, 0) = 2*id + 1`.
+        let lit = |id: usize, val: usize| -> usize { 2 * id + (1 - val) };
+        for (v0, v1, ok) in [(0, 0, f00), (0, 1, f01), (1, 0, f10), (1, 1, f11)] {
+            if !ok {
+                raw_edges.push((lit(c0_id, v0), lit(c1_id, 1 - v1)));
+                raw_edges.push((lit(c1_id, v1), lit(c0_id, 1 - v0)));
+            }
+        }
+    }
+
+    let k_vars = compact_to_var.len();
+    if k_vars < 2 || raw_edges.is_empty() {
+        return Ok(fixed_now);
+    }
+    let num_lits = 2 * k_vars;
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); num_lits];
+    for (u, v) in raw_edges {
+        adj[u].push(v);
+    }
+    for nbrs in &mut adj {
+        nbrs.sort_unstable();
+        nbrs.dedup();
+    }
+
+    // Iterative Tarjan SCC over `0..num_lits` (zero recursion stack overflow risk!).
+    let mut disc = vec![usize::MAX; num_lits];
+    let mut low = vec![0usize; num_lits];
+    let mut on_stack = vec![false; num_lits];
+    let mut tarjan_stk: Vec<usize> = Vec::with_capacity(num_lits);
+    let mut scc_id = vec![usize::MAX; num_lits];
+    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut timer = 0usize;
+    let mut dfs: Vec<(usize, usize)> = Vec::with_capacity(num_lits);
+
+    for start in 0..num_lits {
+        if disc[start] != usize::MAX {
+            continue;
+        }
+        disc[start] = timer;
+        low[start] = timer;
+        timer += 1;
+        tarjan_stk.push(start);
+        on_stack[start] = true;
+        dfs.push((start, 0));
+
+        while let Some((u, idx)) = dfs.pop() {
+            if idx < adj[u].len() {
+                dfs.push((u, idx + 1));
+                let w = adj[u][idx];
+                if disc[w] == usize::MAX {
+                    disc[w] = timer;
+                    low[w] = timer;
+                    timer += 1;
+                    tarjan_stk.push(w);
+                    on_stack[w] = true;
+                    dfs.push((w, 0));
+                } else if on_stack[w] && disc[w] < low[u] {
+                    low[u] = disc[w];
+                }
+            } else {
+                if low[u] == disc[u] {
+                    let cid = sccs.len();
+                    let mut comp = Vec::new();
+                    while let Some(w) = tarjan_stk.pop() {
+                        on_stack[w] = false;
+                        scc_id[w] = cid;
+                        comp.push(w);
+                        if w == u {
+                            break;
+                        }
+                    }
+                    sccs.push(comp);
+                }
+                if let Some(&(parent, _)) = dfs.last()
+                    && low[u] < low[parent]
+                {
+                    low[parent] = low[u];
+                }
+            }
+        }
+    }
+
+    // Infeasibility check: `x_j = 1` and `x_j = 0` in the same SCC!
+    for id in 0..k_vars {
+        if scc_id[2 * id] == scc_id[2 * id + 1] {
+            return Err(());
+        }
+    }
+
+    // Collect non-trivial equivalence pairs `(elim, keep, scale, offset)` from multi-literal SCCs!
+    let mut col_rows: Vec<Vec<usize>> = Vec::new();
+    let has_multi_scc = sccs.iter().any(|comp| comp.len() >= 2);
+    if !has_multi_scc {
+        return Ok(fixed_now);
+    }
+    col_rows.resize_with(n, Vec::new);
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        for &(j, a) in row {
+            if !var_fixed[j] && a.abs() > 1e-14 {
+                col_rows[j].push(i);
+            }
+        }
+    }
+
+    let mut is_keep = vec![false; n];
+    let mut is_elim = vec![false; n];
+    let mut total_changes = fixed_now;
+
+    for comp in &sccs {
+        if comp.len() < 2 {
+            continue;
+        }
+        // Pick canonical representative literal with highest column degree (lowest fill-in!).
+        let Some(&rep_lit) = comp.iter().max_by_key(|&&l| {
+            let v = compact_to_var[l / 2];
+            (col_rows[v].len(), std::cmp::Reverse(v))
+        }) else {
+            continue;
+        };
+        let keep = compact_to_var[rep_lit / 2];
+        if var_fixed[keep] || is_elim[keep] || lx[keep] != 0.0 || ux[keep] != 1.0 {
+            continue;
+        }
+        let rep_pol = rep_lit & 1; // 0 => x=1, 1 => x=0
+        for &l in comp {
+            let elim = compact_to_var[l / 2];
+            if elim == keep
+                || var_fixed[elim]
+                || is_elim[elim]
+                || is_keep[elim]
+                || lx[elim] != 0.0
+                || ux[elim] != 1.0
+                || col_rows[elim].len() > 64
+            {
+                continue;
+            }
+            let same_pol = (l & 1) == rep_pol;
+            let (scale, offset) = if same_pol { (1.0, 0.0) } else { (-1.0, 1.0) };
+            let ce = c[elim];
+            *c0 += ce * offset;
+            c[keep] += ce * scale;
+            c[elim] = 0.0;
+
+            for &rr in &col_rows[elim] {
+                if !row_alive[rr] {
+                    continue;
+                }
+                let mut a_e = 0.0;
+                rows[rr].retain(|&(jj, aa)| {
+                    if jj == elim {
+                        a_e += aa;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if a_e != 0.0 {
+                    if lc[rr].is_finite() {
+                        lc[rr] -= a_e * offset;
+                    }
+                    if uc[rr].is_finite() {
+                        uc[rr] -= a_e * offset;
+                    }
+                    let add_k = a_e * scale;
+                    if let Some(pos) = rows[rr].iter().position(|&(jj, _)| jj == keep) {
+                        let prev = rows[rr][pos].1;
+                        let nv = prev + add_k;
+                        if nv.abs() <= 1e-14 || nv.abs() <= 1e-7 * prev.abs().max(add_k.abs()) {
+                            // Conservatively absorb catastrophic cancellation residue over `x_keep in [0, 1]`.
+                            if lc[rr].is_finite() && nv > 0.0 {
+                                lc[rr] -= nv;
+                            }
+                            if uc[rr].is_finite() && nv < 0.0 {
+                                uc[rr] -= nv;
+                            }
+                            rows[rr].remove(pos);
+                        } else {
+                            rows[rr][pos].1 = nv;
+                        }
+                    } else if add_k.abs() > 1e-14 {
+                        rows[rr].push((keep, add_k));
+                    }
+                    if rows[rr].is_empty() {
+                        if (lc[rr].is_finite() && lc[rr] > 1e-6)
+                            || (uc[rr].is_finite() && uc[rr] < -1e-6)
+                        {
+                            return Err(());
+                        }
+                        row_alive[rr] = false;
+                    }
+                }
+            }
+            var_fixed[elim] = true;
+            fixed_val[elim] = 0.0;
+            is_elim[elim] = true;
+            is_keep[keep] = true;
+            post_rules.push(PostRule::Subst {
+                elim,
+                keep,
+                scale,
+                offset,
+            });
+            total_changes += 1;
+        }
+    }
+    Ok(total_changes)
+}
+
+/// 10. Wave 17B — Exact Shifted Same-Support Row-Domination Pruning (Achterberg et al. 2020 §3.4):
+///     Hashes sparse one-sided alive rows (`2 <= len <= 12`) with finite `lx[j]` by their exact
+///     sorted column-index tuple + sense (`<=` vs `>=`). Shifting to nonnegative `z_j = x_j - lx_j >= 0`:
+///     - For `<=`: `r1` dominates `r2` iff `a1[k] >= a2[k]` for all `k` AND `u1_shift <= u2_shift`!
+///     - For `>=`: `r1` dominates `r2` iff `a1[k] <= a2[k]` for all `k` AND `l1_shift >= l2_shift`!
+///
+///     Prunes redundant dominated tangent/envelope rows in O(nnz) (e.g. `ci-s4`, `gasprod1-3`).
+pub(super) fn prune_dominated_rows(
+    rows: &mut [Vec<(usize, f64)>],
+    lc: &[f64],
+    uc: &[f64],
+    row_alive: &mut [bool],
+    lx: &[f64],
+) -> usize {
+    let m = rows.len();
+    if !(16..=200_000).contains(&m) {
+        return 0;
+    }
+    let mut buckets: HashMap<u64, Vec<(usize, f64)>> = HashMap::new();
+    for i in 0..m {
+        if !row_alive[i] {
+            continue;
+        }
+        let len = rows[i].len();
+        if !(2..=12).contains(&len) {
+            continue;
+        }
+        let is_le = !lc[i].is_finite() && uc[i].is_finite();
+        let is_ge = lc[i].is_finite() && !uc[i].is_finite();
+        if !is_le && !is_ge {
+            continue;
+        }
+        if rows[i].windows(2).any(|w| w[0].0 > w[1].0) {
+            rows[i].sort_unstable_by_key(|&(j, _)| j);
+        }
+        let mut shift = 0.0;
+        let mut all_lo_fin = true;
+        let mut h: u64 = if is_le {
+            0xcbf2_9ce4_8422_2325
+        } else {
+            0x9e37_79b9_7f4a_7c15
+        } ^ (len as u64);
+        for &(j, a) in &rows[i] {
+            if !lx[j].is_finite() {
+                all_lo_fin = false;
+                break;
+            }
+            shift += a * lx[j];
+            h = h.wrapping_mul(0x0100_0000_01b3) ^ (j as u64);
+        }
+        if !all_lo_fin || !shift.is_finite() {
+            continue;
+        }
+        let rhs_shifted = if is_le { uc[i] - shift } else { lc[i] - shift };
+        let entry = buckets.entry(h).or_default();
+        if entry.len() < 32 {
+            entry.push((i, rhs_shifted));
+        }
+    }
+
+    let mut pruned = 0usize;
+    for grp in buckets.into_values() {
+        if grp.len() < 2 {
+            continue;
+        }
+        for idx2 in 0..grp.len() {
+            let (r2, rhs2) = grp[idx2];
+            if !row_alive[r2] {
+                continue;
+            }
+            let is_le = !lc[r2].is_finite() && uc[r2].is_finite();
+            for &(r1, rhs1) in &grp {
+                if r1 == r2 || !row_alive[r1] {
+                    continue;
+                }
+                let r1_le = !lc[r1].is_finite() && uc[r1].is_finite();
+                if r1_le != is_le || rows[r1].len() != rows[r2].len() {
+                    continue;
+                }
+                let rhs_ok = if is_le {
+                    rhs1 <= rhs2 + 1e-9 * (1.0 + rhs2.abs())
+                } else {
+                    rhs1 >= rhs2 - 1e-9 * (1.0 + rhs2.abs())
+                };
+                if !rhs_ok {
+                    continue;
+                }
+                let mut same_cols = true;
+                let mut dom = true;
+                let mut exact_tie = (rhs1 - rhs2).abs() <= 1e-9 * (1.0 + rhs2.abs());
+                for (&(c1, a1), &(c2, a2)) in rows[r1].iter().zip(rows[r2].iter()) {
+                    if c1 != c2 {
+                        same_cols = false;
+                        break;
+                    }
+                    let tol = 1e-11 * a1.abs().max(a2.abs()).max(1.0);
+                    if (a1 - a2).abs() > tol {
+                        exact_tie = false;
+                    }
+                    if is_le {
+                        if a1 < a2 - tol {
+                            dom = false;
+                            break;
+                        }
+                    } else if a1 > a2 + tol {
+                        dom = false;
+                        break;
+                    }
+                }
+                if same_cols && dom && (!exact_tie || r1 < r2) {
+                    row_alive[r2] = false;
+                    pruned += 1;
+                    break;
+                }
+            }
+        }
+    }
+    pruned
+}
+
+/// 11. Wave 17C — Exact Implied-Integer Detection (Savelsbergh 1994; Achterberg et al. 2020 §3.7):
+///     Marks continuous variables `x_c` guaranteed to take integer values at EVERY integer-feasible
+///     point because they appear with `|a_c| == 1` in an equality row whose remaining variables are
+///     all integer (or already implied-integer) with integer coefficients and integer RHS!
+///     Strengthens c-MIR & 2-row split cuts with full integer rounding WITHOUT extra branching vars.
+pub(super) fn detect_implied_integers(
+    rows: &[Vec<(usize, f64)>],
+    lc: &[f64],
+    uc: &[f64],
+    row_alive: &[bool],
+    is_int: &[bool],
+    var_fixed: &[bool],
+) -> Vec<bool> {
+    let n = is_int.len();
+    let mut implied = vec![false; n];
+    if n == 0 || rows.len() > 150_000 {
+        return implied;
+    }
+    let is_exact_int = |v: f64| -> bool { v.is_finite() && (v - v.round()).abs() <= 1e-9 };
+    for _pass in 0..3 {
+        let mut added = 0usize;
+        for (i, row) in rows.iter().enumerate() {
+            if !row_alive[i] || row.len() < 2 || row.len() > 128 {
+                continue;
+            }
+            if !lc[i].is_finite() || !uc[i].is_finite() || (uc[i] - lc[i]).abs() > 1e-9 {
+                continue;
+            }
+            let rhs = 0.5 * (lc[i] + uc[i]);
+            if !is_exact_int(rhs) {
+                continue;
+            }
+            let mut cont_cand: Option<usize> = None;
+            let mut ok = true;
+            for &(j, a) in row {
+                if var_fixed[j] {
+                    continue;
+                }
+                if is_int[j] || implied[j] {
+                    if !is_exact_int(a) {
+                        ok = false;
+                        break;
+                    }
+                } else if cont_cand.is_none() && (a.abs() - 1.0).abs() <= 1e-9 {
+                    cont_cand = Some(j);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && let Some(c_var) = cont_cand {
+                implied[c_var] = true;
+                added += 1;
+            }
+        }
+        if added == 0 {
+            break;
+        }
+    }
+    implied
 }

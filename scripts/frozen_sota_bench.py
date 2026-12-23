@@ -201,6 +201,11 @@ def main() -> int:
         help="Include 40 more clean distinct real MIPLIB models from tmp/68,78..85,audit67,review69,unseen (160 models total!)",
     )
     ap.add_argument(
+        "--ultra",
+        action="store_true",
+        help="Include 40 additional distinct real MIPLIB models across tmp/71,81..85,audit67,68,92 (200 models total!)",
+    )
+    ap.add_argument(
         "--only-panel",
         default=None,
         help="Optional single panel filter (e.g. specs94_heldout)",
@@ -291,7 +296,7 @@ def main() -> int:
                 )
             )
 
-        if args.mega:
+        if args.mega or args.ultra:
             mega_pool: list[Path] = []
             for folder in (
                 "tmp/unseen",
@@ -305,14 +310,24 @@ def main() -> int:
                 "tmp/83",
                 "tmp/85",
                 "tmp/audit67",
+                "tmp/71",
+                "tmp/92",
             ):
                 dpath = Path(folder)
                 if not dpath.is_dir():
                     continue
-                for p in sorted(dpath.glob("*.mps")):
+                for p in sorted(dpath.rglob("*.mps")):
                     if p.stem in seen_names or any(
                         tok in p.stem
-                        for tok in ("-bounded", "-columns", "-rows", "-joint", "slots-")
+                        for tok in (
+                            "-bounded",
+                            "-columns",
+                            "-rows",
+                            "-joint",
+                            "slots-",
+                            "support-deleted",
+                            "generated",
+                        )
                     ):
                         continue
                     seen_names.add(p.stem)
@@ -328,6 +343,18 @@ def main() -> int:
                         args.threads,
                     )
                 )
+            if args.ultra:
+                ultra_slice = mega_pool[40:80]
+                if ultra_slice and want(f"miplib_ultra_{len(ultra_slice)}"):
+                    report["panels"].append(
+                        eval_panel(
+                            f"miplib_ultra_{len(ultra_slice)}",
+                            binary,
+                            ultra_slice,
+                            bgt(2.0),
+                            args.threads,
+                        )
+                    )
 
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2))

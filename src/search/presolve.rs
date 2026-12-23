@@ -245,6 +245,9 @@ pub struct PresolvedMip {
     /// Exact binary-conditioned implied variable bounds (`x_k <= u0 + (u1-u0) y` / `>= l0 + (l1-l0) y`)
     /// discovered during Wave 8 sparse-worklist binary probing (in REDUCED variable indices)!
     pub implied_bounds: Vec<ImpliedBound>,
+    /// Wave 17C — Continuous variables mathematically guaranteed to take integer values at every
+    /// integer-feasible solution (Savelsbergh 1994), in REDUCED variable indices (`len == lp.num_vars`)!
+    pub implied_int: Vec<bool>,
     pub rows_removed: usize,
     pub vars_fixed: usize,
     pub bigm_tightened: usize,
@@ -413,36 +416,38 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
                 changed = true;
                 continue;
             }
-            // Singleton row elimination!
+            // Singleton row elimination (guarded against tiny catastrophic-cancellation divisors `|a| <= 1e-6`!):
             if rows[i].len() == 1 {
                 let (j, a) = rows[i][0];
-                let (new_lo, new_hi) = if a > 0.0 {
-                    (lc[i] / a, uc[i] / a)
-                } else {
-                    (uc[i] / a, lc[i] / a)
-                };
-                let lo_t = if lp.is_int[j] && new_lo.is_finite() {
-                    (new_lo - 1e-8).ceil()
-                } else {
-                    new_lo
-                };
-                let hi_t = if lp.is_int[j] && new_hi.is_finite() {
-                    (new_hi + 1e-8).floor()
-                } else {
-                    new_hi
-                };
-                if lo_t > lx[j] + 1e-9 {
-                    lx[j] = lo_t;
+                if a.abs() > 1e-6 {
+                    let (new_lo, new_hi) = if a > 0.0 {
+                        (lc[i] / a, uc[i] / a)
+                    } else {
+                        (uc[i] / a, lc[i] / a)
+                    };
+                    let lo_t = if lp.is_int[j] && new_lo.is_finite() {
+                        (new_lo - 1e-8).ceil()
+                    } else {
+                        new_lo
+                    };
+                    let hi_t = if lp.is_int[j] && new_hi.is_finite() {
+                        (new_hi + 1e-8).floor()
+                    } else {
+                        new_hi
+                    };
+                    if lo_t > lx[j] + 1e-9 {
+                        lx[j] = lo_t;
+                    }
+                    if hi_t < ux[j] - 1e-9 {
+                        ux[j] = hi_t;
+                    }
+                    if lx[j] > ux[j] + 1e-8 {
+                        return PresolveOutcome::Infeasible;
+                    }
+                    row_alive[i] = false;
+                    changed = true;
+                    continue;
                 }
-                if hi_t < ux[j] - 1e-9 {
-                    ux[j] = hi_t;
-                }
-                if lx[j] > ux[j] + 1e-8 {
-                    return PresolveOutcome::Infeasible;
-                }
-                row_alive[i] = false;
-                changed = true;
-                continue;
             }
 
             // Compute row min/max activity.
@@ -641,6 +646,33 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             );
             if dom_fixed > 0 {
                 changed = true;
+            }
+        }
+        // Wave 17A + 17B — Exact Shifted Row-Domination Pruning & 2-SAT Tarjan SCC Binary Equivalence Collapsing:
+        if pass == 0 && (16..=60_000).contains(&m) {
+            let pruned = strengthen::prune_dominated_rows(&mut rows, &lc, &uc, &mut row_alive, &lx);
+            if pruned > 0 {
+                changed = true;
+            }
+        }
+        if pass == 0 && lp.is_int.contains(&true) && n <= 60_000 {
+            match strengthen::collapse_binary_implication_sccs(
+                &mut rows,
+                &mut lc,
+                &mut uc,
+                &mut row_alive,
+                &mut c,
+                &mut c0,
+                &lp.is_int,
+                &mut lx,
+                &mut ux,
+                &mut var_fixed,
+                &mut fixed_val,
+                &mut post_rules,
+            ) {
+                Ok(scc_ch) if scc_ch > 0 => changed = true,
+                Ok(_) => {}
+                Err(()) => return PresolveOutcome::Infeasible,
             }
         }
 
@@ -1884,6 +1916,16 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         }
     }
 
+    let orig_implied_int = if lp.is_int.contains(&true) {
+        strengthen::detect_implied_integers(&rows, &lc, &uc, &row_alive, &lp.is_int, &var_fixed)
+    } else {
+        vec![false; n]
+    };
+    let implied_int: Vec<bool> = new_to_orig
+        .iter()
+        .map(|&orig_j| !col_merged_into[orig_j] && orig_implied_int[orig_j])
+        .collect();
+
     PresolveOutcome::Reduced(Box::new(PresolvedMip {
         lp: reduced_lp,
         orig_n: n,
@@ -1894,6 +1936,7 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
         cliques,
         sym_cuts,
         implied_bounds,
+        implied_int,
         rows_removed: m - m_red,
         vars_fixed: n - n_red,
         bigm_tightened,
@@ -2281,7 +2324,7 @@ fn probe_binaries(lp: &mut LinearProgram, cliques: &mut [Vec<usize>]) -> Option<
 fn detect_symmetry_cuts(lp: &LinearProgram) -> Vec<LinearRow> {
     let n = lp.num_vars;
     let m = lp.num_cons;
-    if !(2..=6_000).contains(&n) || m == 0 || m > 6_000 {
+    if !(2..=20_000).contains(&n) || m == 0 || m > 20_000 {
         return Vec::new();
     }
 
@@ -2345,6 +2388,9 @@ fn detect_symmetry_cuts(lp: &LinearProgram) -> Vec<LinearRow> {
     // 2. 1-WL Weisfeiler-Leman Block-Automorphism Detection for Identical Bins/Facilities/Machines!
     //    Finds binary leaders `y_0, ..., y_{K-1}` whose private row/variable blocks are bit-for-bit
     //    isomorphic (e.g. `sum_i w_i x_{i,k} - Q y_k <= 0` + shared `sum_k x_{i,k} == 1`)!
+    if n > 8_000 || m > 8_000 {
+        return cuts;
+    }
     let mut v_col = vec![0u64; n];
     let mut r_col = vec![0u64; m];
     for (j, vc) in v_col.iter_mut().enumerate().take(n) {

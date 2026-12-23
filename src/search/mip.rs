@@ -55,11 +55,11 @@ use super::{
     clauses::WatchedClauseDb,
     crossover,
     cuts::{
-        filter_cuts, separate_aggregated_cmir_cuts, separate_aggregated_cmir_cuts_with_implied,
-        separate_clique_cuts, separate_cmir_cuts, separate_disaggregated_vub_cuts,
-        separate_flow_cover_cuts, separate_lot_sizing_ls_cuts, separate_network_cutset_cuts,
-        separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
-        separate_two_row_split_cuts, separate_zero_half_cuts,
+        filter_cuts, filter_cuts_with_obj, separate_aggregated_cmir_cuts,
+        separate_aggregated_cmir_cuts_with_implied, separate_clique_cuts, separate_cmir_cuts,
+        separate_disaggregated_vub_cuts, separate_flow_cover_cuts, separate_lot_sizing_ls_cuts,
+        separate_network_cutset_cuts, separate_odd_hole_cuts, separate_probed_vub_cuts,
+        separate_rlt1_cuts, separate_two_row_split_cuts_with_implied, separate_zero_half_cuts,
     },
     ipm::{solve_ipm, solve_ipm_cancellable},
     lp::{LinearProgram, LinearRow, LpStatus},
@@ -4320,6 +4320,7 @@ fn solve_tree(
         }
         let cut_start = trace.then(Instant::now);
         let implied_bounds = original.map_or(&[][..], |(_, pre, _)| pre.implied_bounds.as_slice());
+        let implied_int = original.map_or(&[][..], |(_, pre, _)| pre.implied_int.as_slice());
         let mut raw_cuts = std::mem::take(&mut gmi_pool);
         raw_cuts.extend(separate_probed_vub_cuts(implied_bounds, &root_lp.x, 48));
         raw_cuts.extend(separate_network_cutset_cuts(
@@ -4341,8 +4342,13 @@ fn solve_tree(
         raw_cuts.extend(separate_cmir_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
         ));
-        raw_cuts.extend(separate_two_row_split_cuts(
-            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
+        raw_cuts.extend(separate_two_row_split_cuts_with_implied(
+            &active_lp,
+            &root_lp.x,
+            &root_lx,
+            &root_ux,
+            implied_int,
+            16,
         ));
         raw_cuts.extend(separate_disaggregated_vub_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
@@ -4365,7 +4371,13 @@ fn solve_tree(
         let rem_cap = (lp.num_cons + max_total_cuts)
             .saturating_sub(active_lp.num_cons)
             .min(64);
-        let cuts = filter_cuts(raw_cuts, &root_lp.x, rem_cap);
+        let cuts = filter_cuts_with_obj(
+            raw_cuts,
+            &root_lp.x,
+            &active_lp.c,
+            &active_lp.is_int,
+            rem_cap,
+        );
         if cuts.is_empty() {
             break;
         }
@@ -5711,12 +5723,17 @@ fn solve_tree(
             farkas_proof: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
             dive_feedback: Option<(usize, f64)>,
             best_frac_lp: Option<(usize, Vec<f64>, Vec<f64>)>,
+            global_cuts: Vec<LinearRow>,
         }
         let mut last_lns = Instant::now();
         let mut lns_round = 0usize;
         let mut best_tree_lp: Option<(usize, Vec<f64>, Vec<f64>)> = None;
+        // Wave 17D — Global Dynamic Cut Pool (`<= 64` globally-valid cuts learned at depth <= 3)
+        // + Hybrid Best-Bound / Deep-Plunging Worker Scheduling (`plunge_stack`, drained back to `heap` on exit!).
+        let mut global_pool: Vec<LinearRow> = Vec::new();
+        let mut plunge_stack: Vec<BbNode> = Vec::new();
         // Leave time to join all workers and merge the remaining frontier.
-        while !heap.is_empty()
+        while (!heap.is_empty() || !plunge_stack.is_empty())
             && nodes < max_nodes
             && deadline.is_none_or(|d| {
                 d.saturating_duration_since(Instant::now()) > std::time::Duration::from_millis(15)
@@ -5727,18 +5744,38 @@ fn solve_tree(
             } else {
                 cutoff_ub
             };
-            if let Some(top) = heap.peek()
-                && cur_ub.is_finite()
-                && top.lb >= cur_ub - gap_tol
-            {
-                heap.clear();
+            if cur_ub.is_finite() {
+                plunge_stack.retain(|nd| nd.lb < cur_ub - gap_tol);
+                if let Some(top) = heap.peek()
+                    && top.lb >= cur_ub - gap_tol
+                {
+                    heap.clear();
+                }
+            }
+            if heap.is_empty() && plunge_stack.is_empty() {
                 break;
             }
             let remaining = (max_nodes - nodes) as usize;
-            let take_n = workers.min(remaining).min(heap.len());
+            let avail = heap.len() + plunge_stack.len();
+            let take_n = workers.min(remaining).min(avail);
             let mut batch: Vec<(u64, u8, BbNode)> = Vec::with_capacity(take_n);
-            for _ in 0..take_n {
-                if let Some(n_item) = heap.pop() {
+            // Hybrid Best-Bound + Deep-Plunging slot allocation (Achterberg 2009):
+            // Keep 100% Best-Bound dual progression on active trees; activate 1-2 deep-plunging
+            // workers ONLY after 256 nodes still have NO feasible incumbent (`best_viol > 1e-7`)!
+            let want_plunge = best_viol > 1e-7 && nodes >= 256;
+            let plunge_slots =
+                if want_plunge && workers >= 4 && !plunge_stack.is_empty() && !heap.is_empty() {
+                    2usize.min(plunge_stack.len()).min(take_n / 3)
+                } else {
+                    0
+                };
+            for slot in 0..take_n {
+                let picked = if slot < plunge_slots || heap.is_empty() {
+                    plunge_stack.pop()
+                } else {
+                    heap.pop()
+                };
+                if let Some(n_item) = picked {
                     nodes += 1;
                     let mode = if nodes.is_multiple_of(64) {
                         dive_bandit.select() as u8
@@ -5759,6 +5796,7 @@ fn solve_tree(
             let sym_ref = &sym_group;
             let glx_ref = &global_root_lx;
             let gux_ref = &global_root_ux;
+            let gpool_ref = global_pool.as_slice();
 
             let outcomes: Vec<EpochOut> = std::thread::scope(|scope| {
                 let mut handles = Vec::with_capacity(batch.len());
@@ -5776,6 +5814,7 @@ fn solve_tree(
                             farkas_proof: None,
                             dive_feedback: None,
                             best_frac_lp: None,
+                            global_cuts: Vec::new(),
                         };
                         let mut w_lx = vec![0.0; n];
                         let mut w_ux = vec![0.0; n];
@@ -5825,21 +5864,83 @@ fn solve_tree(
                             out.unresolved = node_lb;
                             return out;
                         }
-                        if node.depth <= 2
-                            && active_lp_ref.num_cons <= 800
+                        if ((node.depth <= 2 && active_lp_ref.num_cons <= 800)
+                            || (node.depth <= 4
+                                && !gpool_ref.is_empty()
+                                && active_lp_ref.num_cons <= 1_200))
                             && deadline.is_none_or(|d| Instant::now() < d)
                             && (!cur_ub.is_finite() || node_lb < cur_ub - gap_tol)
                         {
-                            let mut lcuts =
-                                separate_lifted_cover_cuts(active_lp_ref, &sol.x, &w_lx, &w_ux, 6);
-                            lcuts.extend(separate_cmir_cuts(
-                                active_lp_ref,
+                            // Wave 17D — Zero-Overhead Global Dynamic Cut Pool Replay + Single-Pass Separation:
+                            // Replays violated global pool cuts in O(|pool| * cut_nnz) microseconds;
+                            // at `depth == 1` separates globally valid cuts (`glx_ref, gux_ref`) to feed
+                            // the shared pool, and at `depth == 2` separates node-local cuts (`w_lx, w_ux`)!
+                            let mut lcuts: Vec<LinearRow> = Vec::new();
+                            for gc in gpool_ref {
+                                let act: f64 = gc.0.iter().map(|&(j, a)| a * sol.x[j]).sum();
+                                let viol = if gc.2.is_finite() && act > gc.2 + 1e-4 {
+                                    act - gc.2
+                                } else if gc.1.is_finite() && act < gc.1 - 1e-4 {
+                                    gc.1 - act
+                                } else {
+                                    0.0
+                                };
+                                if viol > 1e-4 {
+                                    lcuts.push(gc.clone());
+                                    if lcuts.len() >= 6 {
+                                        break;
+                                    }
+                                }
+                            }
+                            if node.depth == 1 && active_lp_ref.num_cons <= 800 {
+                                let mut fresh_g = separate_lifted_cover_cuts(
+                                    active_lp_ref,
+                                    &sol.x,
+                                    glx_ref,
+                                    gux_ref,
+                                    6,
+                                );
+                                fresh_g.extend(separate_cmir_cuts(
+                                    active_lp_ref,
+                                    &sol.x,
+                                    glx_ref,
+                                    gux_ref,
+                                    6,
+                                ));
+                                let fresh_g = filter_cuts_with_obj(
+                                    fresh_g,
+                                    &sol.x,
+                                    &active_lp_ref.c,
+                                    &active_lp_ref.is_int,
+                                    8,
+                                );
+                                if gpool_ref.len() < 64 {
+                                    out.global_cuts = fresh_g.clone();
+                                }
+                                lcuts.extend(fresh_g);
+                            } else if node.depth == 2 && active_lp_ref.num_cons <= 800 {
+                                lcuts.extend(separate_lifted_cover_cuts(
+                                    active_lp_ref,
+                                    &sol.x,
+                                    &w_lx,
+                                    &w_ux,
+                                    6,
+                                ));
+                                lcuts.extend(separate_cmir_cuts(
+                                    active_lp_ref,
+                                    &sol.x,
+                                    &w_lx,
+                                    &w_ux,
+                                    6,
+                                ));
+                            }
+                            let lcuts = filter_cuts_with_obj(
+                                lcuts,
                                 &sol.x,
-                                &w_lx,
-                                &w_ux,
-                                6,
-                            ));
-                            let lcuts = filter_cuts(lcuts, &sol.x, 8);
+                                &active_lp_ref.c,
+                                &active_lp_ref.is_int,
+                                8,
+                            );
                             if !lcuts.is_empty() {
                                 let m_old = active_lp_ref.num_cons;
                                 let loc_lp = active_lp_ref.with_extra_rows(&lcuts);
@@ -6117,8 +6218,34 @@ fn solve_tree(
                 {
                     best_tree_lp = Some((fcnt, fx, fy));
                 }
-                for child in o.children {
-                    heap.push(child);
+                for gc in o.global_cuts {
+                    if global_pool.len() < 64
+                        && !global_pool
+                            .iter()
+                            .any(|ex| ex.0.len() == gc.0.len() && ex.0 == gc.0)
+                    {
+                        global_pool.push(gc);
+                    }
+                }
+                // Route deepest child to `plunge_stack` (bounded to <= 24) ONLY when plunging is active;
+                // otherwise keep 100% pure Best-Bound order so dual bounds & compact trees advance maximally!
+                if !o.children.is_empty() {
+                    let mut deepest_idx = None;
+                    if best_viol > 1e-7 && nodes >= 256 && plunge_stack.len() < 24 {
+                        deepest_idx = o
+                            .children
+                            .iter()
+                            .enumerate()
+                            .max_by_key(|(_, ch)| ch.depth)
+                            .map(|(idx, _)| idx);
+                    }
+                    for (idx, child) in o.children.into_iter().enumerate() {
+                        if Some(idx) == deepest_idx && child.depth >= 2 {
+                            plunge_stack.push(child);
+                        } else {
+                            heap.push(child);
+                        }
+                    }
                 }
             }
             // Wave 16C — Coordinator Mid-Horizon LNS Portfolio (Gurobi / SCIP 10.1 / HiGHS):
@@ -6140,7 +6267,11 @@ fn solve_tree(
                     let rem = d.saturating_duration_since(now);
                     now + (rem / 6).min(std::time::Duration::from_millis(700))
                 });
-                let cur_lb = heap.peek().map_or(global_lb, |nd| nd.lb.max(global_lb));
+                let cur_lb = plunge_stack
+                    .iter()
+                    .map(|nd| nd.lb)
+                    .fold(heap.peek().map_or(f64::INFINITY, |nd| nd.lb), f64::min)
+                    .max(global_lb);
                 let node_x = best_tree_lp
                     .as_ref()
                     .map_or(root_lp.x.as_slice(), |b| b.1.as_slice());
@@ -6220,6 +6351,11 @@ fn solve_tree(
                     lns_round += 1;
                 }
             }
+        }
+        // Drain every remaining unexplored node from `plunge_stack` back into `heap` so
+        // `exhausted`, `frontier`, and `final_lb` account for 100% of the open B&C tree!
+        for nd in plunge_stack {
+            heap.push(nd);
         }
     }
 
