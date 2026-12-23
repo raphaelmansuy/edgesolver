@@ -604,12 +604,20 @@ pub fn presolve(lp: &LinearProgram) -> PresolveOutcome {
             }
         }
 
-        // 2b. Exact O(nnz) Parallel / Duplicate Row Merging (once on Pass 0):
+        // 2b. Exact O(nnz) Parallel / Duplicate Row Merging + Identical-Column Dominance (Pass 0):
         if pass == 0 && (64..=200_000).contains(&m) {
             match strengthen::merge_parallel_rows(&mut rows, &mut lc, &mut uc, &mut row_alive) {
                 Ok(merged) if merged > 0 => changed = true,
                 Ok(_) => {}
                 Err(()) => return PresolveOutcome::Infeasible,
+            }
+        }
+        if pass == 0 && lp.is_int.contains(&true) {
+            let dom_fixed = strengthen::fix_dominated_binary_columns(
+                &rows, &lc, &uc, &row_alive, &c, &lp.is_int, &lx, &mut ux, &var_fixed,
+            );
+            if dom_fixed > 0 {
+                changed = true;
             }
         }
 

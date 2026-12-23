@@ -919,3 +919,150 @@ pub(super) fn eliminate_fourier_motzkin_deg2_cols(
     }
     Ok(total_elim)
 }
+
+/// 6. Wave 14B — Exact Dual-Cost Identical-Support Binary Column Domination (Achterberg et al. 2020 §3.5.2):
+///    In O(nnz), groups unfixed binary columns (`lx == 0, ux == 1`) with identical `(row, coeff)` column
+///    vectors (verified element-by-element in exact `f64`). Whenever two identical binary columns `a, b`
+///    satisfy `c[a] <= c[b]` AND are mutually exclusive in ANY SOS1 clique (`x_a + x_b <= 1`), `x_b` is
+///    strictly dominated by `x_a` and fixed to `0` (`ux[b] = 0.0`) immediately!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fix_dominated_binary_columns(
+    rows: &[Vec<(usize, f64)>],
+    lc: &[f64],
+    uc: &[f64],
+    row_alive: &[bool],
+    c: &[f64],
+    is_int: &[bool],
+    lx: &[f64],
+    ux: &mut [f64],
+    var_fixed: &[bool],
+) -> usize {
+    let n = lx.len();
+    let m = rows.len();
+    if !(2..=160_000).contains(&n) || m > 120_000 {
+        return 0;
+    }
+
+    // Build column incidences for unfixed binaries + exact SOS1 clique row IDs.
+    let mut col_inc: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    let mut var_cliques: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut cid = 0u32;
+
+    for (i, row) in rows.iter().enumerate() {
+        if !row_alive[i] {
+            continue;
+        }
+        let is_pos_clique = (2..=512).contains(&row.len())
+            && uc[i].is_finite()
+            && uc[i] > 0.0
+            && row.iter().all(|&(j, a)| {
+                !var_fixed[j] && is_int[j] && lx[j] == 0.0 && ux[j] == 1.0 && a > 1e-9
+            })
+            && {
+                let (mut m1, mut m2) = (f64::INFINITY, f64::INFINITY);
+                for &(_, a) in row {
+                    if a < m1 {
+                        m2 = m1;
+                        m1 = a;
+                    } else if a < m2 {
+                        m2 = a;
+                    }
+                }
+                m1 + m2 > uc[i] + 1e-7 * uc[i].max(1.0)
+            };
+        let is_neg_clique = !is_pos_clique
+            && (2..=512).contains(&row.len())
+            && lc[i].is_finite()
+            && lc[i] < 0.0
+            && row.iter().all(|&(j, a)| {
+                !var_fixed[j] && is_int[j] && lx[j] == 0.0 && ux[j] == 1.0 && a < -1e-9
+            })
+            && {
+                let (mut m1, mut m2) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                for &(_, a) in row {
+                    if a > m1 {
+                        m2 = m1;
+                        m1 = a;
+                    } else if a > m2 {
+                        m2 = a;
+                    }
+                }
+                m1 + m2 < lc[i] - 1e-7 * lc[i].abs().max(1.0)
+            };
+        if is_pos_clique || is_neg_clique {
+            let my_c = cid;
+            cid += 1;
+            for &(j, _) in row {
+                if var_cliques[j].len() < 8 {
+                    var_cliques[j].push(my_c);
+                }
+            }
+        }
+        for &(j, a) in row {
+            if !var_fixed[j] && is_int[j] && lx[j] == 0.0 && ux[j] == 1.0 && a.abs() > 1e-14 {
+                col_inc[j].push((i, a));
+            }
+        }
+    }
+    if cid == 0 {
+        return 0;
+    }
+
+    // Hash binary columns with identical exact `(row, coeff)` signatures.
+    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+    for j in 0..n {
+        if var_fixed[j] || !is_int[j] || lx[j] != 0.0 || ux[j] != 1.0 || var_cliques[j].is_empty() {
+            continue;
+        }
+        let inc = &col_inc[j];
+        if inc.is_empty() || inc.len() > 64 {
+            continue;
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (inc.len() as u64);
+        for &(r, a) in inc {
+            let q = (a * 1e6).round() as i64;
+            h = h.wrapping_mul(0x0100_0000_01b3) ^ (r as u64);
+            h = h.wrapping_mul(0x0100_0000_01b3) ^ (q as u64);
+        }
+        buckets.entry(h).or_default().push(j);
+    }
+
+    let mut fixed = 0usize;
+    for mut grp in buckets.into_values() {
+        if grp.len() < 2 {
+            continue;
+        }
+        grp.sort_unstable_by(|&a, &b| c[a].total_cmp(&c[b]).then_with(|| a.cmp(&b)));
+        for idx_b in 1..grp.len() {
+            let jb = grp[idx_b];
+            if ux[jb] < 0.5 {
+                continue;
+            }
+            for &ja in &grp[..idx_b] {
+                if ux[ja] < 0.5 || c[ja] > c[jb] {
+                    continue;
+                }
+                // Check shared SOS1 clique `x_ja + x_jb <= 1` AND exact column equality `A[:, ja] == A[:, jb]`!
+                let share_clique = var_cliques[ja]
+                    .iter()
+                    .any(|cc| var_cliques[jb].contains(cc));
+                if !share_clique || col_inc[ja].len() != col_inc[jb].len() {
+                    continue;
+                }
+                let exact_eq =
+                    col_inc[ja]
+                        .iter()
+                        .zip(col_inc[jb].iter())
+                        .all(|(&(ra, aa), &(rb, ab))| {
+                            ra == rb && (aa - ab).abs() <= 1e-12 * aa.abs().max(1.0)
+                        });
+                if exact_eq {
+                    ux[jb] = 0.0;
+                    fixed += 1;
+                    break;
+                }
+            }
+        }
+    }
+    fixed
+}

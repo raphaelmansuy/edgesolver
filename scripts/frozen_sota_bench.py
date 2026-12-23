@@ -189,6 +189,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", default="./target/release/edgesolver")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--expanded", action="store_true", help="Include 48 extra real MIPLIB models from tmp/95 & tmp/87..93 (103 total!)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
@@ -224,6 +225,37 @@ def main() -> int:
     )
     if f31:
         report["panels"].append(eval_panel("miplib31_dev", binary, f31, 2.0, args.threads))
+
+    if args.expanded:
+        seen_names = {p.stem for p in f31} | {p.stem for p in f86}
+        if p94_csv.exists():
+            seen_names |= set(refs94.keys())
+        f95 = sorted(
+            p
+            for p in Path("tmp/95").glob("*.mps")
+            if p.stem not in seen_names
+            and not any(tok in p.stem for tok in ("-bounded", "slots-"))
+        )
+        if f95:
+            seen_names |= {p.stem for p in f95}
+            report["panels"].append(eval_panel("tmp95_transfer", binary, f95, 2.0, args.threads))
+
+        extra_pool: list[Path] = []
+        for folder in ("tmp/87", "tmp/88", "tmp/89", "tmp/90", "tmp/91", "tmp/93"):
+            dpath = Path(folder)
+            if not dpath.is_dir():
+                continue
+            for p in sorted(dpath.glob("*.mps")):
+                if p.stem in seen_names or any(
+                    tok in p.stem for tok in ("-bounded", "-columns", "-rows", "-joint")
+                ):
+                    continue
+                seen_names.add(p.stem)
+                extra_pool.append(p)
+        if extra_pool:
+            report["panels"].append(
+                eval_panel(f"miplib_ext_{len(extra_pool)}", binary, extra_pool[:40], 2.0, args.threads)
+            )
 
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2))

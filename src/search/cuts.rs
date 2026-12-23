@@ -2283,6 +2283,249 @@ pub fn separate_rlt1_cuts(
     filter_cuts(out, x_star, max_cuts)
 }
 
+/// Wave 14D — Balas / Cornuéjols 2-Row Continuous-Canceling Split / c-MIR Cuts:
+/// Finds pairs of active tight rows containing opposite-sign terms on a shared nonzero continuous
+/// variable `u`, forms the exact positive linear combination canceling `u` (`|a2_u| * r1 + |a1_u| * r2`),
+/// and applies exact complemented MIR rounding (`c-MIR`)! Cuts off fractional big-M / mixed-continuous
+/// vertices where single-row MIR is weakened by free/unshifted continuous noise.
+pub fn separate_two_row_split_cuts(
+    lp: &LinearProgram,
+    x_star: &[f64],
+    lx: &[f64],
+    ux: &[f64],
+    max_cuts: usize,
+) -> Vec<LinearRow> {
+    let n = lp.num_vars;
+    let m = lp.num_cons;
+    if n == 0 || m < 2 || max_cuts == 0 || n > 15_000 || m > 15_000 {
+        return Vec::new();
+    }
+
+    // Collect up to 32 active tight inequality/equality rows oriented as `a^T x <= rhs` that contain
+    // at least one fractional integer variable AND at least one nonzero continuous variable!
+    struct TightRow {
+        terms: Vec<(usize, f64)>,
+        rhs: f64,
+    }
+    let mut active: Vec<TightRow> = Vec::new();
+    for i in 0..m {
+        let s = lp.row_ptr[i];
+        let e = lp.row_ptr[i + 1];
+        let len = e - s;
+        if !(2..=96).contains(&len) {
+            continue;
+        }
+        let mut act = 0.0;
+        let mut has_frac_int = false;
+        let mut has_nz_cont = false;
+        for k in s..e {
+            let j = lp.col_idx[k];
+            let a = lp.row_val[k];
+            act += a * x_star[j];
+            if lp.is_int[j] {
+                let f = x_star[j] - x_star[j].floor();
+                if f > 0.005 && f < 0.995 {
+                    has_frac_int = true;
+                }
+            } else if x_star[j].abs() > 1e-6 && a.abs() > 1e-9 {
+                has_nz_cont = true;
+            }
+        }
+        if !has_frac_int || !has_nz_cont {
+            continue;
+        }
+        if lp.uc[i].is_finite() && (lp.uc[i] - act).abs() <= 1e-3 * (1.0 + lp.uc[i].abs()) {
+            let terms: Vec<(usize, f64)> = (s..e).map(|k| (lp.col_idx[k], lp.row_val[k])).collect();
+            active.push(TightRow {
+                terms,
+                rhs: lp.uc[i],
+            });
+        } else if lp.lc[i].is_finite() && (act - lp.lc[i]).abs() <= 1e-3 * (1.0 + lp.lc[i].abs()) {
+            let terms: Vec<(usize, f64)> =
+                (s..e).map(|k| (lp.col_idx[k], -lp.row_val[k])).collect();
+            active.push(TightRow {
+                terms,
+                rhs: -lp.lc[i],
+            });
+        }
+        if active.len() >= 32 {
+            break;
+        }
+    }
+    if active.len() < 2 {
+        return Vec::new();
+    }
+
+    // Build index: continuous var `u` -> list of `(active_idx, coeff)` for O(1) opposing-sign pairing!
+    let mut cont_pos: Vec<(usize, usize, f64)> = Vec::new();
+    for (ai, tr) in active.iter().enumerate() {
+        for &(j, a) in &tr.terms {
+            if !lp.is_int[j] && a.abs() > 1e-8 && lx[j].is_finite() && ux[j].is_finite() {
+                cont_pos.push((j, ai, a));
+            }
+        }
+    }
+    cont_pos.sort_unstable_by_key(|&(j, _, _)| j);
+
+    let mut out: Vec<LinearRow> = Vec::new();
+    let mut combined: Vec<(usize, f64)> = Vec::new();
+    let mut shifted: Vec<(usize, f64, bool, f64)> = Vec::new();
+    let mut divisors: Vec<f64> = Vec::new();
+    let mut pairs_tried = 0usize;
+
+    let mut start = 0usize;
+    while start < cont_pos.len() && pairs_tried < 96 && out.len() < max_cuts * 2 {
+        let u = cont_pos[start].0;
+        let mut end = start + 1;
+        while end < cont_pos.len() && cont_pos[end].0 == u {
+            end += 1;
+        }
+        let slice = &cont_pos[start..end];
+        start = end;
+        if slice.len() < 2 {
+            continue;
+        }
+        // Pair first opposing signs on continuous variable `u`.
+        for p in 0..slice.len().min(6) {
+            let (_, r1, a1) = slice[p];
+            for &(_, r2, a2) in slice.iter().take(slice.len().min(6)).skip(p + 1) {
+                if a1 * a2 >= 0.0 || r1 == r2 {
+                    continue;
+                }
+                pairs_tried += 1;
+                if pairs_tried > 96 {
+                    break;
+                }
+                let w1 = a2.abs();
+                let w2 = a1.abs();
+                let norm_w = (w1 + w2).max(1e-12);
+                let (w1, w2) = (w1 / norm_w, w2 / norm_w);
+                if w1 < 1e-4 || w2 < 1e-4 {
+                    continue;
+                }
+                // Form positive combination `w1 * row1 + w2 * row2 <= w1 * rhs1 + w2 * rhs2`, canceling `u`!
+                combined.clear();
+                for &(j, a) in &active[r1].terms {
+                    combined.push((j, w1 * a));
+                }
+                for &(j, a) in &active[r2].terms {
+                    if let Some(slot) = combined.iter_mut().find(|(jj, _)| *jj == j) {
+                        slot.1 += w2 * a;
+                    } else {
+                        combined.push((j, w2 * a));
+                    }
+                }
+                combined.retain(|&(_, a)| a.abs() > 1e-11);
+                if combined.len() < 2 || combined.len() > 128 {
+                    continue;
+                }
+                let rhs = w1 * active[r1].rhs + w2 * active[r2].rhs;
+                if !rhs.is_finite() {
+                    continue;
+                }
+                // Exact complemented MIR (`c-MIR`) on the continuous-canceled combined row!
+                shifted.clear();
+                let mut b_tilde = rhs;
+                let mut ok = true;
+                for &(j, a) in &combined {
+                    let lo = lx[j];
+                    let hi = ux[j];
+                    let use_hi = if lo.is_finite() && hi.is_finite() {
+                        x_star[j] > 0.5 * (lo + hi)
+                    } else {
+                        !lo.is_finite() && hi.is_finite()
+                    };
+                    if use_hi {
+                        b_tilde -= a * hi;
+                        shifted.push((j, -a, true, hi));
+                    } else if lo.is_finite() {
+                        b_tilde -= a * lo;
+                        shifted.push((j, a, false, lo));
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok || shifted.len() < 2 || !b_tilde.is_finite() {
+                    continue;
+                }
+                divisors.clear();
+                divisors.push(1.0);
+                for &(j, a_t, _, _) in &shifted {
+                    if lp.is_int[j] && a_t.abs() > 1e-6 && a_t.abs() < 1e7 {
+                        let f = x_star[j] - x_star[j].floor();
+                        if f > 0.005 && f < 0.995 {
+                            divisors.push(a_t.abs());
+                            if divisors.len() >= 5 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let mut best_eff = 0.01;
+                let mut best_cut: Option<LinearRow> = None;
+                for &delta in &divisors {
+                    let beta0 = b_tilde / delta;
+                    let b0_fl = beta0.floor();
+                    let f0 = beta0 - b0_fl;
+                    if !(0.01..=0.99).contains(&f0) {
+                        continue;
+                    }
+                    let inv_1mf0 = 1.0 / (1.0 - f0);
+                    let mut cut_terms: Vec<(usize, f64)> = Vec::with_capacity(shifted.len());
+                    let mut cut_rhs = b0_fl;
+                    let mut lhs_val = 0.0;
+                    let mut norm2 = 0.0;
+                    let mut max_abs = 0.0f64;
+                    for &(j, a_t, flipped, bnd) in &shifted {
+                        let alpha = a_t / delta;
+                        let pi = if lp.is_int[j] {
+                            let afl = alpha.floor();
+                            let fj = alpha - afl;
+                            if fj > f0 {
+                                afl + (fj - f0) * inv_1mf0
+                            } else {
+                                afl
+                            }
+                        } else if alpha < 0.0 {
+                            alpha * inv_1mf0
+                        } else {
+                            0.0
+                        };
+                        if pi.abs() < 1e-11 {
+                            continue;
+                        }
+                        let coeff = if flipped { -pi } else { pi };
+                        cut_rhs += if flipped { -pi * bnd } else { pi * bnd };
+                        cut_terms.push((j, coeff));
+                        lhs_val += coeff * x_star[j];
+                        norm2 += coeff * coeff;
+                        max_abs = max_abs.max(coeff.abs());
+                    }
+                    if cut_terms.is_empty()
+                        || max_abs > 1e6
+                        || !cut_rhs.is_finite()
+                        || norm2 <= 1e-18
+                    {
+                        continue;
+                    }
+                    let viol = lhs_val - cut_rhs;
+                    let eff = viol / norm2.sqrt();
+                    if viol > 1e-4 && eff > best_eff {
+                        best_eff = eff;
+                        let pad = 1e-6 * (1.0 + cut_rhs.abs());
+                        best_cut = Some((cut_terms, f64::NEG_INFINITY, cut_rhs + pad));
+                    }
+                }
+                if let Some(c_row) = best_cut {
+                    out.push(c_row);
+                }
+            }
+        }
+    }
+    filter_cuts(out, x_star, max_cuts)
+}
+
 /// Filter candidate cuts by Efficacy (`violation / ||a||_2`) and strict Cosine Orthogonality (`|cos| < 0.72`).
 /// Canonicalizes each cut's terms in ascending variable order so `sparse_dot` runs in O(|a| + |b|) two-pointer time!
 pub fn filter_cuts(candidates: Vec<LinearRow>, x_star: &[f64], max_keep: usize) -> Vec<LinearRow> {

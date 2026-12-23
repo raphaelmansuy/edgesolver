@@ -777,6 +777,138 @@ pub fn solve_ipm(
         ap = (0.995 * ap.max(0.0)).min(1.0);
         ad = (0.995 * ad.max(0.0)).min(1.0);
 
+        // Wave 14A — Gondzio (1996) Multiple Centrality Corrector (Gurobi / MOSEK / COPT / Clarabel):
+        // When Mehrotra step is blocked (`min(ap, ad) < 0.90`), reuse the EXACT SAME Cholesky/LDL^T +
+        // Woodbury factor to project trial complementarity outliers back into `[0.1*mu, 10*mu]`.
+        // Strictly monotone acceptance: keep Gondzio correction ONLY if `min(ap, ad)` grows >= +0.05!
+        if ap.min(ad) < 0.90
+            && iter >= 2
+            && target_mu > 1e-12
+            && deadline.is_none_or(|d| Instant::now() < d)
+        {
+            let ap_t = (ap + 0.08).min(1.0);
+            let ad_t = (ad + 0.08).min(1.0);
+            let lo_band = 0.1 * target_mu;
+            let hi_band = 10.0 * target_mu;
+            let mut dy_g = vec![0.0; m_std];
+            let mut rhs_g = vec![0.0; m_std];
+            let mut any_outlier = false;
+            for j in 0..n_std {
+                let z_t = (z[j] + ap_t * dz[j]).max(0.0);
+                let sl_t = (s_lo[j] + ad_t * dsl[j]).max(0.0);
+                let vl = z_t * sl_t;
+                let dl = if vl < lo_band {
+                    any_outlier = true;
+                    (lo_band - vl).min(hi_band)
+                } else if vl > hi_band {
+                    any_outlier = true;
+                    (hi_band - vl).max(-hi_band)
+                } else {
+                    0.0
+                };
+                let dh = if has_ub[j] {
+                    let w_t = (w[j] + ap_t * dw[j]).max(0.0);
+                    let sh_t = (s_hi[j] + ad_t * dsh[j]).max(0.0);
+                    let vh = w_t * sh_t;
+                    if vh < lo_band {
+                        any_outlier = true;
+                        (lo_band - vh).min(hi_band)
+                    } else if vh > hi_band {
+                        any_outlier = true;
+                        (hi_band - vh).max(-hi_band)
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                if dl != 0.0 || dh != 0.0 {
+                    // Gondzio RHS contribution: A * d2 * (-dl/z + dh/w)
+                    let term = d2[j]
+                        * (-dl / z[j].max(1e-16)
+                            + if has_ub[j] { dh / w[j].max(1e-16) } else { 0.0 });
+                    for &(r, a) in &col_rows[j] {
+                        rhs_g[r] += a * term;
+                    }
+                }
+            }
+            if any_outlier {
+                solve_normal(&rhs_g, &mut dy_g, &mut solve_work);
+                let mut dz_g = vec![0.0; n_std];
+                let mut dw_g = vec![0.0; n_std];
+                let mut dsl_g = vec![0.0; n_std];
+                let mut dsh_g = vec![0.0; n_std];
+                for j in 0..n_std {
+                    let mut at_dy = 0.0;
+                    for &(r, a) in &col_rows[j] {
+                        at_dy += a * dy_g[r];
+                    }
+                    let z_t = (z[j] + ap_t * dz[j]).max(0.0);
+                    let sl_t = (s_lo[j] + ad_t * dsl[j]).max(0.0);
+                    let vl = z_t * sl_t;
+                    let dl = if vl < lo_band {
+                        (lo_band - vl).min(hi_band)
+                    } else if vl > hi_band {
+                        (hi_band - vl).max(-hi_band)
+                    } else {
+                        0.0
+                    };
+                    let dh = if has_ub[j] {
+                        let w_t = (w[j] + ap_t * dw[j]).max(0.0);
+                        let sh_t = (s_hi[j] + ad_t * dsh[j]).max(0.0);
+                        let vh = w_t * sh_t;
+                        if vh < lo_band {
+                            (lo_band - vh).min(hi_band)
+                        } else if vh > hi_band {
+                            (hi_band - vh).max(-hi_band)
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    let c_lo = -dl / z[j].max(1e-16);
+                    let c_hi = if has_ub[j] {
+                        -dh / w[j].max(1e-16)
+                    } else {
+                        0.0
+                    };
+                    dz_g[j] = dz[j] + d2[j] * (at_dy - (c_lo - c_hi));
+                    dsl_g[j] = dsl[j] + (-c_lo - (s_lo[j] / z[j].max(1e-16)) * (dz_g[j] - dz[j]));
+                    if has_ub[j] {
+                        dw_g[j] = dw[j] - (dz_g[j] - dz[j]);
+                        dsh_g[j] =
+                            dsh[j] + (-c_hi - (s_hi[j] / w[j].max(1e-16)) * (dw_g[j] - dw[j]));
+                    }
+                }
+                let mut ap_g = max_step(&z, &dz_g);
+                let mut ad_g = max_step(&s_lo, &dsl_g);
+                for j in 0..n_std {
+                    if has_ub[j] {
+                        if dw_g[j] < 0.0 {
+                            ap_g = ap_g.min(-w[j] / dw_g[j]);
+                        }
+                        if dsh_g[j] < 0.0 {
+                            ad_g = ad_g.min(-s_hi[j] / dsh_g[j]);
+                        }
+                    }
+                }
+                ap_g = (0.995 * ap_g.max(0.0)).min(1.0);
+                ad_g = (0.995 * ad_g.max(0.0)).min(1.0);
+                if ap_g.min(ad_g) > ap.min(ad) + 0.05 {
+                    for r in 0..m_std {
+                        dy[r] += dy_g[r];
+                    }
+                    dz = dz_g;
+                    dw = dw_g;
+                    dsl = dsl_g;
+                    dsh = dsh_g;
+                    ap = ap_g;
+                    ad = ad_g;
+                }
+            }
+        }
+
         for j in 0..n_std {
             z[j] = (z[j] + ap * dz[j]).max(1e-14);
             s_lo[j] = (s_lo[j] + ad * dsl[j]).max(1e-14);

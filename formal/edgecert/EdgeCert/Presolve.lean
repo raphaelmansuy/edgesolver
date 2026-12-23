@@ -210,4 +210,25 @@ theorem woodbury_schur_rank1_identity
   rw [h3, hd, Int.one_mul]
   omega
 
+/-- **Theorem 19 (`dominated_column_fix_zero_sound`):**
+    Formalizes `src/search/presolve/strengthen.rs::fix_dominated_binary_columns` (Wave 14B,
+    Achterberg et al. 2020 §3.5.2):
+    If two binary variables `xa, xb in {0, 1}` have identical row coefficient `a` on every row,
+    satisfy `c_a <= c_b`, and belong to a shared SOS1 clique `xa + xb <= 1`, then for ANY feasible
+    assignment `(xa, xb)` there exists a feasible swap `(xa', 0)` with IDENTICAL row contribution
+    `a * xa' + a * 0 = a * xa + a * xb` AND no worse objective `c_a * xa' <= c_a * xa + c_b * xb`! -/
+theorem dominated_column_fix_zero_sound
+    (a c_a c_b xa xb : Int)
+    (hca : c_a ≤ c_b)
+    (hxa0 : 0 ≤ xa) (hxa1 : xa ≤ 1)
+    (hxb0 : 0 ≤ xb) (hxb1 : xb ≤ 1)
+    (hclique : xa + xb ≤ 1) :
+    ∃ xa' : Int, 0 ≤ xa' ∧ xa' ≤ 1 ∧
+      a * xa' + a * 0 = a * xa + a * xb ∧
+      c_a * xa' + c_b * 0 ≤ c_a * xa + c_b * xb := by
+  refine ⟨xa + xb, by omega, by omega, ?_, ?_⟩
+  · simp only [Int.mul_zero, Int.add_zero, Int.mul_add]
+  · have hb : xb = 0 ∨ xb = 1 := by omega
+    rcases hb with rfl | rfl <;> simp only [Int.mul_zero, Int.add_zero, Int.mul_one, Int.mul_add] <;> omega
+
 end EdgeCert

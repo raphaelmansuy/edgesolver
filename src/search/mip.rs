@@ -59,7 +59,7 @@ use super::{
         separate_clique_cuts, separate_cmir_cuts, separate_disaggregated_vub_cuts,
         separate_flow_cover_cuts, separate_lot_sizing_ls_cuts, separate_network_cutset_cuts,
         separate_odd_hole_cuts, separate_probed_vub_cuts, separate_rlt1_cuts,
-        separate_zero_half_cuts,
+        separate_two_row_split_cuts, separate_zero_half_cuts,
     },
     ipm::solve_ipm,
     lp::{LinearProgram, LinearRow, LpStatus},
@@ -1305,6 +1305,11 @@ struct Pseudocosts {
     tot_cnt_down: u64,
     tot_up: f64,
     tot_cnt_up: u64,
+    /// Wave 14C — Hybrid Conflict-Activity (VSIDS) + Structural Degree Tie-Breaker (Achterberg 2009 / SCIP 10 / Gurobi):
+    /// Breaks zero-gain degenerate pseudocost ties toward conflict-driving & high-coupling variables!
+    vsids: Vec<f64>,
+    vsids_inc: f64,
+    col_deg_norm: Vec<f64>,
 }
 
 // Resolve a scarce aggregate before exploring nearly interchangeable
@@ -1366,6 +1371,36 @@ impl Pseudocosts {
             tot_cnt_down: 0,
             tot_up: 0.0,
             tot_cnt_up: 0,
+            vsids: vec![0.0; n],
+            vsids_inc: 1.0,
+            col_deg_norm: vec![0.0; n],
+        }
+    }
+
+    fn init_degrees(&mut self, lp: &LinearProgram) {
+        let max_deg = (0..lp.num_vars)
+            .map(|j| lp.col_ptr[j + 1] - lp.col_ptr[j])
+            .max()
+            .unwrap_or(1)
+            .max(1) as f64;
+        for j in 0..lp.num_vars.min(self.col_deg_norm.len()) {
+            self.col_deg_norm[j] = ((lp.col_ptr[j + 1] - lp.col_ptr[j]) as f64) / max_deg;
+        }
+    }
+
+    fn bump_conflict_vars(&mut self, vars: &[(usize, bool)]) {
+        for &(j, _) in vars {
+            if j < self.vsids.len() {
+                self.vsids[j] += self.vsids_inc;
+            }
+        }
+        self.vsids_inc *= 1.05;
+        if self.vsids_inc > 1e100 {
+            let inv = 1.0 / self.vsids_inc;
+            for v in &mut self.vsids {
+                *v *= inv;
+            }
+            self.vsids_inc = 1.0;
         }
     }
 
@@ -1420,7 +1455,9 @@ impl Pseudocosts {
         } else {
             avg_u
         };
-        (f_down * psi_d).max(1e-6) * (f_up * psi_u).max(1e-6)
+        let pscost = (f_down * psi_d).max(1e-6) * (f_up * psi_u).max(1e-6);
+        let vsids_n = (self.vsids[j] / self.vsids_inc.max(1.0)).min(10.0);
+        pscost + 1e-3 * vsids_n + 1e-4 * self.col_deg_norm[j]
     }
 }
 
@@ -4136,6 +4173,9 @@ fn solve_tree(
         raw_cuts.extend(separate_cmir_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
         ));
+        raw_cuts.extend(separate_two_row_split_cuts(
+            &active_lp, &root_lp.x, &root_lx, &root_ux, 16,
+        ));
         raw_cuts.extend(separate_disaggregated_vub_cuts(
             &active_lp, &root_lp.x, &root_lx, &root_ux, 48,
         ));
@@ -5120,6 +5160,7 @@ fn solve_tree(
 
     let mut heap: BinaryHeap<BbNode> = BinaryHeap::new();
     let mut pseudocosts = Pseudocosts::new(n);
+    pseudocosts.init_degrees(lp);
     pseudocosts.priority = total_priority(lp, &root_lp.y);
     let mut conflicts = WatchedClauseDb::new(n);
     let sym_group = SymmetryGroup::detect(&active_lp, &global_root_lx, &global_root_ux);
@@ -5433,9 +5474,11 @@ fn solve_tree(
     // and merges incumbents, Reliability Pseudocost deltas, Farkas nogoods, & children in strict
     // `0..W` slot order — guaranteeing 100% BIT-IDENTICAL DETERMINISM across repeated runs!
     if !heap.is_empty() && nodes < max_nodes && deadline.is_none_or(|d| Instant::now() < d) {
+        // Wave 14C: Scale deterministic work-epoch parallel B&C up to 8 CPU workers (zero mutex
+        // contention, strict 0..W slot merge preserves 100% bit-identical determinism!).
         let workers = std::thread::available_parallelism()
             .map_or(1, usize::from)
-            .min(4);
+            .min(8);
         let mut dive_bandit = BanditSelector::new(3, 1.1, 0.95);
         struct EpochOut {
             unresolved: f64,
@@ -5810,6 +5853,7 @@ fn solve_tree(
                 }
                 pseudocosts.merge_probes(&mut o.probes);
                 if let Some(tr) = o.learned_trail {
+                    pseudocosts.bump_conflict_vars(&tr);
                     conflicts.learn(tr);
                 }
                 if let Some((fy, wlx, wux)) = o.farkas_proof {
