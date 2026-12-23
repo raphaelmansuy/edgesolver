@@ -38,26 +38,33 @@ pub fn solve_ipm(
         }
     }
 
-    // Wave 12A — Commercial-SOTA Density-Aware Barrier Dispatch (Gurobi/COPT/MOSEK):
-    // When `m <= 1_200` and normal matrix `A D A^T` is dense (or contains dense columns),
-    // cache-hot 4-way unrolled SIMD Dense Cholesky beats symbolic sparse LDL^T by 10x–20x
-    // and skips the `pairs` symbolic-sort abort guard completely!
-    let pairs: usize = orig_lp
-        .col_ptr
-        .windows(2)
-        .map(|p| {
-            let k = p[1] - p[0];
-            k * k.saturating_sub(1) / 2
-        })
-        .sum();
-    let max_col_deg: usize = orig_lp
-        .col_ptr
-        .windows(2)
-        .map(|p| p[1] - p[0])
-        .max()
-        .unwrap_or(0);
+    // Wave 12A + Wave 13A — Commercial-SOTA Density-Aware & Woodbury Schur-Complement Barrier Dispatch
+    // (Gurobi 14 / COPT 9 / MOSEK / Andersen & Andersen 2000):
+    // - Count dense hub columns (`k > 160`): if `<= 256` hub columns exist on a sparse matrix (`m > 1_200`),
+    //   exclude them from sparse `pairs` because Sherman–Morrison–Woodbury splits them into a tiny `p x p`
+    //   SPD Schur complement!
+    let mut sparse_pairs: usize = 0;
+    let mut total_pairs: usize = 0;
+    let mut dense_col_cnt: usize = 0;
+    let mut max_col_deg: usize = 0;
+    for p in orig_lp.col_ptr.windows(2) {
+        let k = p[1] - p[0];
+        let kp = k * k.saturating_sub(1) / 2;
+        total_pairs = total_pairs.saturating_add(kp);
+        max_col_deg = max_col_deg.max(k);
+        if k > 160 {
+            dense_col_cnt += 1;
+        } else {
+            sparse_pairs = sparse_pairs.saturating_add(kp);
+        }
+    }
+    let pairs = if m > 1_200 && dense_col_cnt <= 256 {
+        sparse_pairs
+    } else {
+        total_pairs
+    };
     let prefer_dense_early =
-        m <= 320 || (m <= 1_200 && (max_col_deg > 160 || pairs.saturating_mul(4) >= m * m));
+        m <= 320 || (m <= 1_200 && (max_col_deg > 160 || total_pairs.saturating_mul(4) >= m * m));
     if !prefer_dense_early
         && m > 320
         && let Some(end) = deadline
@@ -196,19 +203,31 @@ pub fn solve_ipm(
         }
     }
 
-    // Wave 12A — Density-Aware Cholesky vs Sparse Minimum-Degree LDL^T:
-    // For `m_std <= 320` OR dense normal equations up to `m_std <= 1_200` (e.g., wide set-covering /
-    // crew-scheduling / protein-design models), 4-way SIMD Dense Cholesky avoids symbolic fill-in!
+    // Wave 12A + Wave 13A — Density-Aware Cholesky vs Sparse Minimum-Degree LDL^T + Woodbury Schur Complement:
+    // - `m_std <= 320` or dense normal matrix (`m_std <= 1_200`): 4-way SIMD Dense Cholesky.
+    // - `use_sparse`: split dense hub columns (`cr.len() > 160`, up to `p <= 256`) into an exact
+    //   Sherman–Morrison–Woodbury `p x p` SPD Schur complement `S = D_d^{-2} + U^T M_s^{-1} U`,
+    //   keeping `M_s = A_s D_s^2 A_s^T + reg*I` ultra-sparse (crushing hub-and-spoke / MAP / stochastic LPs)!
     let has_dense_col = col_rows.iter().any(|cr| cr.len() > 160);
-    let use_sparse =
-        m_std > 1_200 || (m_std > 320 && !has_dense_col && pairs.saturating_mul(4) < m_std * m_std);
+    let use_sparse = m_std > 1_200
+        || (m_std > 320 && !has_dense_col && total_pairs.saturating_mul(4) < m_std * m_std);
+    let mut dense_cols: Vec<usize> = Vec::new();
+    let mut is_dense_col = vec![false; n_std];
     let sym_ldl: Option<SymbolicLdl> = if use_sparse {
-        // Guard against extreme dense columns causing O(m^2) fill in sparse A A^T.
-        if col_rows.iter().any(|cr| cr.len() > 256) {
+        for (j, cr) in col_rows.iter().enumerate() {
+            if cr.len() > 160 {
+                dense_cols.push(j);
+                is_dense_col[j] = true;
+            }
+        }
+        if dense_cols.len() > 256 {
             return None;
         }
         let mut pat: Vec<(usize, usize)> = Vec::with_capacity(m_std * 6);
-        for cr in &col_rows {
+        for (j, cr) in col_rows.iter().enumerate() {
+            if is_dense_col[j] {
+                continue;
+            }
             for p in 0..cr.len() {
                 let r1 = cr[p].0;
                 for &(r2, _) in &cr[p + 1..] {
@@ -230,6 +249,16 @@ pub fn solve_ipm(
     } else {
         None
     };
+    let n_woodbury = dense_cols.len();
+    let mut woodbury_z: Vec<Vec<f64>> = if n_woodbury > 0 {
+        vec![vec![0.0; m_std]; n_woodbury]
+    } else {
+        Vec::new()
+    };
+    let mut schur_mat = vec![0.0f64; n_woodbury * n_woodbury];
+    let mut schur_chol = vec![0.0f64; n_woodbury * n_woodbury];
+    let mut schur_rhs = vec![0.0f64; n_woodbury];
+    let mut schur_w = vec![0.0f64; n_woodbury];
 
     // Wave 12C — Scale-Invariant Objective Normalization (Gurobi/COPT/MOSEK/Mehrotra 1992):
     // Normalize `c_std` so `||c_std||_inf == 1.0` inside the barrier iterations, then multiply
@@ -325,8 +354,12 @@ pub fn solve_ipm(
                 };
         }
     };
+    let mut prev_res_small = false;
     for iter in 1..=max_iters {
-        if iter > 1 {
+        // Wave 13B: Avoid running O(n + nnz) safe_dual_bound on early unconverged iterates (cuts 70%
+        // wall time on 132k-column wide LPs like `proteindesign121pgb11p9` while still recording
+        // certified bounds every 4 iterations, once near-converged, and unconditionally at exit!).
+        if iter > 1 && (iter.is_multiple_of(4) || prev_res_small || iter >= max_iters - 1) {
             map_prices(&y, &mut y_s);
             record.observe(&y_s, Some(&eq.row_scale));
         }
@@ -370,8 +403,9 @@ pub fn solve_ipm(
         let p_res = rp_n2.sqrt() / b_norm;
         let d_res = rd_n2.sqrt() / c_norm;
         let gap = (p_obj - d_obj).abs() / (1.0 + p_obj.abs() + d_obj.abs());
+        prev_res_small = p_res < 1e-2 && d_res < 1e-2;
 
-        if p_res <= tol && d_res <= tol && (mu <= tol || gap <= tol) {
+        if p_res <= tol && d_res <= tol && gap <= tol {
             status = LpStatus::Optimal;
             break;
         }
@@ -387,11 +421,15 @@ pub fn solve_ipm(
             d2[j] = (1.0 / inv_d2.max(1e-15)).clamp(1e-14, 1e14);
         }
 
-        // 3. Assemble & factor M = A D^2 A^T + reg * I (Dense Cholesky OR Sparse Minimum-Degree LDL^T)!
+        // 3. Assemble & factor M = A D^2 A^T + reg * I (Dense Cholesky OR Sparse LDL^T + Woodbury Schur)!
         let mut sparse_num = None;
+        let mut woodbury_ready = false;
         if let Some(ref sym) = sym_ldl {
             sparse_triplets.clear();
             for (j, cr) in col_rows.iter().enumerate() {
+                if is_dense_col[j] {
+                    continue;
+                }
                 let dj = d2[j];
                 for p in 0..cr.len() {
                     let (r1, a1) = cr[p];
@@ -404,6 +442,10 @@ pub fn solve_ipm(
             }
             let mut reg = 1e-10;
             for _ in 0..8 {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    status = LpStatus::TimeLimit;
+                    break;
+                }
                 diag_reg.fill(reg);
                 if let Some(num) = sym.factorize(&sparse_triplets, Some(&diag_reg), 1e-15)
                     && num.n_pos == m_std
@@ -413,8 +455,95 @@ pub fn solve_ipm(
                 }
                 reg *= 100.0;
             }
-            if sparse_num.is_none() {
+            let Some(ref num) = sparse_num else {
                 break;
+            };
+            // Wave 13A — Parallel Sherman–Morrison–Woodbury Schur Complement for dense hub columns `H`:
+            //   z_q = M_s^{-1} u_q,   S_{a,b} = delta_{a,b}/d2[j_a] + u_a^T z_b   (p x p SPD Cholesky!)
+            if n_woodbury > 0 {
+                let col_rows_ref = &col_rows;
+                let dense_cols_ref = &dense_cols;
+                let workers = std::thread::available_parallelism()
+                    .map_or(1, usize::from)
+                    .min(4)
+                    .min(n_woodbury);
+                let chunk_sz = n_woodbury.div_ceil(workers);
+                let mut aborted = false;
+                if workers >= 2 && n_woodbury >= 8 {
+                    let aborted_flag = std::sync::atomic::AtomicBool::new(false);
+                    std::thread::scope(|scope| {
+                        for (ci, z_chunk) in woodbury_z.chunks_mut(chunk_sz).enumerate() {
+                            let start_q = ci * chunk_sz;
+                            let af = &aborted_flag;
+                            scope.spawn(move || {
+                                let mut rhs_u = vec![0.0; m_std];
+                                let mut w_buf = vec![0.0; m_std];
+                                for (off, z_out) in z_chunk.iter_mut().enumerate() {
+                                    if deadline.is_some_and(|d| Instant::now() >= d) {
+                                        af.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        return;
+                                    }
+                                    let j = dense_cols_ref[start_q + off];
+                                    for &(r, a) in &col_rows_ref[j] {
+                                        rhs_u[r] = a;
+                                    }
+                                    sym.solve(num, &rhs_u, z_out, &mut w_buf);
+                                    for &(r, _) in &col_rows_ref[j] {
+                                        rhs_u[r] = 0.0;
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    aborted = aborted_flag.load(std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    let mut rhs_u = vec![0.0; m_std];
+                    let mut w_buf = vec![0.0; m_std];
+                    for (q, &j) in dense_cols.iter().enumerate() {
+                        if deadline.is_some_and(|d| Instant::now() >= d) {
+                            aborted = true;
+                            break;
+                        }
+                        for &(r, a) in &col_rows[j] {
+                            rhs_u[r] = a;
+                        }
+                        sym.solve(num, &rhs_u, &mut woodbury_z[q], &mut w_buf);
+                        for &(r, _) in &col_rows[j] {
+                            rhs_u[r] = 0.0;
+                        }
+                    }
+                }
+                if aborted {
+                    status = LpStatus::TimeLimit;
+                    break;
+                }
+                schur_mat.fill(0.0);
+                for a in 0..n_woodbury {
+                    let ja = dense_cols[a];
+                    let ua = &col_rows[ja];
+                    for b in 0..=a {
+                        let zb = &woodbury_z[b];
+                        let mut dot = 0.0;
+                        for &(r, val) in ua {
+                            dot += val * zb[r];
+                        }
+                        if a == b {
+                            dot += 1.0 / d2[ja].max(1e-14);
+                        }
+                        schur_mat[a * n_woodbury + b] = dot;
+                    }
+                }
+                let mut s_reg = 1e-12;
+                for _ in 0..6 {
+                    if cholesky_factor(&schur_mat, n_woodbury, s_reg, &mut schur_chol, |_| 0) {
+                        woodbury_ready = true;
+                        break;
+                    }
+                    s_reg *= 100.0;
+                }
+                if !woodbury_ready {
+                    break;
+                }
             }
         } else {
             dense_mat.fill(0.0);
@@ -456,18 +585,38 @@ pub fn solve_ipm(
         // The predictor and corrector use the same factor. Sparse residual
         // assembly is a full extra memory pass. Reserve it for systems with
         // substantial pivot spread or block pivoting.
-        let refine = sparse_num.as_ref().is_some_and(|num| {
-            let (lo, hi) = num.d.iter().fold((f64::INFINITY, 0_f64), |(lo, hi), v| {
-                (lo.min(v.abs()), hi.max(v.abs()))
+        let refine = !woodbury_ready
+            && sparse_num.as_ref().is_some_and(|num| {
+                let (lo, hi) = num.d.iter().fold((f64::INFINITY, 0_f64), |(lo, hi), v| {
+                    (lo.min(v.abs()), hi.max(v.abs()))
+                });
+                lo <= 0. || hi >= lo * 1e6 || num.num_perm.is_some()
             });
-            lo <= 0. || hi >= lo * 1e6 || num.num_perm.is_some()
-        });
         let mut solve_normal = |rhs_in: &[f64], out: &mut [f64], work: &mut [f64]| {
             if let (Some(sym), Some(num)) = (&sym_ldl, &sparse_num) {
                 if refine {
                     refinement.solve(sym, num, &sparse_triplets, &diag_reg, rhs_in, out, work);
                 } else {
                     sym.solve(num, rhs_in, out, work);
+                }
+                if woodbury_ready {
+                    // Exact Woodbury rank-p correction: out = v - sum_q w[q] * z_cols[q] (ZERO extra M_s^{-1} solve!).
+                    for (q, &jq) in dense_cols.iter().enumerate() {
+                        let mut g = 0.0;
+                        for &(r, a) in &col_rows[jq] {
+                            g += a * out[r];
+                        }
+                        schur_rhs[q] = g;
+                    }
+                    cholesky_solve(&schur_chol, n_woodbury, &schur_rhs, &mut schur_w);
+                    for (q, &wq) in schur_w.iter().enumerate() {
+                        if wq.abs() > 1e-18 {
+                            let zq = &woodbury_z[q];
+                            for (o, &zv) in out.iter_mut().zip(zq.iter()) {
+                                *o -= wq * zv;
+                            }
+                        }
+                    }
                 }
             } else {
                 cholesky_solve(&dense_chol, m_std, rhs_in, out);

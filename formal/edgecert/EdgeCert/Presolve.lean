@@ -179,4 +179,35 @@ theorem dual_record_monotone_sound (best_lb new_lb opt : Int)
   unfold maxInt
   split <;> omega
 
+/-- **Theorem 18 (`woodbury_schur_rank1_identity`):**
+    Formalizes the exact Sherman–Morrison–Woodbury Schur-complement algebraic identity powering
+    Wave 13A dense-column splitting (`src/search/ipm.rs`, Andersen & Andersen 2000):
+    In scalar exact ring arithmetic, if `m * v = r`, `m * z = u`, and `(inv_d + u * z) * w = u * v`
+    (with `inv_d * d = 1` cleared as `d * (inv_d * w) = w`), then
+    `(m + u * d * u) * (v - z * w) = r` — verifying exact rank-update equivalence! -/
+theorem woodbury_schur_rank1_identity
+    (m u d inv_d r v z w : Int)
+    (hmv : m * v = r)
+    (hmz : m * z = u)
+    (hd : inv_d * d = 1)
+    (hschur : (inv_d + u * z) * w = u * v) :
+    (m + u * d * u) * (v - z * w) = r := by
+  have h1 : (m + u * d * u) * (v - z * w) =
+      m * v - m * z * w + u * d * (u * v - u * z * w) := by
+    simp only [Int.add_mul, Int.mul_sub, Int.mul_assoc]
+    omega
+  rw [h1, hmv, hmz]
+  have h2 : u * v - u * z * w = inv_d * w := by
+    have : inv_d * w + u * z * w = u * v := by
+      rw [← Int.add_mul]; exact hschur
+    omega
+  rw [h2]
+  have h3 : u * d * (inv_d * w) = u * ((inv_d * d) * w) := by
+    simp only [Int.mul_assoc]
+    have hcomm : d * (inv_d * w) = inv_d * (d * w) := by
+      rw [← Int.mul_assoc, Int.mul_comm d inv_d, Int.mul_assoc]
+    rw [hcomm]
+  rw [h3, hd, Int.one_mul]
+  omega
+
 end EdgeCert

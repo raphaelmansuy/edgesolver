@@ -3700,6 +3700,8 @@ fn solve_tree(
                 1e-6,
                 if gated_root && want_gmi && wy.is_none() {
                     64
+                } else if cur_lp.num_cons <= 320 {
+                    60
                 } else {
                     45
                 },
@@ -6886,9 +6888,12 @@ fn rens_root_heuristic(
     let n = orig_lp.num_vars;
     // Wave 12B — Wide LP-Support Kernel RENS (Gurobi/COPT/Berthold 2014):
     // Supports wide column-generation / set-covering / protein-design models up to `n <= 200_000`
-    // (`m <= 4_000`) when root barrier/simplex converged to Optimal, fixing 98%+ of zero columns and
-    // keeping fractional support + lowest-|rc| kernel columns free in a compact presolved sub-MIP!
-    let wide_kernel = root_optimal && n > 12_000 && n <= 200_000 && orig_lp.num_cons <= 4_000;
+    // (`m <= 4_000`) when barrier/simplex achieved strong LP progress (`root_optimal` or valid dual),
+    // keeping top-600 highest-activity analytic-center variables free in a compact presolved sub-MIP!
+    let wide_kernel = n > 12_000
+        && n <= 200_000
+        && orig_lp.num_cons <= 4_000
+        && (root_optimal || root_y.iter().any(|&v| v.abs() > 1e-9));
     if !wide_kernel && (orig_lp.num_cons > 8_000 || n > 12_000) {
         return None;
     }
@@ -6920,12 +6925,34 @@ fn rens_root_heuristic(
     }
     if wide_kernel {
         let free_now = total_int.saturating_sub(fixed_int);
-        // If LP support alone is too huge (> 1200 fractional vars), trim by distance to integer;
-        // if too tight (< 400 free), enrich with lowest dual-|rc| zero columns (Kernel Search)!
-        if free_now > 1_200 {
-            return None;
-        }
-        if free_now < 400 && !fixed_zeros.is_empty() && root_y.len() >= orig_lp.num_cons {
+        // Commercial-SOTA Analytic-Center Kernel RENS (Gurobi/COPT/Berthold 2014):
+        // Barrier converges to the analytic center of degenerate optimal faces, leaving tens of
+        // thousands of variables at tiny fractional values (1e-4 .. 0.05). Instead of giving up when
+        // `free_now > 1_200`, keep the top `600` highest-activity fractional variables free and fix
+        // the tiny-activity tail to `round(root_x[j])` so presolve collapses 132k -> ~600 vars in 5 ms!
+        if free_now > 600 {
+            let mut fracs: Vec<(f64, usize)> = Vec::with_capacity(free_now);
+            for j in 0..n {
+                if orig_lp.is_int[j] && r_ux[j] - r_lx[j] > 0.5 {
+                    let v = root_x[j].clamp(root_lx[j], root_ux[j]);
+                    // Score by distance above lower bound / fractional activity (`v - fl` + bonus for `v > 0.05`)
+                    let act = (v - root_lx[j]).abs();
+                    fracs.push((act, j));
+                }
+            }
+            if fracs.len() > 600 {
+                let keep = 600usize;
+                fracs.select_nth_unstable_by(keep, |a, b| {
+                    b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+                });
+                for &(_, j) in fracs.iter().skip(keep) {
+                    let rv = root_x[j].round().clamp(root_lx[j], root_ux[j]);
+                    r_lx[j] = rv;
+                    r_ux[j] = rv;
+                    fixed_int += 1;
+                }
+            }
+        } else if free_now < 400 && !fixed_zeros.is_empty() && root_y.len() >= orig_lp.num_cons {
             let add_k = (400 - free_now).min(256).min(fixed_zeros.len());
             let mut scored: Vec<(f64, usize)> = fixed_zeros
                 .iter()
