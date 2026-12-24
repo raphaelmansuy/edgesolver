@@ -41,6 +41,14 @@ test("every picture has a description and every picture file is used", () => {
   assert.deepEqual(unused, []);
 });
 
+test("the illustrated PDF is linked from the README and published with the site", () => {
+  const pdf = "docs/kortral-ai-agent-guide.pdf";
+  assert.ok(fs.readFileSync(path.join(root, pdf)).subarray(0, 5).equals(Buffer.from("%PDF-")));
+  assert.ok(read("README.md").includes(`](${pdf})`));
+  assert.ok(read("site/pages.mjs").includes("assets/kortral-ai-agent-guide.pdf"));
+  assert.ok(read("site/build.mjs").includes("../docs/kortral-ai-agent-guide.pdf"));
+});
+
 test("only the current product name is used", () => {
   const old = /edge[-_ ]?solver|\b(lib)?zz(?![a-z])/i;
   const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).stdout.split("\n").filter(Boolean);
@@ -81,7 +89,7 @@ test("the AI agent scenarios: files are current, plans are legal, and the number
   const file = (n) => path.join(root, `examples/agents/${n}.json`);
   const usd = (v) => `$${Math.round(v).toLocaleString("en-US")}`;
   const said = (...all) => all.forEach((s) => assert.ok(text.includes(s), `the scenarios should say "${s}"`));
-  const before = Object.fromEntries(fs.readdirSync(path.join(root, "examples/agents")).map((f) => [f, read(`examples/agents/${f}`)]));
+  const before = Object.fromEntries(fs.readdirSync(path.join(root, "examples/agents")).filter((f) => f.includes(".")).map((f) => [f, read(`examples/agents/${f}`)]));
   assert.equal(spawnSync("python3", [path.join(root, "examples/agents/make.py")]).status, 0);
   for (const [f, was] of Object.entries(before)) assert.equal(read(`examples/agents/${f}`), was, `${f} is out of date: run examples/agents/make.py`);
   const solve = (n) => { const r = call(["--solve-json", file(n)]); assert.equal(r.status, "Optimal", n); assert.ok(r.violation <= 1e-6, n); return r; };
@@ -108,6 +116,20 @@ test("the AI agent scenarios: files are current, plans are legal, and the number
   assert.equal(van.verified, true);
   said(`${Math.round(van.total_distance)} km`);
   assert.ok(van.total_distance >= 410.2, "shorter than the proven shortest");
+});
+
+test("the recorded AI trials still score what the PDF guide says", () => {
+  const r = spawnSync("python3", [path.join(root, "examples/agents/check_trials.py"), "--json"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const trials = JSON.parse(r.stdout);
+  const group = (c, model, kortral) => trials.filter((t) => t.case === c && t.model === model && t.kortral === kortral);
+  assert.ok(trials.every((t) => t.broken.length === 0));
+  for (const c of ["shortage", "orderbook", "workshop"]) assert.equal(group(c, "Claude Opus 5.6", false).filter((t) => t.best).length, 5, c);
+  for (const c of ["orderbook", "workshop"]) assert.equal(group(c, "Claude Opus 5.6", true).filter((t) => t.best).length, 5, c);
+  assert.equal(group("delivery-day", "Claude Opus 5.6", false).filter((t) => t.best).length, 2);
+  const light = group("orderbook", "GPT-6 Luna", false);
+  assert.equal(light.filter((t) => t.score < 0).length, 4);
+  assert.ok(light.every((t) => t.claimed !== t.score));
 });
 
 test("every HXM and FlatZinc example in the language guide can be solved", { skip }, () => {

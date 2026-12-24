@@ -149,7 +149,7 @@ See [Use it with AI agents](#use-it-with-ai-agents) below.
 
 ## Use it with AI agents
 
-An AI assistant reads messy notes well and does large sums badly. Kortral is the opposite. Connect the two: the assistant writes the model, and Kortral does the arithmetic.
+An AI assistant reads messy notes well. The plan it writes may be right or wrong, and both look the same. Kortral finds the best plan and proves it. Connect the two: the assistant writes the model, and Kortral does the arithmetic.
 
 ![You ask in plain words, the assistant writes a model, Kortral solves it, and the answer comes back with its score](docs/images/ai-loop.png)
 
@@ -189,6 +189,10 @@ Claude Desktop, Cursor and many others use a settings file:
 | “Acme wants 500 brackets in two weeks. Can we?” | Is overtime allowed, and how much? | Yes, with 15.6 hours of overtime. **$3,018 profit** is left |
 | “The board wants less CO₂. What does it cost?” | Which goods are urgent? | **23% less CO₂ for 2.2% more** cost |
 | “Van 3 is dead. New routes NOW” | Does anyone need a delivery before noon? | Three trips for two vans, **85 km less** than the usual habit |
+
+**[Read the illustrated guide (PDF, 17 pages)](docs/kortral-ai-agent-guide.pdf)**: one business case from start to finish, a test of AI models with and without Kortral, and the set-up for ChatGPT, Claude, Pi and Grok.
+
+[![The illustrated guide: From messy emails to the best plan](docs/images/kortral-guide-cover.png)](docs/kortral-ai-agent-guide.pdf)
 
 The companies are invented, the calculations are real. [Follow all five from the first email to the final reply](docs/ai-agent-scenarios.md), with files you can run.
 
@@ -239,6 +243,7 @@ We ran these tests ourselves, on one computer, and nobody has repeated them yet.
 | Put it in a web page | [WebAssembly guide](bindings/wasm/README.md) |
 | Use Kortral with an AI assistant or agent | [AI agent guide](docs/ai-agents.md) |
 | See realistic requests solved from start to finish | [Five days with an AI agent and Kortral](docs/ai-agent-scenarios.md) |
+| Give a manager one document to read | [From messy emails to the best plan (PDF)](docs/kortral-ai-agent-guide.pdf) |
 | Look up every tool input and output | [Tool reference](skills/kortral/references/schemas.md) |
 | Change this website | [Website guide](site/README.md) |
 

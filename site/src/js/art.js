@@ -166,3 +166,6 @@ export function face(i, mood = 0, coat = [C.coral, C.blue, C.green, C.sun, C.pin
   const brow = mood < 0 ? `<path d="M15 21l6 2.5M33 21l-6 2.5" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>` : "";
   return `<svg class="face" viewBox="0 0 48 48" aria-hidden="true"><path d="M7 48q2-10 17-10t17 10z" fill="${coat}"/><circle cx="24" cy="26" r="14" fill="${skin}"/><g fill="${hair}">${style}</g><circle cx="19" cy="27" r="1.9" fill="${INK}"/><circle cx="29" cy="27" r="1.9" fill="${INK}"/>${brow}<path d="${mouth}" stroke="${INK}" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`;
 }
+
+// Building blocks for other scenes, such as the cover of the PDF guide.
+export { bikeIso, box, cyl, dark, disc, flat, light, poly, quadL, quadR, roof, shadow, winL, winR, LOTS };

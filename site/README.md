@@ -79,3 +79,14 @@ node site/build.mjs && node site/illustrations.mjs
 ## Licences
 
 The code is under the same licence as Kortral. The fonts Fredoka, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono are under the SIL Open Font License; the texts are in `assets/fonts/`.
+
+## The PDF guide
+
+`docs/kortral-ai-agent-guide.pdf` is built from `site/pdf/`. The build solves every example again and stops if the text and the results no longer agree.
+
+```bash
+cargo build --locked --release
+node site/pdf/build.mjs
+```
+
+It needs Google Chrome and Python 3. With `pypdf` installed, the author and keywords are added too.
