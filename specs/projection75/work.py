@@ -32,12 +32,12 @@ def isolate(source):
 
 def main():
     helper = Path("src/search/mip/construction.rs").read_text()
-    common = "use edgesolver::lp::LinearProgram;\n"
+    common = "use kortral::lp::LinearProgram;\n"
     common += helper[helper.index("fn valid(") : helper.index("fn positive(")]
     common += helper[helper.index("fn row(") : helper.index("fn incident(")]
     runner = """
 fn main(){
-    let lp=edgesolver::mps::parse(&std::fs::read_to_string("tmp/71/trento1.mps").unwrap()).unwrap().lp;
+    let lp=kortral::mps::parse(&std::fs::read_to_string("tmp/71/trento1.mps").unwrap()).unwrap().lp;
     let model=Cover::read(&lp).unwrap();
     for limit in [1024,4096,16384]{
         let (bound,_,iters)=model.price(&lp,limit);
@@ -61,7 +61,7 @@ fn main(){
                     "-L",
                     "dependency=target/release/deps",
                     "--extern",
-                    "edgesolver=target/release/libedgesolver.rlib",
+                    "kortral=target/release/libkortral.rlib",
                     str(src),
                     "-o",
                     str(binary),

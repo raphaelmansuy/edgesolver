@@ -1,518 +1,165 @@
 # Kortral
 
-**Kortral is a multi-paradigm mathematical optimization engine written in pure safe Rust (`#![forbid(unsafe_code)]`)—running natively across multi-core CPUs, 100% locally in web browsers via WebAssembly (`wasm32-unknown-unknown`), and optionally on GPUs, backed by a zero-Mathlib Lean 4 formal soundness kernel (`KortralCert`).**
+**Kortral finds the best plan when there are too many plans to check.** Which van goes where. Who works on Saturday. What to make with the material you have. You describe the choices, the goal and the rules. Kortral returns the best plan it can find and tells you whether it is proven to be the best.
+
+It is free, open source and written in safe Rust. It runs in a web page, on the command line, from Python, or as a tool for an AI assistant.
 
 [![CI](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml)
+[![Website](https://github.com/raphaelmansuy/kortral/actions/workflows/pages.yml/badge.svg)](https://raphaelmansuy.github.io/kortral/)
 [![Lean 4](https://github.com/raphaelmansuy/kortral/actions/workflows/lean4.yml/badge.svg)](https://github.com/raphaelmansuy/kortral/actions/workflows/lean4.yml)
-[![Release](https://img.shields.io/github/v/release/raphaelmansuy/kortral)](https://github.com/raphaelmansuy/kortral/releases)
 [![License: AGPL v3 / Commercial](https://img.shields.io/badge/License-AGPL%20v3%20%7C%20Commercial-blue.svg)](LICENSING.md)
-[![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
-[![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
-[![WebAssembly](https://img.shields.io/badge/WASM-wasm32--unknown--unknown%20(2.24%20MB%20gz)-654FF0.svg)](bindings/wasm/README.md)
-[![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28%20Built--In%20Server-10B981.svg)](skills/kortral/SKILL.md)
-[![Lean 4 Proofs](https://img.shields.io/badge/Lean%204%20KortralCert-33%20theorems%20%C2%B7%200%20sorry-informational.svg)](formal/kortralcert/)
 
-See the latest verified [**231-Model Frozen MIPLIB 2017 & 15 s Generalization Report (Wave 20 · Spec 110)**](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md), the [**Full WebAssembly & V8 Verification Report (Wave 21 · Spec 111)**](specs/111-wave21-full-wasm32-web-solver-app.md), and earlier baseline assessments ([Spec 67](specs/67-edgesolver-assessment.md), [Spec 70](specs/70-integrity-and-bounds.md)) for full methodology, reproducible comparisons, and limitations.
+[Your problem](#which-problem-do-you-have) · [How it works](#how-it-works) · [Get started](#get-started) · [AI agents](#use-it-with-ai-agents) · [Comparison](#how-it-compares-with-other-solvers) · [Documentation](#documentation)
 
-![Kortral: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
+## Play first: Kortral Town
 
-> **Featured Articles:**
-> - [**Neuro-Symbolic AI Agents: Combining LLMs with Kortral for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-kortral.md) — MCP servers, self-healing `--iis` loops, browser WASM agents, shadow-price co-pilots, and 10 high-leverage business verticals.
-> - [**Formally Verified Optimization: Pairing Kortral with Lean 4**](docs/articles/lean4-formally-verified-optimization-kortral.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md) · [`formal/kortralcert/`](formal/kortralcert/)) — Zero-Mathlib Lean 4 soundness proofs (33 machine-checked zero-`sorry` theorems), `ProofTape` emitters, VIPR/Farkas checkers, and verified AI-agent policy guardrails.
+[![Kortral Town: eleven buildings, each one a playable business problem](docs/images/kortral-town.png)](https://raphaelmansuy.github.io/kortral/)
 
-Kortral brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
+**[Open Kortral Town](https://raphaelmansuy.github.io/kortral/)** and try eleven real business problems by hand. Then ask Kortral for the best answer. Everything is solved on your own device with WebAssembly, so there is nothing to install and nothing leaves your browser.
 
-1. **Linear Programming (LP)** — Dense & Hypersparse Gilbert–Peierls Forrest–Tomlin Dual/Primal Simplex with BFRT & 106-bit Dekker–Knuth double-double iterative refinement, Thinned Nested-Dissection Supernodal Sparse $LDL^T$ Mehrotra + Ye–Todd–Mizuno HSD Barrier + Crossover Dual Push, Concurrent Root LP Portfolio Racing (`Simplex || Barrier`), and Halpern-Restarted rPDHG.
-2. **Mixed-Integer Linear Programming (MILP)** — Incremental PaPILO-style Event-Queue Presolve (`presolve/event_queue.rs` with 2-SAT Tarjan SCC, probing Big-M, shifted/subset row domination, multi-term eq aggregation, fill-canceling sparsification, monotone binary substitution), Asynchronous Work-Stealing Multi-Core Branch-and-Cut + Live ALNS/FP2/FJ worker (`mip/async_bc.rs`) + `ConcurrentMIP`, GMI / 2-Row Tableau GMI / Balas Lift-and-Project / 3–4-Row Aggregated c-MIR / Mixing-Set / GF(2) 0-1/2 / Implied-VUB / Flow-Cover / `(l, S)` Lot-Sizing / Automatic Benders / Günlük–Linderoth Perspective cuts, Global Dynamic Cut Pool, Mid-Tree Restarts, Saucy 1-WL Symmetry & Orbitopes, Minimal **IIS** Conflict Refiner (`--iis`), **VIPR** Branch-and-Bound Proof Certificates (`--proof`), and **ProofTape** + Lean 4 **`KortralCert`** verification.
-3. **Vehicle Routing (CVRP & VRPTW)** — Bandit-SISR / HGS large-scale heuristic routing (up to 30,000 stops) **and** Exact Branch-Price-and-Cut (Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, RCAF + A\* Route Enumeration → Set-Partitioning MILP, and concurrent `HGS ↔ BPC` triad).
-4. **Constraint Programming & Scheduling (CP / FlatZinc / JSSP)** — Lazy-domain CDCL / Lazy Clause Generation (LCG) with Hall-interval `AllDifferent`, Time-Table + Energetic `Cumulative`, `Disjunctive`, `Circuit`, `Diffn`, `Regular` (DFA), `LexLessEq`, `CountEq`, embedded 512-row `LinearLpTheory`, Galloping Core-Guided Lower-Bound Certifier, and `wave_n6` 1M-operation scheduling.
-5. **Continuous Nonlinear Programming (NLP & AC-OPF)** — Reverse-mode & compiled SIMD `TemplateBlock` 1st/2nd-order HVP automatic differentiation, 8-column register-tiled supernodal parallel-subtree $LDL^T$ Newton-KKT barrier solver, and Active-Set SQP crossover (solves 100k-variable AC-OPF in ~6.6 s).
-6. **Global Nonconvex MINLP** — Factorable McCormick, Meyer–Floudas trilinear `x·y·z`, odd-cube `x³`, even-quartic `x⁴/x⁶`, fractional `x/y`, trig `sin/cos`, Shor SDP spectral cuts, perspective cones, Ryoo–Sahinidis zero-cost Marginal Reduced-Cost Range Reduction, Batched GPU `SpMM` OBBT, and deterministic parallel spatial Branch-and-Cut.
-7. **Zero-Backend WebAssembly (`wasm32-unknown-unknown`) & Optional GPU Acceleration** — Compiles cleanly to a `2.24 MB` gzipped browser WebAssembly module (`bindings/wasm/`) with `performance.now()` hard deadlines and a Web Worker Studio, alongside isolated binary IPC GPU accelerators (`kortral-cuda`, `kortral-wgpu`, `kortral-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM`.
+Each game explains the problem in plain English, shows how to model it, and gives you the exact text that Kortral solves, ready to copy.
 
----
+![Four of the games: delivery routes, a hospital rota, a festival and a factory schedule](docs/images/kortral-games.png)
 
-## Why Kortral?
+## Which problem do you have?
 
-Use a single safe-Rust engine across server CPUs, edge devices, Python/C++, and client-side web browsers. The engines share model IR, lock-free bound exchange (`BoundBus`), clause learning, presolve, and LP relaxations—with strict hard-deadline compliance and outward-rounded dual-bound certification.
+| You want to | The question | Play | Kind of model |
+|---|---|---|---|
+| **Spend less** | Which van goes where, and in what order? | [Delivery routes](https://raphaelmansuy.github.io/kortral/games/delivery-routes/) | Vehicle routing |
+| | How many depots do we need, and where? | [Where to open depots](https://raphaelmansuy.github.io/kortral/games/depot-locations/) | Facility location |
+| | What is the cheapest mix that still passes the test? | [The cheapest recipe](https://raphaelmansuy.github.io/kortral/games/cheapest-recipe/) | Blending |
+| **Earn more** | Which products deserve our time and material? | [What to make this week](https://raphaelmansuy.github.io/kortral/games/product-mix/) | Product mix |
+| | When should the battery charge, and when should it sell? | [When to charge](https://raphaelmansuy.github.io/kortral/games/battery-trading/) | Energy storage |
+| | We can't fund everything. What do we pick? | [Which projects to fund](https://raphaelmansuy.github.io/kortral/games/project-portfolio/) | Capital budgeting |
+| | What should we charge? | [Setting the right prices](https://raphaelmansuy.github.io/kortral/games/ticket-prices/) | Nonlinear pricing |
+| **Waste less** | How do we cut big rolls and throw away less? | [Cutting rolls](https://raphaelmansuy.github.io/kortral/games/cutting-rolls/) | Cutting stock |
+| **Keep promises** | Which job goes on which machine next? | [The factory schedule](https://raphaelmansuy.github.io/kortral/games/factory-schedule/) | Job-shop scheduling |
+| | Who works when, and is it fair? | [A rota people can live with](https://raphaelmansuy.github.io/kortral/games/fair-rota/) | Staff rostering |
+| | Why can't we do all of this at once? | [The impossible promise](https://raphaelmansuy.github.io/kortral/games/impossible-promises/) | Conflict finding |
 
-```text
-                ┌────────────────────────────────────────────────────┐
-                │   Frontends, Bindings & Runtimes                   │
-                │   .hxm · .mps (+INDICATORS) · .lp · .nl · .fzn     │
-                │   Rust Crate · C-ABI · Python NumPy CSR · Pyomo    │
-                │   Browser WebAssembly (wasm32 + Web Worker) · LSP  │
-                └─────────────────────────┬──────────────────────────┘
-                                          ▼
-  ┌────────────────────────────────────────────────────────────────────────────────┐
-  │                 Shared Pure-Safe-Rust Core (#![forbid(unsafe_code)])           │
-  │  ┌──────────────┐ ┌────────────────┐ ┌─────────────────┐ ┌──────────────────┐  │
-  │  │ BoundBus 3.0 │ │ WatchedClauseDb│ │  4-Tier Warm LP │ │  TemplateBlock   │  │
-  │  │ lock-free    │ │ 1-UIP Farkas   │ │  Simplex / HSD  │ │  SIMD Jacobian & │  │
-  │  │ primal/dual/ │ │ conflict DB    │ │  106-bit DD LDL │ │  2nd-order HVP   │  │
-  │  │ clause hub   │ │ + ProofTape    │ │  + Crossover    │ │  (NLP & MINLP)   │  │
-  │  └──────────────┘ └────────────────┘ └─────────────────┘ └──────────────────┘  │
-  └───────┬────────────────────┬────────────────────┬────────────────────┬─────────┘
-          ▼                    ▼                    ▼                    ▼
-   ┌─────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-   │  MILP B&C   │     │  Exact BPC & │     │  CDCL / LCG  │     │  Spatial     │
-   │  Event-Q    │◄───►│  HGS / SISR  │◄───►│  CP-SAT &    │◄───►│  MINLP &     │
-   │  Cuts / IIS │     │  CVRP/VRPTW  │     │  Scheduling  │     │  IPOPT / SQP │
-   │  VIPR Proof │     │  Bucket-Graph│     │  FlatZinc    │     │  AC-OPF      │
-   └──────┬──────┘     └──────────────┘     └──────────────┘     └──────┬───────┘
-          │                                                             │
-          ├────────────────► Lean 4 KortralCert (33 zero-sorry proofs) ─┤
-          └────────────────► Optional GPU IPC (CUDA · WebGPU · Metal)  ◄┘
+Prefer to read? The same material is in [Business problems in plain English](docs/business-problems.md).
+
+### Is it worth the trouble?
+
+Many people solve these problems with a sensible habit, such as “drive to the nearest stop” or “make the most profitable product first”. We compared such habits with the best plan in nine of the games:
+
+![How far a sensible habit falls short of the best plan in nine games, from 6% for delivery routes to 56% for battery trading](docs/images/habit-or-solver.png)
+
+These are small teaching examples, not a forecast for your company.
+
+## How it works
+
+Every model answers three questions. What can you **decide**? What do you **want**? What must be **true**?
+
+![Three questions go in, a plan with its score and its proof comes out](docs/images/how-it-works.png)
+
+A joiner makes tables and chairs. A table earns $40 and takes 2 hours. A chair earns $30 and takes 1 hour. She has 100 hours and 80 planks, and each piece uses one plank. Save this as `joiner.lp`:
+
+```lp
+Maximize
+ profit: 40 tables + 30 chairs
+Subject To
+ work: 2 tables + chairs <= 100
+ wood: tables + chairs <= 80
+General
+ tables chairs
+End
 ```
 
-The LP bound evaluator encloses reduced costs and rounds sums downward using basis-BTRAN and projected dual-cone verification. For decisions requiring machine-checked optimality, combine `--proof` (VIPR 1.0 + `viprchk`) with `ProofTape` and the Lean 4 `KortralCert` kernel in `formal/kortralcert/`. GPU status codes alone never certify infeasibility.
+Then run `kortral joiner.lp`:
 
----
+```json
+{
+  "status": "Optimal",
+  "objective": 2600.0,
+  "decisions": { "chairs": 60.0, "tables": 20.0 }
+}
+```
 
-## Quick Start
+(The real answer has a few more fields.) Make 20 tables and 60 chairs, and earn $2,600. The status says how sure Kortral is:
 
-### Prerequisites
-- **Rust 1.88+** (edition 2024) — no external C/C++/Fortran libraries required.
-- Optional: **Rust `wasm32-unknown-unknown` target + Node.js 22+** for browser WebAssembly, **Python 3.10+ & NumPy** for native Python bindings, **Lean 4 (`elan`/`lake`)** for `formal/kortralcert/`, **NVIDIA CUDA (`nvcc`)** for `kortral-cuda`, or **Vulkan/Metal/DX12** for `kortral-wgpu`.
+| Status | What it means |
+|---|---|
+| `Optimal` | Proven. No plan that keeps your rules can do better. |
+| `Feasible` | A plan that keeps every rule, without proof that it is the best. |
+| `Infeasible` | Your rules contradict each other. Add `--iis` to find a smallest group that clashes. |
+| `Unbounded` | The goal can grow forever. A limit is missing. |
 
-### Build & Run Natively in 30 Seconds
+New to this? [Learn to model](https://raphaelmansuy.github.io/kortral/learn/) takes this example step by step.
+
+## Get started
+
+### In the browser, with nothing to install
+
+Open the [Studio](https://raphaelmansuy.github.io/kortral/studio/), write or paste a model, and press Solve.
+
+### On the command line
+
+You need [Rust](https://rustup.rs) 1.88 or newer, and nothing else.
 
 ```bash
 git clone https://github.com/raphaelmansuy/kortral.git
 cd kortral
-
-# Build the pure safe Rust release binary
 cargo build --locked --release
 
-# Run the full verification suite (459 unit, integration, and doc tests)
-cargo test --locked --release
-
-# Solve your first model (.hxm)
+./target/release/kortral joiner.lp hxTimeLimit=10
 ./target/release/kortral examples/packing.hxm inFileName=data/packing.txt
 ```
 
-### Build & Run 100% In-Browser (WebAssembly)
+### In your own web page
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo build --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown --release
-cp target/wasm32-unknown-unknown/release/kortral_wasm.wasm bindings/wasm/web/
-
-# Verify all 10 formats (including real MIPLIB .mps) inside Node.js V8
-node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
-
-# Launch the zero-backend Browser Web Solve Studio at http://localhost:8080/web/
-python3 -m http.server 8080 --directory bindings/wasm
+cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
 ```
 
-### Supported Input Formats & CLI Modes
+```js
+import { Kortral } from "./kortral.js"; // from bindings/wasm/
 
-```bash
-kortral MODEL.hxm [inFileName=FILE] [solFileName=FILE] [name=VALUE ...] [hxTimeLimit=S] [hxNbThreads=N] [hxSeed=N]
-kortral MODEL.mps [hxTimeLimit=S] [hxSeed=N] [--proof OUT.vipr] [--iis]
-kortral MODEL.lp  [hxTimeLimit=S] [hxSeed=N]
-kortral MODEL.nl  [hxTimeLimit=S] [hxSeed=N]
-kortral MODEL.fzn [hxTimeLimit=S]
-kortral --solve-json  [FILE|-] [--iis] [--slacks] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]
-kortral --pareto-json [FILE|-] [hxTimeLimit=S] [hxSeed=N]
-kortral --solve-vrp   [FILE|-] [hxTimeLimit=S]
-kortral --check-hxm   [FILE|-]
-kortral --mcp
-kortral --mcp-http [--bind 127.0.0.1:8080] [--path /mcp] [--allow-origin ORIGIN] [--auth-token TOKEN]
-kortral --capabilities
-kortral pmedian GRAPH [--seed N] [--starts N]
-kortral kmeans  CSV K [--seed N] [--starts N]
-kortral --lsp
+const solver = await Kortral.load("./kortral_wasm.wasm");
+const answer = solver.solveLp(modelText, { timeLimitMs: 2000 });
+console.log(answer.status, answer.decisions);
 ```
 
----
+The compressed download is about 2.3 MB. See the [WebAssembly guide](bindings/wasm/README.md).
 
-## Tutorials
-
-### Tutorial 1: Modeling with `.hxm` (Expression DAG, Constraints & CLI)
-
-Kortral natively compiles and solves `.hxm` models (a clean expression-based modeling language supporting `bool`, `int`, `float`, `list`, `partition`, `interval`, and `set` decisions).
-
-Create `knapsack.hxm`:
-
-```text
-function input() {
-    weights = {2, 3, 4, 5, 7};
-    values  = {6, 8, 9, 12, 16};
-}
-
-function model() {
-    for [i in 0...5] { take[i] <- bool(); }
-
-    constraint sum[i in 0...5](weights[i] * take[i]) <= 10;
-    maximize   sum[i in 0...5](values[i] * take[i]);
-}
-```
-
-Run it from the CLI:
-
-```bash
-./target/release/kortral knapsack.hxm
-```
-
-You can also try the built-in examples right away:
-
-```bash
-./target/release/kortral examples/tour.hxm hxSeed=7
-./target/release/kortral examples/balance.hxm
-./target/release/kortral examples/dispatch.hxm solFileName=dispatch.sol
-./target/release/kortral examples/cumulative.hxm inFileName=data/packing.txt
-./target/release/kortral kmeans data/iris.csv 3 --seed 0 --starts 12
-./target/release/kortral pmedian data/graph.txt
-```
-
----
-
-### Tutorial 2: Solving MILPs (`.mps` / `.lp`), Exporting VIPR Proofs & Finding Minimal IIS
-
-Kortral parses standard **MPS** (including `INDICATORS`) and **CPLEX LP** files directly, outputs JSON with verified primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR 1.0** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
-
-#### 1. Solve a `.lp` file
-
-Create `production.lp`:
-
-```lp
-Maximize
- obj: 40 x1 + 30 x2
-Subject To
- labor:   2 x1 +   x2 <= 100
- wood:      x1 +   x2 <= 80
- demand:    x1        <= 40
-Bounds
- x1 >= 0
- x2 >= 0
-Generals
- x1 x2
-End
-```
-
-```bash
-./target/release/kortral production.lp hxTimeLimit=5
-```
-
-#### 2. Export a Certified VIPR Proof (`.mps` / `.lp`)
-
-```bash
-./target/release/kortral my_problem.mps hxTimeLimit=10 --proof certificate.vipr
-```
-
-The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for exact rational reconstruction (build with `--no-default-features` to omit them). Verify the exported certificate independently against [viprchk](https://github.com/scipopt/vipr) and HiGHS using `scripts/check_vipr.py`:
-
-```bash
-./target/release/kortral input.lp --proof result.vipr > result.json
-python3 scripts/check_vipr.py input.lp result.json result.vipr
-```
-
-#### 3. Diagnose an Infeasible Model with Minimal IIS (`--iis`)
-
-```bash
-./target/release/kortral infeasible_model.mps --iis
-```
-
----
-
-### Tutorial 3: Native Python NumPy CSR Binding, Modeling SDK & Pyomo
-
-Kortral ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/kortral`) that pass NumPy CSR pointers into Rust, alongside a high-level Pythonic modeling SDK (`python/kortral_sdk.py`) and Pyomo wrapper (`python/kortral_pyomo.py`).
-
-#### Build the Native Shared Library
+### From Python
 
 ```bash
 cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
 ```
 
-#### NumPy CSR LP / MILP & IIS in Python
-
-```python
-import numpy as np
-import kortral  # PYTHONPATH=python or `pip install -e python/`
-
-# Solve: min -3 x0 - 2 x1  s.t.  x0 + x1 <= 4,  0 <= x0 <= 2,  0 <= x1 <= 3,  x integer
-res = kortral.solve_csr(
-    c=np.array([-3.0, -2.0]),
-    lx=np.array([0.0, 0.0]),
-    ux=np.array([2.0, 3.0]),
-    row_ptr=np.array([0, 2], dtype=np.uint32),
-    col_idx=np.array([0, 1], dtype=np.uint32),
-    row_val=np.array([1.0, 1.0]),
-    lc=np.array([-np.inf]),
-    uc=np.array([4.0]),
-    is_int=np.array([1, 1], dtype=np.uint8),
-    time_limit_s=5.0,
-)
-print(res)
-# {'status': 'Optimal', 'x': array([2., 2.]), 'objective': -10.0, 'dual_bound': -10.0, 'violation': 0.0}
-
-# Diagnose an infeasible CSR system via Minimal IIS:
-iis = kortral.compute_iis_csr(
-    lx=np.array([0.0, 0.0]),
-    ux=np.array([1.0, 1.0]),
-    row_ptr=np.array([0, 2, 4], dtype=np.uint32),
-    col_idx=np.array([0, 1, 0, 1], dtype=np.uint32),
-    row_val=np.array([1.0, 1.0, 1.0, 1.0]),
-    lc=np.array([2.5, -np.inf]),
-    uc=np.array([np.inf, 1.5]),
-)
-print("Conflicting rows & bounds:", iis)
-```
-
-#### High-Level Python Modeling SDK
-
 ```python
 from python.kortral_sdk import KortralModel
 
 m = KortralModel()
-y = m.bool_var("open_plant")
-x = m.float_var(0.0, 10.0, "production")
-m.constraint(x <= 8.0 * y)
-m.maximize(12.0 * x - x * x - 15.0 * y)
+plant = m.bool_var("open_plant")
+tonnes = m.float_var(0, 10, "production")
+m.constraint(tonnes <= 8 * plant)          # only if the plant is open
+m.maximize(12 * tonnes - tonnes * tonnes - 15 * plant)
 
-res = m.solve(time_limit=2)
-print(res["status"], res["objectives"], res["decisions"])
-# Optimal [21.0] {'open_plant': 1.0, 'production': 6.0}
+answer = m.solve(time_limit=2)
+print(answer["status"], answer["decisions"])
+# Optimal {'open_plant': 1.0, 'production': 6.0}
 ```
 
----
+### With an AI assistant
 
-### Tutorial 4: Exact & Heuristic Vehicle Routing (CVRP) in Rust
+See [Use it with AI agents](#use-it-with-ai-agents) below.
 
-Kortral provides both **Bandit-SISR / HGS** routing heuristics and an **Exact Branch-Price-and-Cut** engine (`cvrp_bpc_exact_bound` / `cvrp_bpc_with_hgs_triad`) combining Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, and Route Enumeration → Set-Partitioning MILP.
+## Use it with AI agents
 
-```rust
-use std::time::Duration;
-use kortral::vrp_cg::cvrp_bpc_exact_bound;
+An AI assistant reads messy notes well and does large sums badly. Kortral is the opposite. Connect the two: the assistant writes the model, and Kortral does the arithmetic.
 
-fn main() {
-    // 4 customers + depot (index n = 4), symmetric integer distance matrix (stride = n + 1)
-    let n = 4;
-    let pts = [(10.0_f64, 0.0), (10.0, 5.0), (-10.0, 0.0), (-10.0, 5.0), (0.0, 0.0)];
-    let stride = n + 1;
-    let mut cost = vec![0i32; stride * stride];
-    for i in 0..stride {
-        for j in 0..stride {
-            cost[i * stride + j] = (pts[i].0 - pts[j].0).hypot(pts[i].1 - pts[j].1).round() as i32;
-        }
-    }
-    let demands = [4, 4, 4, 4];
-    let capacity = 8;
+![You ask in plain words, the assistant writes a model, Kortral solves it, and the answer comes back with its score](docs/images/ai-loop.png)
 
-    let (lb, ub, nodes) = cvrp_bpc_exact_bound(
-        n,
-        &cost,
-        &demands,
-        capacity,
-        1_000,
-        &[],
-        Duration::from_secs(2),
-    )
-    .expect("BPC certified");
-    println!("Certified CVRP: LB = {lb}, UB = {ub}, BPC nodes = {nodes}");
-}
-```
-
----
-
-### Tutorial 5: Constraint Programming & FlatZinc (`.fzn`)
-
-Kortral solves FlatZinc models directly from the CLI—including `alldifferent`, `cumulative`, `disjunctive`, `circuit`, `diffn`, `regular` (DFA), `lex_lesseq`, `count_eq`, and reified linear constraints—powered by a multi-threaded CDCL/LCG + Galloping Core-Guided LB + CP-LNS portfolio.
-
-Create `shifts.fzn`:
-
-```fzn
-var 1..2: d1; var 1..2: d2; var 1..2: d3; var 1..2: d4; var 1..2: d5;
-var 5..10: total;
-
-% DFA: state 1 = Day/start, state 2 = Night; forbid transition (state 2, symbol 2 -> 0)
-constraint fzn_regular([d1, d2, d3, d4, d5], 2, 2, [1, 2, 1, 0], 1, {1, 2});
-constraint int_lin_eq([1, 1, 1, 1, 1, -1], [d1, d2, d3, d4, d5, total], 0);
-
-solve maximize total;
-```
+**1. Connect.** The server that assistants need is built in. In Claude Code:
 
 ```bash
-./target/release/kortral shifts.fzn hxTimeLimit=3
-# Optimal total = 8  ([2, 1, 2, 1, 2])
+claude mcp add kortral -- /path/to/kortral/target/release/kortral --mcp
 ```
 
-Or construct a `CpModel` directly in Rust (`kortral::cdcl::solve_cp_portfolio`):
-
-```rust
-use std::time::Duration;
-use kortral::{
-    Status,
-    cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_portfolio},
-};
-
-let cp = CpModel {
-    names: (0..4).map(|i| format!("x{i}")).collect(),
-    lo: vec![1; 4],
-    hi: vec![4; 4],
-    constraints: vec![CpConstraint::AllDifferent(vec![0, 1, 2, 3])],
-    objective: CpObjective::MinimizeLinear(vec![(0, 4), (1, 3), (2, 2), (3, 1)], 0),
-};
-let sol = solve_cp_portfolio(&cp, Some(Duration::from_secs(2)), 4);
-assert_eq!(sol.status, Status::Optimal);
-assert_eq!(sol.objective, Some(20)); // x = [1, 2, 3, 4]
-```
-
----
-
-### Tutorial 6: Global Nonconvex MINLP & Smooth Nonlinear Optimization (NLP)
-
-Kortral lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
-
-```rust
-use std::{collections::BTreeMap, time::Duration};
-use kortral::{Options, Status, hxm, solve};
-
-fn main() -> kortral::Result<()> {
-    // Nonconvex bilinear + binary MINLP: exact global minimum = 4 * sqrt(6) ≈ 9.79796
-    let src = r#"
-        function model() {
-            y  <- bool();
-            x1 <- float(0, 6);
-            x2 <- float(0, 6);
-            constraint x1 * x2 >= 4 - 2 * y;
-            constraint x1 + x2 <= 8;
-            minimize 2 * x1 + 3 * x2 + 4 * y;
-        }
-    "#;
-    let (model, _) = hxm::compile(src, &BTreeMap::new(), None)?;
-    let sol = solve(&model, &Options {
-        time_limit: Some(Duration::from_secs(3)),
-        threads: 4,
-        ..Options::default()
-    })?;
-    assert_eq!(sol.status, Status::Optimal);
-    println!("Global MINLP optimum = {:.6} (viol = {:.2e})", sol.objectives[0], sol.violation);
-    Ok(())
-}
-```
-
-For large smooth NLPs (e.g., AMPL `.nl` files or 100k-variable AC-OPF), pass `.nl` directly to the CLI:
-
-```bash
-./target/release/kortral my_nlp.nl hxTimeLimit=10
-```
-
----
-
-### Tutorial 7: Cross-Vendor GPU Acceleration (WebGPU / Metal / NVIDIA CUDA) + Vertex Crossover
-
-Root `kortral` stays 100% `#![forbid(unsafe_code)]` with zero GPU dependencies. Optional hardware accelerators live under `accelerators/` and connect automatically over raw binary IPC (`< 2 ms` serialization):
-
-```bash
-# Cross-platform Vulkan / Metal / DX12 (macOS, Linux, Windows)
-cargo build --locked --release --manifest-path accelerators/wgpu/Cargo.toml
-
-# Native Apple Silicon Metal (macOS)
-cargo build --locked --release --manifest-path accelerators/metal/Cargo.toml
-
-# Native Linux NVIDIA CUDA FP64 (H100 / B200 / A100 / L40S)
-make -C accelerators/cuda ARCH=sm_90
-
-# Run HPR-LP 2.0 on GPU + independent CPU f64 certification (+ optional crossover)
-KORTRAL_GPU=1 KORTRAL_GPU_CROSSOVER=1 \
-KORTRAL_GPU_BIN=./accelerators/wgpu/target/release/kortral-wgpu \
-  ./target/release/kortral large_lp.mps hxTimeLimit=15
-```
-
-Setting `KORTRAL_GPU=1` also activates **Batched GPU `SpMM` Strong Branching** (`mip.rs`) and **Batched GPU `SpMM` Root OBBT** (`minlp.rs`) automatically.
-
----
-
-### Tutorial 8: Embedding in Rust, C/C++, and VS Code LSP
-
-#### Rust Crate (`Cargo.toml`)
-
-```toml
-[dependencies]
-kortral = { git = "https://github.com/raphaelmansuy/kortral.git" }
-```
-
-```rust
-use kortral::{hxm, solve, Status};
-
-fn main() -> kortral::Result<()> {
-    let source = "function model() { x <- int(1, 8); maximize x; }";
-    let (model, options) = hxm::compile(source, &Default::default(), None)?;
-    let sol = solve(&model, &options)?;
-    assert_eq!(sol.status, Status::Optimal);
-    assert_eq!(sol.objectives, [8.0]);
-    Ok(())
-}
-```
-
-Kortral also supports **lazy-cut / user-cut callbacks** (`kortral::mip::solve_mip_with_callback`), **incremental LP bound/objective updates** (`with_updated_bounds`, `with_updated_objective`), and **template caching** (`hxm::Template::parse`) for batch solving.
-
-#### Native C / C++ ABI (`bindings/c-abi`)
-
-`libkortral_capi.{so,dylib,dll}` exports `kortral_version()`, `kortral_solve_csr_f64(...)`, `kortral_solve_lp_duals_csr_f64(...)`, `kortral_compute_iis_csr_json(...)`, `kortral_solve_hxm_json(...)`, `kortral_solve_mps_json(...)`, and `kortral_free_string(ptr)`.
-
-#### VS Code / Neovim / Helix LSP (`editors/vscode-hxm`)
-
-Kortral includes a built-in JSON-RPC 2.0 Language Server (`kortral --lsp`) providing live diagnostics, hover documentation, autocompletion, and document symbols for `.hxm` files. See [`editors/vscode-hxm/README.md`](editors/vscode-hxm/README.md).
-
----
-
-### Tutorial 9: Zero-Backend In-Browser WebAssembly (`bindings/wasm/`)
-
-Kortral compiles cleanly to pure `wasm32-unknown-unknown` (`6.67 MB` raw / **`2.24 MB` gzipped**) with a zero-dependency ES Module & TypeScript SDK ([`bindings/wasm/kortral.js`](bindings/wasm/kortral.js), [`kortral.d.ts`](bindings/wasm/kortral.d.ts)) and a ready-to-run Web Worker browser studio ([`bindings/wasm/web/index.html`](bindings/wasm/web/index.html)).
-
-```js
-import { Kortral } from "./bindings/wasm/kortral.js";
-
-const solver = await Kortral.load("./kortral_wasm.wasm");
-
-const res = solver.solveLp(`
-Maximize
- obj: 40 x1 + 55 x2 + 65 x3 + 80 x4
-Subject To
- cap1: 2 x1 + 3 x2 + 4 x3 + 5 x4 <= 11
- cap2: 1 x1 + 2 x2 + 1 x3 + 3 x4 <= 6
-Bounds
- 0 <= x1 <= 3
- 0 <= x2 <= 3
-General
- x1 x2
-Binary
- x3 x4
-End`, { timeLimitMs: 2000, seed: 0 });
-
-console.log(res.status, res.objective, res.wall_ms); // Optimal 200 ~36 ms
-```
-
-See [`bindings/wasm/README.md`](bindings/wasm/README.md) for the complete API (`solveHxm`, `solveMps`, `solveLp`, `solveNl`, `solveFzn`, `solveModel`, `computeIis`, `solveVrp`) and Web Worker deployment guide.
-
----
-
-### Tutorial 10: Lean 4 Formal Soundness Kernel (`formal/kortralcert/`)
-
-Kortral's standalone, zero-Mathlib Lean 4 kernel (**`KortralCert`**, [`formal/kortralcert/`](formal/kortralcert/)) machine-checks **33 zero-`sorry` soundness theorems** covering Farkas LP dual lower bounds, presolve reductions (Big-M, SOS1 cliques, 2-SAT Tarjan SCC, row domination, multi-term substitution, sparsification, monotone binary substitution), cutting-plane validity (split disjunctions, Mixing-Set, GF(2) 0-1/2, Balas Lift-and-Project, Benders, Perspective cuts), `BoundBus` asynchronous work-stealing monotonicity, and `ProofTape` inductive composition.
-
-```bash
-cd formal/kortralcert
-lake build
-```
-
-In Rust, [`kortral::cert::tape::ProofTape`](src/cert/tape.rs) records auditable derivation steps, independently replays primal and dual witnesses against the unpresolved `LinearProgram`, and emits standalone Lean 4 certificates via `tape.to_lean4_certificate("my_solve")`.
-
----
-
-### Tutorial 11: AI Agents — Built-In MCP Server (`2026-07-28`), `SKILL.md` & JSON Stdin CLI
-
-Kortral is built from first principles to be used directly by AI Agents (**OpenCode**, **Claude Code**, **Claude Desktop**, **Codex**, **Cursor**, **LangGraph**) with **zero external runtime dependencies**:
-
-- **Native Built-In MCP Server (`kortral --mcp` & `kortral --mcp-http`):** Implements the **December 2026 MCP `2026-07-28` specification** over **both stdio and Streamable HTTP (`POST /mcp` + SSE `text/event-stream` + `GET /healthz`)** with DNS-rebinding `Origin` validation, multi-tenant Bearer auth, `Mcp-Method`/`Mcp-Name` (`=?base64?...?=`) header verification (`-32020`), **MCP Tasks (`io.modelcontextprotocol/tasks` — `tasks/get`, `tasks/update`, `tasks/cancel` for multi-minute MIPLIB solves up to 60 min)**, and legacy `initialize` (`2025-11-25`..`2024-11-05`) compatibility.
-- **7 Read-Only Agent Tools:** `kortral_solve_model` (named JSON LP/MILP + optional shadow prices & Lean 4 `KortralCert`), `kortral_diagnose_iis` (named Minimal IIS), `kortral_pareto_sweep` (2-objective frontier), `kortral_solve_vrp` (CVRP routing), `kortral_solve_text` (`.hxm`/`.lp`/`.mps`/`.nl`/`.fzn`), `kortral_check_hxm` (syntax validator), and `kortral_capabilities`, plus 4 on-demand modeling resources and 3 workflow prompts.
-- **Agent Skill & Discoverability Pack:** [`skills/kortral/SKILL.md`](skills/kortral/SKILL.md) (progressive-disclosure skill with decision tree & verification protocol), [`AGENTS.md`](AGENTS.md), and [`llms.txt`](llms.txt).
-
-#### Register in OpenCode (`opencode.json`) or Claude / Cursor (`mcpServers`)
+Claude Desktop, Cursor and many others use a settings file:
 
 ```json
 {
@@ -525,166 +172,84 @@ Kortral is built from first principles to be used directly by AI Agents (**OpenC
 }
 ```
 
-#### Direct Agent CLI Pipe (Zero Temp Files)
+**2. Ask** in your own words:
 
-```bash
-./target/release/kortral --solve-json - --duals << 'EOF'
-{
-  "variables": [
-    { "name": "tables", "type": "continuous", "lb": 0, "ub": 40 },
-    { "name": "chairs", "type": "continuous", "lb": 0, "ub": 80 }
-  ],
-  "constraints": [
-    { "name": "labor", "terms": { "tables": 2, "chairs": 1 }, "sense": "<=", "rhs": 100 },
-    { "name": "wood",  "terms": { "tables": 1, "chairs": 1 }, "sense": "<=", "rhs": 80 }
-  ],
-  "objective": { "sense": "max", "terms": { "tables": 40, "chairs": 30 } }
-}
-EOF
-```
+> We have $1M and 24 people for the projects in this list. The app needs the new platform. Use Kortral to pick the best set, show me the rules you used, and tell me what limits us.
 
----
+**3. Check** the rules it wrote before you act. Kortral solves exactly the model it is given, so a forgotten rule gives a perfect answer to the wrong question.
 
-## Benchmark Evidence · December 2026
+### What that looks like in practice
 
-### 1. Frozen 231-Model MIPLIB 2017 Benchmark vs. 4-Thread HiGHS 1.16.1 (Wave 20 · [Spec 110](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md))
+![Results from three examples: 4% less for boxes, 15% less for help desk staff, 17% fewer kilometres after a breakdown](docs/images/agent-value.png)
 
-Measured on a SHA-256 frozen 231-model MIPLIB 2017 panel (`bb9a0d1a48764bde`, `scripts/frozen_sota_bench.py`) at a strict **2.0 s** wall-clock limit per model (4 threads), with independent primal feasibility and dual-bound soundness verification:
+| Someone writes | The assistant asks first | Kortral finds |
+|---|---|---|
+| “Three new quotes for boxes. Who gets what?” | From which amount does the rebate count? What does keeping a supplier cost? | Two suppliers instead of three: **$15,122 less a year** |
+| “Thursdays people sit around, Saturdays there is nobody to spare.” | How do shifts work? Is the forecast a minimum? | The same cover for **$4,728 less a week**. Or one spare person on every shift, still **$1,976 less** |
+| “Acme wants 500 brackets in two weeks. Can we?” | Is overtime allowed, and how much? | Yes, with 15.6 hours of overtime. **$3,018 profit** is left |
+| “The board wants less CO₂. What does it cost?” | Which goods are urgent? | **23% less CO₂ for 2.2% more** cost |
+| “Van 3 is dead. New routes NOW” | Does anyone need a delivery before noon? | Three trips for two vans, **85 km less** than the usual habit |
 
-| Panel & Budget | Metric | **Kortral (Wave 20, 4t)** | **HiGHS 1.16.1 (4t)** |
-|---|---|---:|---:|
-| **All 231 real MIPLIB models @ 2 s** | Feasible incumbent found | **`176 / 231` (`76.2%`)** | `133 / 231` (`57.6%`) |
-| | Proven optimal (`Opt`) | **`49` (`2.45×`)** | `20` |
-| | Hard-deadline overruns (`> 2.5 s`) | **`0 / 231`** | `69 / 231` |
-| | Unsound dual bounds | **`0 / 231`** | `0 / 231` |
-| | Head-to-head Primal (`W / T / L`) | **`109 W / 81 T / 41 L`** | — |
-| | Head-to-head Dual (`W / T / L`) | **`65 W / 57 T / 56 L` (`+9` net)** | — |
-| **200 strictly non-dev MIPLIB @ 2 s** | Feasible / Proven Optimal | **`145 / 200` (`72.5%`) · `36 Opt`** | `107 / 200` (`53.5%`) · `18 Opt` |
-| | Hard-deadline overruns | **`0 / 200`** | `62 / 200` |
-| **12 Held-Out Hard Models @ 15 s** | `sp97ic` / `drayage-25-27` / overruns | **`451.7M` / `104,125` (`1.9%` gap) / `0/12`** | `458.1M` / `—` / overruns |
+The companies are invented, the calculations are real. [Follow all five from the first email to the final reply](docs/ai-agent-scenarios.md), with files you can run.
 
-### 2. Real V8 WebAssembly Benchmark (`wasm32-unknown-unknown`, Wave 21 · [Spec 111](specs/111-wave21-full-wasm32-web-solver-app.md))
+The assistant can also find out why a plan is impossible, compare two goals, plan routes and make schedules. The [AI agent guide](docs/ai-agents.md) covers VS Code, Codex and OpenCode, ready-made instructions, building your own agent, and sharing one server. The [tool reference](skills/kortral/references/schemas.md) lists every input and output.
 
-Executed directly on the compiled `kortral_wasm.wasm` (`2.24 MB` gzipped) inside Node.js V8 (`node bindings/wasm/test_wasm_node.mjs`):
+## What is inside
 
-| Workload (Executed in V8 WASM) | Status | Verified Result | WASM Wall Time |
-|---|---|---|---:|
-| HXM MILP Knapsack / HXM Nonlinear / FlatZinc CP-SAT | `Optimal` / `Feasible` / `Optimal` | `113.0` / `0.0000` / `5` | `6.3 ms` / `3.8 ms` / `4.2 ms` |
-| CPLEX `.lp` MILP / Structured JSON MILP / Minimal IIS | `Optimal` / `Optimal` / `Verified` | `200.0` / `43.0` / `minimal` | `36.8 ms` / `0.9 ms` / `< 1 ms` |
-| Real MIPLIB 2017 `opt1217.mps` | `Optimal` | `-16.0 / -16.0` | **`256.8 ms`** |
-| Real MIPLIB 2017 `haprp.mps` | `Optimal` | `3,673,280.68 / 3,673,280.68` | **`176.8 ms`** |
-| Real MIPLIB 2017 `drayage-25-27.mps` (11k vars) @ `1,000 ms` | `Feasible` (`0` overrun) | `115,534.88 / 96,339.13` | **`990.0 ms`** |
+One program holds an engine for each kind of problem:
 
-### 3. Scope, Limitations & Additional Suites
+![Seven kinds of problem and the engine Kortral uses for each](docs/images/engines.png)
 
-- **Short-horizon vs. long-horizon MILP:** The 231-model benchmark measures 2 s and 15 s real-time budgets where Kortral's fast root LP racing, incremental presolve, and hard-clock adherence shine. On multi-minute / multi-hour MIPLIB proofs, commercial leaders (Gurobi, COPT, Xpress) still maintain a wide advantage in long-tree node throughput and deep simplex/barrier linear algebra.
-- **Additional verified suites:** Fixed-route job shops (up to 10M-operation cases), CVRP Set A/X (`scripts/vendor.py --check-quality`), and earlier integrity/comparison audits are archived with raw scripts and CSVs in [`specs/README.md`](specs/README.md), [`specs/55-measured-roadmap.md`](specs/55-measured-roadmap.md), and [`specs/70-integrity-and-bounds.md`](specs/70-integrity-and-bounds.md).
+The core contains no `unsafe` Rust code. It needs no other solver and no licence server. Part of the mathematics is also checked by a computer: a set of [proofs in Lean 4](formal/kortralcert/) covers the reasoning behind bounds and simplifications. They cover the mathematics, not every line of the Rust code.
 
----
+Read [Architecture](docs/architecture.md) for the details.
 
-## Repository Layout
+## How it compares with other solvers
 
-```text
-kortral/
-├── src/                         # Pure safe Rust (#![forbid(unsafe_code)]) core library & CLI
-│   ├── time.rs, parallel.rs     # Portable clock (std / WASM performance.now) & scoped parallelism
-│   ├── ir.rs                    # Compact 1-byte OpCode DAG + TemplateBlock SIMD Jacobian & HVP
-│   ├── hxm/                     # .hxm lexer, parser, compiler, template cache
-│   ├── mps.rs, lp_fmt.rs, nl_fmt.rs, fzn_fmt.rs  # Standard file-format parsers
-│   ├── lsp.rs                   # JSON-RPC 2.0 Language Server (`kortral --lsp`)
-│   ├── agent.rs, mcp.rs         # AI-Agent JSON core & built-in MCP 2026-07-28 server (`kortral --mcp`)
-│   ├── mcp_http.rs, mcp_tasks.rs # Streamable HTTP transport (`--mcp-http`) & MCP Tasks (`tasks/get`)
-│   ├── cert/tape.rs             # Auditable ProofTape & Lean 4 KortralCert certificate emitter
-│   └── search/                  # Modular optimization engines:
-│       ├── mip.rs, mip/async_bc.rs     # Async work-stealing B&C, live ALNS, Symmetry, VIPR, Callbacks
-│       ├── presolve/, presolve/event_queue.rs # Incremental event-queue presolve, Tarjan SCC, probing
-│       ├── cuts.rs, benders.rs         # GMI, 2-row GMI, Balas LaP, c-MIR, Mixing, GF(2), Benders, Perspective
-│       ├── heuristics.rs               # ALNS, DINS, Local Branching, FP 2.0, RENS, Crossover, FJ
-│       ├── sparse_simplex.rs           # Hypersparse Forrest–Tomlin Simplex + 106-bit DD refinement
-│       ├── ipm.rs, hsd.rs, crossover.rs, sparse_ldl.rs # Thinned-ND LDL^T, HSD barrier, Dual Push
-│       ├── iis.rs                      # Minimal IIS Conflict Refiner
-│       ├── vrp.rs, vrp_cg.rs           # Bandit-SISR / HGS + Exact Bucket-Graph BPC + lm-R1C + DNG
-│       ├── cdcl.rs                     # Lazy-Domain CDCL/LCG, LinearLpTheory, Galloping Core LB
-│       ├── ipopt_nlp.rs, nlp.rs, minlp.rs # Supernodal KKT NLP, SQP, Global Spatial MINLP
-│       └── clauses.rs, bound_bus.rs, gpu.rs # Shared WatchedClauseDb, BoundBus 3.0, GPU IPC
-├── bindings/
-│   ├── wasm/                    # Pure WebAssembly (`kortral-wasm`), ESM/TS SDK & Web Worker Studio
-│   └── c-abi/                   # Native C-ABI shared library (`kortral-capi`)
-├── formal/kortralcert/          # Zero-Mathlib Lean 4 soundness kernel (33 zero-sorry theorems)
-├── python/                      # Zero-copy NumPy CSR package (`kortral`) + KortralModel / Pyomo SDK
-├── accelerators/
-│   ├── wgpu/                    # Cross-platform Vulkan/Metal/DX12 WebGPU HPR-LP + Batched SpMM
-│   ├── metal/                   # Native Apple Silicon Metal shaders & runner
-│   └── cuda/                    # Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM
-├── skills/kortral/              # Open Agent Skill (`SKILL.md` + progressive-disclosure references)
-├── AGENTS.md, llms.txt          # AI-agent repository guide & LLM documentation index
-├── editors/vscode-hxm/          # VS Code syntax highlighting & LSP client extension
-├── docs/articles/               # Deep-dive technical articles (Neuro-Symbolic AI & Lean 4 Verification)
-├── examples/                    # Runnable .hxm and Rust examples
-├── tests/                       # 459 unit, integration, soundness, MCP, and regression tests
-├── scripts/                     # Frozen 231-model benchmark harness, vendor quality gate, VIPR checker
-└── specs/                       # Full architecture blueprints & verified wave-by-wave results
-```
+*As of 24 December 2026.*
 
----
+![Wins, ties and losses for Kortral against CP-SAT, PyVRP and HiGHS](docs/images/head-to-head.png)
 
-## Development & Quality Gate
+| Problem | Compared with | Result |
+|---|---|---|
+| Factory schedules, 1 second | CP-SAT 9.15 | **Kortral ahead.** 11 wins, 5 ties, no losses. |
+| Whole-number models, mostly 2 seconds: best plan | HiGHS 1.16.1 | **Kortral ahead.** 89 wins, 71 ties, 40 losses on 200 public models. |
+| The same models: proof of how good a plan can be | HiGHS 1.16.1 | **HiGHS slightly ahead.** 43 wins, 49 ties, 55 losses. |
+| Delivery routes, about 1 second | PyVRP 0.14.1 | **Level.** More wins for Kortral, but the average difference is 0.13% and Kortral took longer. |
+| Linear models, speed | HiGHS 1.16.1 | **HiGHS ahead.** Kortral typically took 1.5 times as long. |
+| Whole-number models, up to 2 hours | COPT, HiGHS, SCIP | **Not tested.** In an [independent test](https://plato.asu.edu/ftp/milp.html), COPT solved 225 of 240, HiGHS 187 and SCIP 136. |
+| Anything | Gurobi, CPLEX, Xpress, COPT, Hexaly | **Not tested side by side.** Expect them to be well ahead on long, hard problems. |
 
-Every change is verified against a strict zero-warning, zero-unsound, cross-target gate:
+We ran these tests ourselves, on one computer, and nobody has repeated them yet. The 200-model test did not use equal numbers of processor threads, and on two smaller sets of unfamiliar models HiGHS found more plans than Kortral. So treat this as a reason to try Kortral, not as proof that it wins.
 
-```bash
-# Formatting & Clippy across native, C-ABI, WebAssembly, and WebGPU crates
-cargo fmt --check
-cargo fmt --check --manifest-path bindings/c-abi/Cargo.toml
-cargo fmt --check --manifest-path bindings/wasm/Cargo.toml
-cargo fmt --check --manifest-path accelerators/wgpu/Cargo.toml
+**In short:** use Kortral when you need a good plan in seconds, a solver in the browser, or a tool for an AI assistant. For long proofs and large linear models, start with an established solver.
 
-cargo clippy --locked --all-targets -- -D warnings
-cargo clippy --locked --manifest-path bindings/c-abi/Cargo.toml --all-targets -- -D warnings
-cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
-cargo clippy --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
-cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings
+[The full comparison](docs/comparison.md) has the unfavourable results too, how we tested, and which solver to try first for your situation.
 
-# Full release test suite (459 tests) & reference quality gate
-cargo test --locked --release
-cargo build --locked --release
-python3 scripts/vendor.py --check-quality
+## Documentation
 
-# Real V8 WebAssembly end-to-end suite (10 tests including MIPLIB)
-cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
-node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
+| If you want to | Read |
+|---|---|
+| Understand the business problems | [Business problems in plain English](docs/business-problems.md) |
+| Write your first model | [Learn to model](https://raphaelmansuy.github.io/kortral/learn/) |
+| Work through eleven developer tutorials | [Tutorials](docs/tutorials.md) |
+| See how the engine is built | [Architecture](docs/architecture.md) |
+| Choose between Kortral and another solver | [How Kortral compares](docs/comparison.md) |
+| Check the claims | [Benchmarks](docs/benchmarks.md) and [all test records](specs/README.md) |
+| Put it in a web page | [WebAssembly guide](bindings/wasm/README.md) |
+| Use Kortral with an AI assistant or agent | [AI agent guide](docs/ai-agents.md) |
+| See realistic requests solved from start to finish | [Five days with an AI agent and Kortral](docs/ai-agent-scenarios.md) |
+| Look up every tool input and output | [Tool reference](skills/kortral/references/schemas.md) |
+| Change this website | [Website guide](site/README.md) |
 
-# Lean 4 formal soundness kernel (33 zero-sorry theorems)
-(cd formal/kortralcert && lake build)
-```
+The [documentation index](docs/README.md) lists everything, including two long articles on AI agents and formal proofs.
 
----
+## Contributing
 
-## Community, Contributing & Citation
+Bug reports, slow models and missing features are all useful. Open an [issue](https://github.com/raphaelmansuy/kortral/issues), ask in [Discussions](https://github.com/raphaelmansuy/kortral/discussions), or read [CONTRIBUTING.md](CONTRIBUTING.md) before you send code. Please report security problems as described in [SECURITY.md](SECURITY.md).
 
-- **Questions & Modeling Discussions:** [GitHub Discussions](https://github.com/raphaelmansuy/kortral/discussions)
-- **Bug Reports & Benchmark Gaps:** [GitHub Issues](https://github.com/raphaelmansuy/kortral/issues)
-- **Contributing Guidelines:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md)
-- **Citing Kortral:** Click **"Cite this repository"** in the GitHub sidebar or use [`CITATION.cff`](CITATION.cff):
+## Licence and citation
 
-```bibtex
-@software{mansuy2026kortral,
-  author  = {Mansuy, Raphael},
-  title   = {Kortral: A Multi-Paradigm CPU, WebAssembly, and GPU Mathematical Optimization Engine in Pure Safe Rust with Formal Lean 4 Soundness Proofs},
-  version = {0.2.0},
-  year    = {2026},
-  url     = {https://github.com/raphaelmansuy/kortral},
-  license = {AGPL-3.0-or-later}
-}
-```
+Kortral has two licences. The [GNU AGPL v3 or later](LICENSE) is free. In short, if you offer software built on Kortral to others, also over a network, you share its source code under the same terms. If that does not suit your business, there is a commercial licence. [LICENSING.md](LICENSING.md) explains both.
 
----
-
-## License
-
-Kortral is **dual-licensed** under:
-
-1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) for the complete verbatim text. You are free to use, study, modify, and redistribute Kortral for open-source projects, academic research, evaluation, and AGPL-compatible network services.
-2. **Commercial License** — available for organizations embedding or hosting Kortral inside proprietary, closed-source products, web applications, or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
-
-See [`LICENSING.md`](LICENSING.md) for full open-source vs. commercial licensing details and contact information.
+To cite Kortral, use the “Cite this repository” button on GitHub or [CITATION.cff](CITATION.cff).

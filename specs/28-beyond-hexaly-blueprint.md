@@ -2,7 +2,7 @@
 
 **20 December 2026** · [Phase 5 results](27-phase5-results.md) · [Master plan](22-masterplan.md)
 
-After Phase 5 (`36,412` lines of `#![forbid(unsafe_code)]` Rust + Apple Silicon Metal GPU kernels, `141/141` tests, `33/33` vendor checks), ZZ Solver already matches or exceeds Hexaly 16.0 on clean JSSP, FJSP, RCPSP, CVRP, 1,000-stop VRPTW, 100-stop Li & Lim PDPTW (9/10 World BKS), MD-HFVRP, dense/Big-M/clique MILPs, 1.2M-nnz GPU LPs, 10,000-variable constrained NLPs, small global nonconvex MINLPs, and sparse+dense GPU spin glasses.
+After Phase 5 (`36,412` lines of `#![forbid(unsafe_code)]` Rust + Apple Silicon Metal GPU kernels, `141/141` tests, `33/33` vendor checks), Kortral already matches or exceeds Hexaly 16.0 on clean JSSP, FJSP, RCPSP, CVRP, 1,000-stop VRPTW, 100-stop Li & Lim PDPTW (9/10 World BKS), MD-HFVRP, dense/Big-M/clique MILPs, 1.2M-nnz GPU LPs, 10,000-variable constrained NLPs, small global nonconvex MINLPs, and sparse+dense GPU spin glasses.
 
 This document lays out the **first-principles multidisciplinary architecture** required to close *every* remaining gap—including **100% Hexaly Modeler (`.hxm`) language completeness**—and **exceed Hexaly 16.0 by a large margin across every problem family**.
 
@@ -39,7 +39,7 @@ Auditing `src/hxm/{parser.rs, mod.rs, expressions.rs, runtime.rs, machine.rs}` a
 
 ## 2 · Multidisciplinary First-Principles Breakthroughs to Exceed Hexaly
 
-Hexaly's core strength is an incremental CPU local-search DAG coupled with CPU MIP/NLP/CP/CG relaxations. To **exceed Hexaly by a large margin on every aspect**, ZZ Solver should combine four disciplines that Hexaly does not unify:
+Hexaly's core strength is an incremental CPU local-search DAG coupled with CPU MIP/NLP/CP/CG relaxations. To **exceed Hexaly by a large margin on every aspect**, Kortral should combine four disciplines that Hexaly does not unify:
 
 ### Discipline A · Optimization (Closing Every Algorithmic Frontier)
 
@@ -94,7 +94,7 @@ Hexaly's core strength is an incremental CPU local-search DAG coupled with CPU M
    * Standard single-spin Parallel Tempering stalls on frustrated spin glasses and QUBO/Max-Cut/QAP/MIS landscapes with macro-scale domain walls.
    * **Physics Breakthrough:** Run **two independent replica ladders $(A, B)$** at every temperature $\beta_r$. Compute the overlap mask $q_i = s_i^{(A)} \cdot s_i^{(B)}$; identify a connected percolation cluster of sites where $s^{(A)}$ and $s^{(B)}$ disagree, and **swap the entire cluster simultaneously between replicas $A$ and $B$**!
    * Because the boundary energy change is **identically zero** ($\Delta H_{\text{total}} = 0$), the swap is accepted with **probability 1.0 (exact detailed balance!)** while tunneling instantaneously across massive Hamming-distance barriers!
-   * Adding ICM to `accelerators/metal/src/ising.metal` turns ZZ's Metal GPU engine into a **supercomputer-class spin-glass/QUBO solver** orders of magnitude stronger than classical CPU Tabu or Simulated Annealing.
+   * Adding ICM to `accelerators/metal/src/ising.metal` turns Kortral's Metal GPU engine into a **supercomputer-class spin-glass/QUBO solver** orders of magnitude stronger than classical CPU Tabu or Simulated Annealing.
 2. **Simulated Quantum Annealing (SQA / Path-Integral Monte Carlo via Suzuki–Trotter Decomposition) on Metal GPU:**
    * Map a discrete binary optimization problem $H_P(s)$ onto $P = 32\text{–}64$ coupled Trotter slices with transverse tunneling field $\Gamma(t)$:
      $$H_{\text{eff}} = \frac{1}{P} \sum_{\tau=1}^P H_P(s^{(\tau)}) - J_\perp(t) \sum_{\tau, i} s_i^{(\tau)} s_i^{(\tau+1)}, \qquad J_\perp = -\frac{T}{2} \ln \tanh\!\left(\frac{\Gamma}{P T}\right).$$
@@ -105,7 +105,7 @@ Hexaly's core strength is an incremental CPU local-search DAG coupled with CPU M
 4. **Feedback-Optimized Temperature Ladders (Katzgraber–Trebst–Huse–Troyer 2006):**
    * Automatically concentrate Parallel Tempering replicas around the **statistical-mechanics phase-transition critical temperature $\beta_c$** (maximizing round-trip replica diffusion flow across the ladder instead of fixed geometric spacing!).
 5. **Renormalization-Group Multi-Level Coarsening (for 10,000–1,000,000-Variable Routing, Partitioning & Scheduling):**
-   * Recursively contract strongly coupled customers/vertices/tasks into super-nodes, solve the coarse problem rapidly to global quality, then uncoarsen level-by-level with fast local refinement (Vidal/SISR/Tabu) — scaling ZZ cleanly to **100,000-stop routing and 1,000,000-vertex graph partitioning**.
+   * Recursively contract strongly coupled customers/vertices/tasks into super-nodes, solve the coarse problem rapidly to global quality, then uncoarsen level-by-level with fast local refinement (Vidal/SISR/Tabu) — scaling Kortral cleanly to **100,000-stop routing and 1,000,000-vertex graph partitioning**.
 
 ---
 
@@ -115,7 +115,7 @@ Hexaly's core strength is an incremental CPU local-search DAG coupled with CPU M
    * Currently `Model::eval` interprets `enum Op` with `String` matches (`Op::Call(String)` matching `"+"`, `"*"`, `"sum"`, ... on EVERY node evaluation!).
    * **First-Principles Systems Win:** Replace `Op::Call(String)` with a **compact `u8` Opcode enum (`OpCode::Add`, `Sub`, `Mul`, `Div`, `Sum`, `Max`, ...)** + contiguous flat argument index arena `arg_pool: Vec<u32>` (eliminating pointer-chasing `Vec<Id>` per node!).
    * Expected speedup across ALL DAG evaluations (NLP, AD, MINLP, General/Composite LAHC, Verification): **4×–8× faster raw evaluation & 3× lower cache footprint** with `#![forbid(unsafe_code)]` intact!
-2. **Unified Native C-ABI Shared Library (`libzz_solver.dylib` / `.so` / `.dll`) + Zero-Overhead In-Process SDKs:**
+2. **Unified Native C-ABI Shared Library (`libkortral.dylib` / `.so` / `.dll`) + Zero-Overhead In-Process SDKs:**
    * Expose a clean `extern "C"` FFI crate (`bindings/c-abi/`, keeping root crate `#![forbid(unsafe_code)]`!) enabling **zero-serialization, in-process Python (`ctypes`), C, C++, C#, Java (Panama/JNI), and Go SDKs** with real-time progress callbacks, warm-start injection, incremental re-optimization (modify one parameter/bound and re-solve in microseconds!), and thread-safe cancellation.
 3. **Adaptive GPU/CPU Heterogenous Scheduler (Metal + Multi-Core CPU Cooperative Portfolio):**
    * Automatically launch Apple Silicon Metal GPU alongside 8 CPU P-cores in one unified `solve()` call:

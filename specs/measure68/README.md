@@ -1,6 +1,6 @@
 # Reproducing the measured plan
 
-[Research plan and results](../68-measured-plan.md) · [Original audit](../67-edgesolver-assessment.md)
+[Research plan and results](../68-measured-plan.md) · [Original audit](../67-kortral-assessment.md)
 
 Use the [audit environment and source MPS files](../audit67/README.md). The tested system is an M4 Max with macOS arm64 and Rust 1.95.0. Use assertions with Python 3.12. Run from the repository root. Read saved results without rerunning the optimization.
 
@@ -13,7 +13,7 @@ python3 specs/measure68/proof.py
 "$py" specs/measure68/replay.py --intermediate
 ```
 
-The proof reads the hashed original using exact decimal fractions. The campaign checks named matrix equivalence for permutations, then scores vectors against the original HiGHS matrix and NumPy. Replay uses a separate SCIP read and checks the archived sparse points with omitted entries set to zero. The schedule gets additional rational checks under both interpretations. The comparison format prints wins / ties / losses / EdgeSolver only / comparator only / neither. Earlier scripts in audit67 default to the same binary as before. The optional binary argument allows paired runs.
+The proof reads the hashed original using exact decimal fractions. The campaign checks named matrix equivalence for permutations, then scores vectors against the original HiGHS matrix and NumPy. Replay uses a separate SCIP read and checks the archived sparse points with omitted entries set to zero. The schedule gets additional rational checks under both interpretations. The comparison format prints wins / ties / losses / Kortral only / comparator only / neither. Earlier scripts in audit67 default to the same binary as before. The optional binary argument allows paired runs.
 
 ## Release experiments
 
@@ -40,7 +40,7 @@ For fresh point archives, copy the measure68 folder under specs, replace results
 Build the [in-process example](../../accelerators/metal/examples/lp_crossover.rs) and run on a Metal-capable Mac.
 
 ```sh
-CARGO_TARGET_DIR=target cargo build --locked --release --manifest-path accelerators/metal/Cargo.toml --example lp_crossover --bin edgesolver-metal
+CARGO_TARGET_DIR=target cargo build --locked --release --manifest-path accelerators/metal/Cargo.toml --example lp_crossover --bin kortral-metal
 target/release/examples/lp_crossover >tmp/68/crossover.csv 2>tmp/68/init.csv
 ```
 
@@ -49,7 +49,7 @@ target/release/examples/lp_crossover >tmp/68/crossover.csv 2>tmp/68/init.csv
 ## Routing
 
 ```sh
-rustc --edition 2024 -O specs/assessment/pricing.rs -L dependency=target/release/deps --extern edgesolver=target/release/libedgesolver.rlib -o tmp/68/pricing
+rustc --edition 2024 -O specs/assessment/pricing.rs -L dependency=target/release/deps --extern kortral=target/release/libkortral.rlib -o tmp/68/pricing
 tmp/68/pricing
 ```
 

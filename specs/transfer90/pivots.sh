@@ -17,6 +17,6 @@ for version in parent checkpoint final; do
             grep -q '^        300$' "$scratch/sparse_simplex.rs"
         fi
     fi
-    rustc --edition=2024 -O -L dependency=target/release/deps --extern edgesolver=target/release/libedgesolver.rlib "$scratch/main.rs" -o "$scratch/pivots"
+    rustc --edition=2024 -O -L dependency=target/release/deps --extern kortral=target/release/libkortral.rlib "$scratch/main.rs" -o "$scratch/pivots"
     "$scratch/pivots" tmp/89/rentacar.mps
 done

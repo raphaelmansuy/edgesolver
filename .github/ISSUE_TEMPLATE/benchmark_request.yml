@@ -1,5 +1,5 @@
-name: Benchmark / Performance Gap Report
-description: Submit a real instance where Kortral trails SOTA (Gurobi, COPT, HiGHS, VRPSolver, PyVRP, BARON, CP-SAT, cuOpt).
+name: Slow or weak result
+description: Send a model that another solver handles better or faster than Kortral. These reports help us most.
 title: "[Benchmark]: "
 labels: ["performance", "benchmark"]
 body:
@@ -20,11 +20,11 @@ body:
     id: comparison
     attributes:
       label: Head-to-Head Numbers
-      description: Include instance name, time limit, threads, Kortral UB/LB/nodes, and baseline solver UB/LB/time on identical hardware.
+      description: For both solvers: name and version, time limit, number of threads, best plan, best bound and time. Please use the same computer.
     validations:
       required: true
   - type: textarea
     id: link
     attributes:
       label: Public Instance URL or Minimal Synthetic Reproducer
-      description: Link to the official public benchmark file (e.g., MIPLIB, CVRPLIB, MINLPLib) or attach a minimal model.
+      description: A link to a public file (MIPLIB, CVRPLIB, MINLPLib and so on), or a small model that shows the same problem.

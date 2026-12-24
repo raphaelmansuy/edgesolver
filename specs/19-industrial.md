@@ -10,7 +10,7 @@ The full suite now runs through the unchanged [Hexaly job-shop model](https://ww
 
 ## Results by shape
 
-A percentage is the arithmetic mean of 100 × (ZZ finishing time / published Hexaly finishing time − 1), giving each case equal weight. Negative means shorter. This measures schedule quality. Bound gaps and solver runtime are different measures. [Inputs](https://github.com/SchedulingLab/jsp-instances) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark) are joined by original name and dimensions.
+A percentage is the arithmetic mean of 100 × (Kortral finishing time / published Hexaly finishing time − 1), giving each case equal weight. Negative means shorter. This measures schedule quality. Bound gaps and solver runtime are different measures. [Inputs](https://github.com/SchedulingLab/jsp-instances) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark) are joined by original name and dimensions.
 
 | Group | Cases | Previous vs Hexaly | Revised vs Hexaly | Revised shorter / ties / longer vs Hexaly | Revised proofs |
 |---|---:|---:|---:|---:|---:|
@@ -78,7 +78,7 @@ At a [30-second budget](dense/million-30-summary.csv), the ten LTA81–90 schedu
 
 The longer run allowed three concurrent solves with four workers each. The last solve could run alone. Some offline checks ran concurrently on this host. A [standalone pilot](dense/long.json) reached 870,926 on LTA81 compared with 876,917 in the full run. This variation exceeds the mean gap to the published results. The comparison keeps the full run and counts the pilot separately. Both the time budget and concurrency changed between the short and long experiments.
 
-**Scope.** The [independent study](https://www.mdpi.com/2227-7390/14/12/2179) used Hexaly 14.0 on an Intel i7-10750H with 12 threads and a 600-second limit. Hexaly’s [own million-operation comparison](https://www.hexaly.com/benchmarks/hexaly-vs-cp-optimizer-vs-or-tools-on-the-job-shop-scheduling-problem-jssp) lists version 16.0 on a Ryzen 7 7700 with a ten-minute budget. The two sets of published makespans differ slightly. The [332-case join](dense/comparison.csv) consistently uses the study. ZZ returned 166 shorter schedules, 128 equal and 38 longer, with 145 matching bounds compared with 116 in the workbook. The combined mean difference was −0.44%. These are cross-machine comparisons of schedule lengths. No licensed solver ran locally, and these results cannot establish a speed ratio. All primary runs use seed 1. The development pilots included LTA41, LTA51, LTA71 and LTA81. One timed seed and public development data limit generalization.
+**Scope.** The [independent study](https://www.mdpi.com/2227-7390/14/12/2179) used Hexaly 14.0 on an Intel i7-10750H with 12 threads and a 600-second limit. Hexaly’s [own million-operation comparison](https://www.hexaly.com/benchmarks/hexaly-vs-cp-optimizer-vs-or-tools-on-the-job-shop-scheduling-problem-jssp) lists version 16.0 on a Ryzen 7 7700 with a ten-minute budget. The two sets of published makespans differ slightly. The [332-case join](dense/comparison.csv) consistently uses the study. Kortral returned 166 shorter schedules, 128 equal and 38 longer, with 145 matching bounds compared with 116 in the workbook. The combined mean difference was −0.44%. These are cross-machine comparisons of schedule lengths. No licensed solver ran locally, and these results cannot establish a speed ratio. All primary runs use seed 1. The development pilots included LTA41, LTA51, LTA71 and LTA81. One timed seed and public development data limit generalization.
 
 ## Reproduction
 
@@ -99,7 +99,7 @@ python3 -B scripts/million.py "$d" --seconds 30 | diff - "$d/million-30-summary.
 python3 -B scripts/compare-million.py "$d" | diff - "$d/vendor.csv"
 ```
 
-For fresh measurements, build the historical control, the first industrial version and the final version in separate target directories. The [source delta](dense/changes.patch) restores spec 18. Following the [signature convention](11-frontend.md#reproduction), the baseline is `b625592db4bd77d2a2e3191cc9adb2c0da1e5f9b3212fbb7388c7ab7d8f4e8c8` and the revised source is `9b9cff97019a3f126c19b275e11ffd17cfefb1315d57fcdae58c5a062327500b`. The environment variable ZZ_EXAMPLES_DIR selects the build to measure. CPU contention changes timed runs.
+For fresh measurements, build the historical control, the first industrial version and the final version in separate target directories. The [source delta](dense/changes.patch) restores spec 18. Following the [signature convention](11-frontend.md#reproduction), the baseline is `b625592db4bd77d2a2e3191cc9adb2c0da1e5f9b3212fbb7388c7ab7d8f4e8c8` and the revised source is `9b9cff97019a3f126c19b275e11ffd17cfefb1315d57fcdae58c5a062327500b`. The environment variable KORTRAL_EXAMPLES_DIR selects the build to measure. CPU contention changes timed runs.
 
 ```sh
 set -e
@@ -122,19 +122,19 @@ cargo build --release --offline --locked --manifest-path "$run/old/Cargo.toml" \
 base="$run/old/target/release/examples/market"
 cargo build --release --offline --locked --manifest-path "$run/first/Cargo.toml" \
     --target-dir "$run/first/target" --example market --example industrial
-export ZZ_EXAMPLES_DIR="$run/first/target/release/examples"
+export KORTRAL_EXAMPLES_DIR="$run/first/target/release/examples"
 python3 -B scripts/wide.py "$run" --before "$base" > "$run/summary.csv"
 python3 -B scripts/industrial.py "$run" --before "$base" > "$run/first-summary.csv"
-cargo build --release --locked --offline --example industrial --example market --bin zz-solver \
+cargo build --release --locked --offline --example industrial --example market --bin kortral \
     --target-dir "$run/final"
-export ZZ_EXAMPLES_DIR="$run/final/release/examples"
+export KORTRAL_EXAMPLES_DIR="$run/final/release/examples"
 python3 -B scripts/million.py "$run" --run > "$run/million-2-summary.csv"
 python3 -B scripts/industrial.py "$run" --final > "$run/scale-summary.csv"
 python3 -B scripts/industrial.py "$run" --final --join > "$run/comparison.csv"
 python3 -B scripts/long-shop.py "$run" --run > "$run/long.json"
 python3 -B scripts/million.py "$run" --seconds 30 --lanes 3 --run > "$run/million-30-summary.csv"
 python3 -B scripts/compare-million.py "$run" > "$run/vendor.csv"
-unset ZZ_EXAMPLES_DIR
+unset KORTRAL_EXAMPLES_DIR
 ```
 
 On a Mac with a visible Metal device, the optional scoring experiment can be repeated independently.

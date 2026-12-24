@@ -62,7 +62,7 @@ def expand(name):
         assert len(lower) == 2500
     else:
         # Generate the hypograph of the concave cut over every one-
-        # and two-vertex shore, without consulting the EdgeSolver LP point.
+        # and two-vertex shore, without consulting the Kortral LP point.
         balance = [i for i in range(len(rows)) if lp.row_lower_[i] == lp.row_upper_[i]]
         gate = {}
         for i, row in enumerate(rows):

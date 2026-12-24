@@ -38,7 +38,7 @@ The [independent verifier](chain/verify.py) separately reconstructs 119 inequali
 
 ## Comparison with HiGHS and SCIP
 
-The baseline is `c5391dc` as merged in [229c8af](https://github.com/raphaelmansuy/edgesolver/commit/229c8af2aac15fa58f99aa0961ea73b72ecf5965). The full panel used the same 31 MPS files, two seeds, a nominal two seconds per solver, three concurrent instance jobs and rotating solver order. The earlier protocol excludes three structured cases from general scores. This is a reused development panel on one Apple M4 Max. Results depend on the seed, CPU contention and the time of the last completed LP. Maximum measured times were 2.10 s for the baseline, 2.31 s for this build, 2.61 s for HiGHS and 2.02 s for SCIP. The limits are cooperative.
+The baseline is `c5391dc` as merged in [229c8af](https://github.com/raphaelmansuy/kortral/commit/229c8af2aac15fa58f99aa0961ea73b72ecf5965). The full panel used the same 31 MPS files, two seeds, a nominal two seconds per solver, three concurrent instance jobs and rotating solver order. The earlier protocol excludes three structured cases from general scores. This is a reused development panel on one Apple M4 Max. Results depend on the seed, CPU contention and the time of the last completed LP. Maximum measured times were 2.10 s for the baseline, 2.31 s for this build, 2.61 s for HiGHS and 2.02 s for SCIP. The limits are cooperative.
 
 | General panel of 28 instances | Seed 0 | Seed 1 |
 |---|---:|---:|
@@ -52,7 +52,7 @@ The baseline is `c5391dc` as merged in [229c8af](https://github.com/raphaelmansu
 
 Only comparable finite pairs count. A higher lower bound or lower feasible cost wins. The [score script](chain/score.py) uses the same relative and absolute 10⁻⁶ tie tolerances as the earlier studies.
 
-For each available reference z, define the positive bound shortfall as 100 max(0, LB_HiGHS − LB_EdgeSolver) / max(1, |z|). Stronger bounds never offset weaker ones. On 52 comparable runs the average fell from **0.626% to 0.345%**, a 45.0% reduction. The largest remaining deficits are on `neos-1456979`, `mik-250-20-75-4` and `50v-10`. On the fixed set of 21 models with references and complete results from all four solvers on both seeds, the pooled median gap fell from **6.67% to 4.40%**. HiGHS reached **4.94%** and SCIP **19.90%**. This subset omits Loue, where neither peer returned a feasible plan. HiGHS still produced better objectives in 24 of the 47 paired comparisons.
+For each available reference z, define the positive bound shortfall as 100 max(0, LB_HiGHS − LB_Kortral) / max(1, |z|). Stronger bounds never offset weaker ones. On 52 comparable runs the average fell from **0.626% to 0.345%**, a 45.0% reduction. The largest remaining deficits are on `neos-1456979`, `mik-250-20-75-4` and `50v-10`. On the fixed set of 21 models with references and complete results from all four solvers on both seeds, the pooled median gap fell from **6.67% to 4.40%**. HiGHS reached **4.94%** and SCIP **19.90%**. This subset omits Loue, where neither peer returned a feasible plan. HiGHS still produced better objectives in 24 of the 47 paired comparisons.
 
 ### Individual instances
 

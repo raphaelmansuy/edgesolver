@@ -1,6 +1,6 @@
 // Benchmark parsing independently. The fingerprint covers both sparse
 // layouts, including order, signed zeros, variable names and domains.
-use edgesolver::{Status, mip::MipResult, mps};
+use kortral::{Status, mip::MipResult, mps};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::Instant,

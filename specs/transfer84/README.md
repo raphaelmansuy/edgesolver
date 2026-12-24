@@ -51,7 +51,7 @@ Build the parent release in a separate checkout and supply it as tmp/83/scaled. 
 
 ```sh
 cargo build --release --locked
-cp target/release/edgesolver tmp/84/full
+cp target/release/kortral tmp/84/full
 "$py" "$d/run84.py" tmp/83/scaled base highs scip >"$d/peers.csv"
 "$py" "$d/run84.py" tmp/84/full edge >"$d/edge.csv"
 "$py" "$d/verify84.py" --pack >"$d/summary.txt"
@@ -68,7 +68,7 @@ cargo test --release --locked --no-fail-fast -- --test-threads=1
 cargo clippy --release --locked --all-targets -- -D warnings
 ```
 
-The main campaign used the [inherited driver](../audit67/run.py) with two worker processes, peer thread limits of four and seed zero. Peers use native time limits after input loading. Edge uses a CLI limit, and its seconds column includes process launch, parsing and output. Wall also includes runner overhead and checks. Only layout.py imposes a strict external two-second deadline, with 1.55 internal seconds. A win line reports wins, ties, losses, Edge only, peer only and both missing, in order. The historical 64 controls compare Edge versions only.
+The main campaign used the [inherited driver](../audit67/run.py) with two worker processes, peer thread limits of four and seed zero. Peers use native time limits after input loading. Kortral uses a CLI limit, and its seconds column includes process launch, parsing and output. Wall also includes runner overhead and checks. Only layout.py imposes a strict external two-second deadline, with 1.55 internal seconds. A win line reports wins, ties, losses, Kortral only, peer only and both missing, in order. The historical 64 controls compare Kortral versions only.
 
 The two-second retest runs AB and BA serially. The ten-second retest dispatches both builds to two workers. In the original campaign, diagnostics and compilation overlapped some measurements. Retest data are exploratory and timed results can vary. An initial launch lost the long-budget flag in child processes and reused short-budget witness names. Both retest sets were discarded and regenerated with explicit budgets and disjoint names. The replay scripts check budgets, job order and assignments. The primary file was separate throughout.
 

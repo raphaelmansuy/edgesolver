@@ -1,5 +1,5 @@
 // Fixed-work replay on the same verified input, outside branch-and-bound.
-use edgesolver::{
+use kortral::{
     Status,
     lp::LinearProgram,
     mip::{MipResult, eval_primal},
@@ -11,7 +11,7 @@ mod new;
 mod old;
 fn main() {
     let file = std::env::args().nth(1).unwrap();
-    let p = edgesolver::mps::parse(&std::fs::read_to_string(file).unwrap())
+    let p = kortral::mps::parse(&std::fs::read_to_string(file).unwrap())
         .unwrap()
         .lp;
     let point: HashMap<_, _> = std::io::stdin()

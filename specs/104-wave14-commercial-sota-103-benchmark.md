@@ -15,14 +15,14 @@ Implemented, verified, and frozen-benchmarked **Wave 14** across an expanded **1
    * **Impact on held-out `gsvm2rl3.mps`:** Primal jumped from **`0.59 → 0.34`** (hitting the `0.3365` exact optimum region and **beating 4-thread HiGHS 1.16.1's `0.39`!**).
 4. **Balas / Cornuéjols 2-Row Continuous-Canceling Split / c-MIR Cuts (`src/search/cuts.rs::separate_two_row_split_cuts`):**
    * Pairs active tight rows with opposite signs on a shared nonzero continuous variable `u`, forms the exact positive linear combination canceling `u`, and separates exact complemented MIR (`c-MIR`) cuts.
-5. **Lean 4 Theorem 19 (`formal/edgecert/EdgeCert/Presolve.lean::dominated_column_fix_zero_sound`):**
+5. **Lean 4 Theorem 19 (`formal/kortralcert/KortralCert/Presolve.lean::dominated_column_fix_zero_sound`):**
    * Zero-`sorry` machine-checked proof of SOS1 identical-column domination soundness (**19 zero-`sorry` Lean 4 core theorems** total).
 
 ---
 
 ## 2. Expanded 103-Model Frozen SOTA Benchmark (`scripts/frozen_sota_bench.py --expanded`, Binary SHA-256 `701614c0834f9c06...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 14 (`430/430` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 14 (`430/430` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (12 held-out)** | `5.0 s` | **`9/12` feas, `2` Opt, `0` overruns (`sgm=3.47 s`), `0` unsound** | `9/12` feas, `2` Opt, `6` overruns (`sgm=3.74 s`) | Primal **`3W/5T/4L`** · Dual `1W/4T/4L` (`gsvm2rl3 0.34` beats HiGHS `0.39`; `sp97ic 454.2M` beats HiGHS `999.7M`; `proteindesign LB 1,174` ties HiGHS) |
 | **`tmp86_coll_ind` (12 coll.+ind.)** | `2.0 s` | **`8/12` feas, `3` Opt, `0` overruns (`max=1.95 s`), `0` unsound** | `6/12` feas, `2` Opt, `2` overruns, `4` `READ_ERR` | Primal **`4W/5T/3L`** · Dual `2W/3T/3L` |
@@ -39,4 +39,4 @@ Implemented, verified, and frozen-benchmarked **Wave 14** across an expanded **1
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **430 / 430 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **19 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **19 zero-`sorry` Lean 4 core theorems**

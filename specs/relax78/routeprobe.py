@@ -21,7 +21,7 @@ def program():
     )
     return (
         """#![allow(dead_code,unused_variables)]
-use edgesolver::{lp,mip,Status};
+use kortral::{lp,mip,Status};
 use std::time::Duration;
 mod simplex{"""
         + Path("src/search/simplex.rs").read_text()
@@ -51,7 +51,7 @@ def main():
                 "-O",
                 src,
                 "--extern",
-                "edgesolver=target/release/libedgesolver.rlib",
+                "kortral=target/release/libkortral.rlib",
                 "-L",
                 "dependency=target/release/deps",
                 "-o",

@@ -132,8 +132,8 @@ impl Network {
                 valid(matches_row(lp, pipe.link, &terms) && pipe.offset < 0.)?;
                 min_rise = min_rise.min((base + (-pipe.offset).next_down()).next_down());
             }
-            for k in j + 1..n {
-                balance.push((self.pipes[j][k].as_ref()?.flow, 1.));
+            for pipe in self.pipes[j].iter().take(n).skip(j + 1) {
+                balance.push((pipe.as_ref()?.flow, 1.));
             }
             valid(incident(lp, balance[0].0).any(|i| {
                 lp.uc[i] == -self.demand && lp.lc[i] == lp.uc[i] && matches_row(lp, i, &balance)

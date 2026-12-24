@@ -105,9 +105,9 @@ The 30 matched runs improved in 29 cases. The exception was LTA46 at seed 1, up 
 | LTA49 | 62220 | 62220 | 86098.0 | 85554.7 | 62370 | 86101 |
 | LTA50 | 64625 | 64625 | 84732.7 | 83661.7 | 64866 | 84993 |
 
-The [332-case study](https://www.mdpi.com/2227-7390/14/12/2179) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark) report Hexaly **14.0** with 600 seconds on an Intel i7-10750H. On 100 × 100 the new ZZ means are shorter on eight inputs, averaging 0.787% shorter across the 30 comparisons. Hexaly's lower bounds are stronger on all ten. Neither set of results certifies any of these ten. Both solvers close LTA23 and LTA29. The workbook has 116 matching lower and upper bounds for Hexaly across all 332 inputs. Comparisons with a single published run should use single-seed counts.
+The [332-case study](https://www.mdpi.com/2227-7390/14/12/2179) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark) report Hexaly **14.0** with 600 seconds on an Intel i7-10750H. On 100 × 100 the new Kortral means are shorter on eight inputs, averaging 0.787% shorter across the 30 comparisons. Hexaly's lower bounds are stronger on all ten. Neither set of results certifies any of these ten. Both solvers close LTA23 and LTA29. The workbook has 116 matching lower and upper bounds for Hexaly across all 332 inputs. Comparisons with a single published run should use single-seed counts.
 
-The [Hexaly 16.0 comparison](https://www.hexaly.com/benchmarks/hexaly-vs-cp-optimizer-vs-or-tools-on-the-job-shop-scheduling-problem-jssp) uses only the [ten million-operation targets](dense/vendor.csv), measured on a Ryzen 7 7700 at ten minutes. All 30 ZZ schedules remained shorter by 1.911% on average. They averaged 0.082% longer than the prior ZZ build, with unchanged lower bounds. None was certified. Different hardware, execution budgets and trial counts preclude a speed comparison. We did not run a licensed vendor solver.
+The [Hexaly 16.0 comparison](https://www.hexaly.com/benchmarks/hexaly-vs-cp-optimizer-vs-or-tools-on-the-job-shop-scheduling-problem-jssp) uses only the [ten million-operation targets](dense/vendor.csv), measured on a Ryzen 7 7700 at ten minutes. All 30 Kortral schedules remained shorter by 1.911% on average. They averaged 0.082% longer than the prior Kortral build, with unchanged lower bounds. None was certified. Different hardware, execution budgets and trial counts preclude a speed comparison. We did not run a licensed vendor solver.
 
 ## Reproduction
 
@@ -125,7 +125,7 @@ cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --release --offline --locked --example industrial --example certify --bin zz-solver
+cargo build --release --offline --locked --example industrial --example certify --bin kortral
 python3 -B scripts/vendor.py --check-quality
 python3 -B scripts/relaxation.py specs/relaxation
 python3 -B scripts/relaxation.py specs/relaxation --certify target/release/examples/certify
@@ -144,7 +144,7 @@ cp examples/industrial.rs "$run/diag/examples/"
 cargo build --release --offline --locked --example industrial \
     --manifest-path "$run/diag/Cargo.toml" --target-dir "$run/diag/target"
 python3 -B scripts/relaxation.py "$run/results" --bounds "$run/diag/target/release/examples/industrial"
-ZZ_EXAMPLES_DIR="$PWD/$run/bin" python3 -B scripts/exchanges.py "$run/results" --run
+KORTRAL_EXAMPLES_DIR="$PWD/$run/bin" python3 -B scripts/exchanges.py "$run/results" --run
 python3 -B scripts/relaxation.py "$run/results" --certify "$run/bin/certify"
 python3 -B scripts/relaxation.py "$run/results"
 ```

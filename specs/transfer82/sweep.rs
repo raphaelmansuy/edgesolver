@@ -1,5 +1,5 @@
 // Compile with sweep.sh, which appends the shared scoring helpers.
-use edgesolver::lp::LinearProgram;
+use kortral::lp::LinearProgram;
 use std::{hint::black_box, time::Instant};
 mod jump {
     include!("jump_body.rs");

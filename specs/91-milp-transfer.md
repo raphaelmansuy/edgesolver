@@ -14,17 +14,17 @@ The production paths use coefficients, integrality and incidence. They receive n
 
 ## Direct results
 
-The table gives the median primal and lower bound for the two Edge builds over three seeds. The peers ran once at seed zero. All are minimizations. See [raw calls](transfer91/runs.csv) and [extra runs](transfer91/reverse.csv).
+The table gives the median primal and lower bound for the two Kortral builds over three seeds. The peers ran once at seed zero. All are minimizations. See [raw calls](transfer91/runs.csv) and [extra runs](transfer91/reverse.csv).
 
-| Model | Parent | Edge | HiGHS | SCIP |
+| Model | Parent | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|---:|
 | Test3 | 2,673,936.48 / 2,671,516.92 | 2,673,853.35 / 2,672,944.62 | 2,673,545.50 / 2,673,517.29 | 2,743,497.21 / 2,673,489.13 |
 | blend2 | 7.964075 / 7.462899 | 7.598985 / 7.598985 | 7.598985 / 7.598430 | 7.598985 / 7.598985 |
 | neos-4760493-puerua | 36,641.79 / 0 | 2,841.35 / 635.05 | — | — |
 
-Edge solved blend2 in a median 0.267 seconds wall time across 4,385 nodes per call. HiGHS and SCIP used 1.400 and 1.099 seconds. HiGHS stopped within its configured gap tolerance. HiGHS still led on both Test3 metrics. Edge's puerua incumbent is 6.60% above the frozen reference, and the online gap remains 77.65%. Neither peer returned a plan or finite lower bound for puerua in this run.
+Kortral solved blend2 in a median 0.267 seconds wall time across 4,385 nodes per call. HiGHS and SCIP used 1.400 and 1.099 seconds. HiGHS stopped within its configured gap tolerance. HiGHS still led on both Test3 metrics. Kortral's puerua incumbent is 6.60% above the frozen reference, and the online gap remains 77.65%. Neither peer returned a plan or finite lower bound for puerua in this run.
 
-**Time is a material limitation.** Two seconds was a requested solver budget. Median end-to-end times for Edge were 2.818 seconds on Test3 and 2.604 seconds on puerua. HiGHS and SCIP used 14.61 and 7.66 seconds on puerua. The historical criteria compare returned quality. They do not establish hard two-second performance.
+**Time is a material limitation.** Two seconds was a requested solver budget. Median end-to-end times for Kortral were 2.818 seconds on Test3 and 2.604 seconds on puerua. HiGHS and SCIP used 14.61 and 7.66 seconds on puerua. The historical criteria compare returned quality. They do not establish hard two-second performance.
 
 ## Fresh transfer
 
@@ -32,20 +32,20 @@ Edge solved blend2 in a median 0.267 seconds wall time across 4,385 nodes per ca
 
 | Seed zero, eight models | Plans | Optimal within scoring tolerance | Finite bounds | Plans within 2.2 s wall | Mean clipped primal error | Mean clipped dual error |
 |---|---:|---:|---:|---:|---:|---:|
-| Edge | 5 | 1 | 8 | 3 | 0.6797 | 0.4381 |
+| Kortral | 5 | 1 | 8 | 3 | 0.6797 | 0.4381 |
 | Parent | 5 | 1 | 8 | 3 | 0.6797 | 0.4366 |
 | HiGHS 1.16.1 | 5 | 1 | 6 | 4 | 0.6743 | 0.5014 |
 | SCIP 10.0.2 | 5 | 2 | 6 | 3 | 0.7500 | 0.6182 |
 
 Error is the absolute difference from the frozen reference divided by the larger of one and its absolute value. It is capped at one, with missing values scored as one. This can conceal serious losses. See [uncapped comparisons](transfer91/regressions.txt) and [scores](transfer91/results.txt).
 
-* Across 24 fresh pairs Edge found 15 plans versus 17. It lost two bmoipr2 objectives and both nurse scheduling plans on seeds 1 and 2. Dual comparisons had three wins, one loss on nurse scheduling and 20 ties. Both builds exceeded 2.2 seconds wall time in 12 calls. These are observed differences under time limits. Causation has not been isolated.
+* Across 24 fresh pairs Kortral found 15 plans versus 17. It lost two bmoipr2 objectives and both nurse scheduling plans on seeds 1 and 2. Dual comparisons had three wins, one loss on nurse scheduling and 20 ties. Both builds exceeded 2.2 seconds wall time in 12 calls. These are observed differences under time limits. Causation has not been isolated.
 * Across 18 development pairs there were 11 primal wins and no losses, plus 14 dual wins and two losses on rentacar and dg012142 at seed zero. The median bound on rentacar tied. The dg012142 median improved.
 * Next, measure time to the first checked plan separately from parsing and postsolve. Reproduce scheduling misses under fixed work limits, then test propagation over overlapping assignment rows. The offline proofs below also identify potential improvements from rounding independently priced components and cutting fractional integer bases.
 
 ## Independent verification
 
-The final comparison contains 112 rows. All 80 returned plans and the nine additional target plans passed original-space SCIP checks and NumPy reconstruction from the HiGHS import, including objective, integrality, bounds and row activity. All 42 final Edge lower bounds have independent offline coverage for the imported binary64 data. External solver bounds were screened for contradictions. Offline proof time is excluded from solver performance.
+The final comparison contains 112 rows. All 80 returned plans and the nine additional target plans passed original-space SCIP checks and NumPy reconstruction from the HiGHS import, including objective, integrality, bounds and row activity. All 42 final Kortral lower bounds have independent offline coverage for the imported binary64 data. External solver bounds were screened for contradictions. Offline proof time is excluded from solver performance.
 
 * [Exact blend2 proof](transfer91/proof.txt) uses a separate tree discovered by HiGHS. Exact arithmetic prices 2,217 leaves and checks equality to all three lifted primal costs.
 * [Test3 proof](transfer91/rounding.txt) reconstructs 263 mixed-integer rounding inequalities and checks eight branches. The weakest exact lower bound is approximately 2,672,992.43. This supports the online lower bound and leaves an optimality gap.

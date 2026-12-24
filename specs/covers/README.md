@@ -15,7 +15,7 @@ cmp tmp/lot-proof.json specs/covers/lot-proof.json
 
 * The audit reconstructs the lost model-seed pairs from [the prior panel](../joint/README.md), checks hashes, coverage, scores, recorded feasibility errors and bound consistency. It compares each of the final seven target objectives with its saved witness on both seeds in all three campaigns.
 * The separate seed 0 CLI witnesses omit zero coordinates. The Python checker uses rational arithmetic directly on the original decimal row coefficients, objectives, bounds and integer markers for these files. All seven maximum row violations were zero. Only the tr12-30 checker also excludes every strictly cheaper objective. It verifies the specific file layout and hash before running a separate untruncated enumeration.
-* The [120-case exact oracle](exact.csv) enumerates small rational models. Both EdgeSolver builds and SCIP passed all 120. HiGHS triggered the existing 1e−6 check on 38, 52 and 62. The [VIPR replay](proof.json) independently checks flugpl, a separate regression test.
+* The [120-case exact oracle](exact.csv) enumerates small rational models. Both Kortral builds and SCIP passed all 120. HiGHS triggered the existing 1e−6 check on 38, 52 and 62. The [VIPR replay](proof.json) independently checks flugpl, a separate regression test.
 
 ## Benchmark runs
 

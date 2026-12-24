@@ -1,6 +1,6 @@
 // Standalone diagnostic for 934ea0a. With x in [0,1], all costs are
 // negative, so x = 1 attains the exact minimum -8192.
-use edgesolver::lp::LinearProgram;
+use kortral::lp::LinearProgram;
 
 fn main() {
     let n = 8193;

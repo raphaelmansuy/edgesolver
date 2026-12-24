@@ -51,7 +51,7 @@ The original 21,805 columns reduce to 80 groups with 3,090 choices. The prototyp
 
 The sum of independent minima is 15. Try to attain it by retaining only the cheapest choices and requiring zero-cost interactions. Removing an unsupported choice records which groups justify that removal. An empty domain proves that at least one extra integer unit must be paid within those groups. Remove the entire set before seeking another conflict, preventing double counting.
 
-[Independent enumeration](projection75/lecture.py) verified four disjoint sets by checking 2,432, 690, 93 and 1 combinations of local minimizers. Every combination pays extra or is infeasible. This proves **19**. EdgeSolver returned **24**, matching the reference. Five objective units remain unproved. HiGHS and SCIP each returned a bound of 15 without a point. The three [permutations](projection75/shuffle.csv) returned 24 with bounds of 19, 18 and 17. The order of conflict discovery matters.
+[Independent enumeration](projection75/lecture.py) verified four disjoint sets by checking 2,432, 690, 93 and 1 combinations of local minimizers. Every combination pays extra or is infeasible. This proves **19**. Kortral returned **24**, matching the reference. Five objective units remain unproved. HiGHS and SCIP each returned a bound of 15 without a point. The three [permutations](projection75/shuffle.csv) returned 24 with bounds of 19, 18 and 17. The order of conflict discovery matters.
 
 ### 3. Decompose academictimetablesmall
 

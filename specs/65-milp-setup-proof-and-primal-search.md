@@ -18,7 +18,7 @@ The following are fresh serial measurements with a nominal two seconds per solve
 | supportcase18 | 55 / 53 | 48 | 50 / 51 | 64 |
 | tr12-30 | 130,601 | 130,596 | 131,321 / 131,475 | 131,495 / 131,340 |
 
-EdgeSolver reported Optimal on supportcase18 and tr12-30. On tr12-30 it took 0.242 and 0.246 seconds including one charged frontier node. The internal dynamic program processes many labels per node. The other five results are feasible points. The search still has room to improve, particularly on glass4, pk1 and ic97_potential.
+Kortral reported Optimal on supportcase18 and tr12-30. On tr12-30 it took 0.242 and 0.246 seconds including one charged frontier node. The internal dynamic program processes many labels per node. The other five results are feasible points. The search still has room to improve, particularly on glass4, pk1 and ic97_potential.
 
 ## Why a setup schedule can prove a lower bound
 
@@ -64,7 +64,7 @@ Three benchmark workers ran 31 models with two seeds. Counts are wins / ties / l
 | HiGHS | 41 / 12 / 0 | 48 / 14 / 0 | 53 / 62 |
 | SCIP | 45 / 11 / 0 | 50 / 12 / 0 | 56 / 62 |
 
-EdgeSolver returned 60 feasible points. All three solvers lacked points on both ns1208400 runs. Deadlines are cooperative. The largest panel times were 2.107 s for revised EdgeSolver, 2.115 s for the baseline, 3.246 s for HiGHS and 2.021 s for SCIP. The revised serial maximum was 2.265 s on eil33-2. The three timed dual declines against b2163f0 were mas74 seed 0, gen-ip002 seed 1 and mas76 seed 1. All three tied on both endpoints at equal node budgets. Across the 14 targeted node replays the revised solver improved every primal and tied 12 bounds while improving two. Equal node limits do not account for different heuristic or dynamic programming work per node.
+Kortral returned 60 feasible points. All three solvers lacked points on both ns1208400 runs. Deadlines are cooperative. The largest panel times were 2.107 s for revised Kortral, 2.115 s for the baseline, 3.246 s for HiGHS and 2.021 s for SCIP. The revised serial maximum was 2.265 s on eil33-2. The three timed dual declines against b2163f0 were mas74 seed 0, gen-ip002 seed 1 and mas76 seed 1. All three tied on both endpoints at equal node budgets. Across the 14 targeted node replays the revised solver improved every primal and tied 12 bounds while improving two. Equal node limits do not account for different heuristic or dynamic programming work per node.
 
 These are development instances selected after inspecting the previous results. They measure progress on this panel. Generalization and time to proof on unseen models remain open. The external oracle and witness checks are described in the [reproduction notes](covers/README.md).
 

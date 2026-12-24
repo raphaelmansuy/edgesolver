@@ -277,7 +277,7 @@ class Expr:
 class KortralModel:
     """Universal Pythonic optimization model builder (LP, MILP, NLP, MINLP, Routing, Scheduling, Composite)."""
 
-    def __init__(self, name: str = "ZZMODEL") -> None:
+    def __init__(self, name: str = "KORTRAL") -> None:
         self.name = name
         self._input_lines: list[str] = []
         self._model_lines: list[str] = []

@@ -21,7 +21,7 @@ def edges(src, suffix, case):
         p.write_text(src)
         for label, path in [
             ("before", "tmp/roadmap/before"),
-            ("after", "target/release/edgesolver"),
+            ("after", "target/release/kortral"),
         ][:: (-1) ** case]:
             d, t = run([path, p, "hxTimeLimit=1", "hxNbThreads=1"], 1)
             yield label, t, d

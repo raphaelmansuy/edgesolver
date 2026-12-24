@@ -2,7 +2,7 @@
 
 Implemented, formally verified (**445 / 445 tests PASS**, zero Clippy warnings on root + C-ABI, **29 zero-`sorry` Lean 4 core theorems**), and frozen-benchmarked **Wave 18** across **200 distinct real MIPLIB 2017 models** (**169 strictly non-dev models** + 31 dev models) against 4-thread HiGHS 1.16.1 under `#![forbid(unsafe_code)]` and zero new external Cargo dependencies.
 
-**Headline Milestone:** For the first time across the full **200-model real MIPLIB 2017 benchmark**, EdgeSolver beats 4-thread HiGHS 1.16.1 head-to-head on **BOTH primal (`99W / 72T / 29L`, `3.41×` W/L) AND dual (`49W / 47T / 48L`, `+1` net win!)**, while achieving **`72.5%` vs `53.0%` feasibility**, **`40` vs `14` proven optima (`2.86×`)**, **`1/200` vs `80/200` overruns**, and **`0/200` unsound bounds**!
+**Headline Milestone:** For the first time across the full **200-model real MIPLIB 2017 benchmark**, Kortral beats 4-thread HiGHS 1.16.1 head-to-head on **BOTH primal (`99W / 72T / 29L`, `3.41×` W/L) AND dual (`49W / 47T / 48L`, `+1` net win!)**, while achieving **`72.5%` vs `53.0%` feasibility**, **`40` vs `14` proven optima (`2.86×`)**, **`1/200` vs `80/200` overruns**, and **`0/200` unsound bounds**!
 
 ---
 
@@ -17,13 +17,13 @@ Implemented, formally verified (**445 / 445 tests PASS**, zero Clippy warnings o
 7. **Exact GF(2) Gaussian-Elimination Multi-Row `0-1/2` Cuts (`separate_gf2_zero_half_cuts`, Item #17, Koster–Zymolka–Kutschka 2009):** 64-bit bitset GF(2) elimination over tight shifted integer rows emitting exact multi-row Chvátal–Gomory `0-1/2` cuts.
 8. **Cutoff-Count Hybrid Branching (`Pseudocosts::cutoffs`, Item #19, Achterberg 2009) & Unified UCB1 ALNS Bandit (`alns_bandit`, Item #23, Hendel 2022):** Blends cutoff history with VSIDS + pseudocosts + degree, and allocates mid-horizon LNS waves via UCB1 bandit across DINS+Local-Branching, Reduced-Cost Kernel RINS, and Crossover.
 9. **Objective Feasibility Pump 2.0 with FBBT Constraint Propagation (`src/search/heuristics.rs::feasibility_pump_2`, Item #24, Fischetti & Salvagnin 2009):** 1-hop FBBT-propagated rounding + hash cycle perturbation + warm-started decaying-objective L1-distance projection LP (runs ONLY when `best_viol > 1e-7`, zero overhead otherwise).
-10. **Lean 4 Theorems 26–29 (`formal/edgecert/EdgeCert/Presolve.lean`):** `multiterm_implied_free_subst_sound`, `equality_row_sparsify_sound`, `subset_row_domination_sound`, and `mixing_set_facet_sound` (**29 zero-`sorry` Lean 4 core theorems** total!).
+10. **Lean 4 Theorems 26–29 (`formal/kortralcert/KortralCert/Presolve.lean`):** `multiterm_implied_free_subst_sound`, `equality_row_sparsify_sound`, `subset_row_domination_sound`, and `mixing_set_facet_sound` (**29 zero-`sorry` Lean 4 core theorems** total!).
 
 ---
 
 ## 2. Frozen 200-Model Real MIPLIB 2017 Benchmark (`scripts/frozen_sota_bench.py --expanded --ultra`, Binary SHA-256 `677c95fb2db78d7c...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 18 (`445/445` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 18 (`445/445` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (`12` held-out)** | `5.0 s` | **`8/12` feas, `2` Opt, `0` overruns (`sgm=3.50 s`), `0` unsound** | `9/12` feas, `2` Opt, `7` overruns (`sgm=4.20 s`) | Primal `3W/4T/5L` · Dual `1W/3T/5L` (**`1.20×` faster SGM**) |
 | **`tmp86_coll_ind` (`12` coll.+ind.)** | `2.0 s` | **`7/12` feas, `2` Opt, `0` overruns (`max=1.95 s`), `0` unsound** | `6/12` feas, `2` Opt, `2` overruns, `4` `READ_ERR` | Primal `3W/6T/3L` · Dual `2W/3T/3L` |
@@ -50,4 +50,4 @@ Implemented, formally verified (**445 / 445 tests PASS**, zero Clippy warnings o
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **445 / 445 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **29 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **29 zero-`sorry` Lean 4 core theorems**

@@ -1,19 +1,25 @@
 # Kortral
 
-> Pure safe Rust (`#![forbid(unsafe_code)]`) multi-paradigm mathematical optimization engine (LP, MILP, CVRP, CP-SAT/FlatZinc, NLP, Global MINLP) running natively on CPUs, in web browsers via WebAssembly (`wasm32-unknown-unknown`), and optionally on GPUs, with a built-in MCP `2026-07-28` server (`kortral --mcp`) and 33 zero-`sorry` Lean 4 formal soundness theorems (`KortralCert`).
+> Kortral finds the best plan when there are too many plans to check: routes, schedules, mixes, budgets, prices, rotas. You describe the decisions, the goal and the rules. It returns a plan and says whether it is proven to be the best. Free and open source (AGPL or commercial), written in safe Rust. Runs in a web page (WebAssembly), on the command line, from Python, and as an MCP server for AI assistants.
 
-## AI Agent Integration
-- [Agent Skill (`SKILL.md`)](skills/kortral/SKILL.md): Decision tree, closed-loop verification protocol, MCP `2026-07-28` setup, and CLI pipe recipes.
-- [Agent JSON Schemas](skills/kortral/references/schemas.md): Complete schemas for `kortral_solve_model`, `kortral_diagnose_iis`, `kortral_pareto_sweep`, `kortral_solve_vrp`, and `kortral_solve_text`.
-- [HXM & FlatZinc Reference](skills/kortral/references/hxm-guide.md): Templates for nonlinear/MINLP `.hxm` and CP-SAT `.fzn` models.
-- [Repository Agent Guide (`AGENTS.md`)](AGENTS.md): Engineering invariants and verification commands.
+## For AI agents
+- [Agent skill](skills/kortral/SKILL.md): which tool to use, how to write a model, how to check the answer.
+- [Tool inputs and outputs](skills/kortral/references/schemas.md): every field of the seven tools, for MCP and the command line.
+- [HXM and FlatZinc guide](skills/kortral/references/hxm-guide.md): models with curves, schedules and rosters.
+- [AI agent guide](docs/ai-agents.md): settings for Claude, Cursor, VS Code, Codex and OpenCode, safe instructions, a Python example, a shared server.
+- [Five days with an AI agent and Kortral](docs/ai-agent-scenarios.md): five realistic business requests with clarifying questions, formulation, solved results and replies. Model files in `examples/agents/`.
+- [AGENTS.md](AGENTS.md): rules for changing this repository.
 
-## Core Documentation
-- [README](README.md): Architecture, quick start, 10 tutorials, and verified Wave 20–21 benchmarks.
-- [WebAssembly Browser SDK & Studio](bindings/wasm/README.md): Zero-backend `wasm32-unknown-unknown` build (`2.24 MB` gzipped), ES Module/TS API, and Web Worker app.
-- [Lean 4 Soundness Kernel (`KortralCert`)](formal/kortralcert/KortralCert.lean): Zero-Mathlib Lean 4 proofs (`Farkas.lean`, `Presolve.lean`, `ProofTape.lean`).
-- [Neuro-Symbolic AI Agents Article](docs/articles/neuro-symbolic-ai-agents-with-kortral.md): Production agentic optimization patterns.
-- [Formally Verified Optimization Article](docs/articles/lean4-formally-verified-optimization-kortral.md): Zero-trust Lean 4 + Kortral architecture.
-- [231-Model Frozen MIPLIB Benchmark (Spec 110)](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md): Verified results vs. 4-thread HiGHS 1.16.1.
-- [Full WASM32 Verification (Spec 111)](specs/111-wave21-full-wasm32-web-solver-app.md): Real V8 WebAssembly MIPLIB & multi-paradigm test report.
-- [Dual Licensing](LICENSING.md): GNU AGPL-3.0-or-later and Commercial License.
+## Understand
+- [README](README.md): what Kortral does, how to start, how it compares.
+- [Business problems in plain English](docs/business-problems.md): eleven worked problems with decisions, goal, rules, model text and pitfalls. Playable at https://raphaelmansuy.github.io/kortral/
+- [How Kortral compares](docs/comparison.md): results against HiGHS, SCIP, CP-SAT and PyVRP as of December 2026, and what was not tested.
+- [Can you trust the solver?](docs/articles/lean4-formally-verified-optimization-kortral.md): what is proven, what is tested, what is neither.
+- [AI agents that calculate instead of guess](docs/articles/neuro-symbolic-ai-agents-with-kortral.md): why to pair a language model with a solver.
+
+## Build
+- [Tutorials](docs/tutorials.md): command line, Python, routing, scheduling, curves, graphics cards, Rust, C, browser.
+- [WebAssembly guide](bindings/wasm/README.md): put Kortral in a web page.
+- [Architecture](docs/architecture.md): the engines and where the code lives.
+- [Benchmarks](docs/benchmarks.md): detailed measurements.
+- [Licensing](LICENSING.md): AGPL or commercial.

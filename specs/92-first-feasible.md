@@ -13,9 +13,9 @@ The first useful decision is often much smaller than the full vector. Both chang
 
 ## Measured comparison
 
-The two-second panel comprises 18 minimization models. All four solvers ran at seed zero. The two Edge builds also ran both targets at seeds one and two. Each target reproduced its objective and lower bound across all three candidate runs. The table gives seed zero, with primal and lower bound in each cell. See [raw calls](transfer92/runs.csv).
+The two-second panel comprises 18 minimization models. All four solvers ran at seed zero. The two Kortral builds also ran both targets at seeds one and two. Each target reproduced its objective and lower bound across all three candidate runs. The table gives seed zero, with primal and lower bound in each cell. See [raw calls](transfer92/runs.csv).
 
-| Model | Previous Edge | Current Edge | HiGHS 1.16.1 | SCIP 10.0.2 |
+| Model | Previous Kortral | Current Kortral | HiGHS 1.16.1 | SCIP 10.0.2 |
 |---|---:|---:|---:|---:|
 | bmoipr2 | 15,804,135,860 / −46,630,348 | **−39,023,312** / −46,630,348 | 138,365,439 / −46,418,115 | 1,535,646,703 / −46,422,433 |
 | nursesched-sprint-hidden09 | — / 192 | **449** / 215 | — / — | 1,381 / 20 |
@@ -24,8 +24,8 @@ HiGHS and SCIP produced stronger bmoipr2 lower bounds. The candidate objectives 
 
 | Seed zero across 18 models | Plans | Optimal within scoring tolerance | Finite bounds | Mean clipped primal error | Mean clipped dual error |
 |---|---:|---:|---:|---:|---:|
-| Previous Edge | 11 | 3 | 18 | 0.6199 | 0.3722 |
-| Current Edge | 15 | 3 | 18 | 0.4620 | 0.3592 |
+| Previous Kortral | 11 | 3 | 18 | 0.6199 | 0.3722 |
+| Current Kortral | 15 | 3 | 18 | 0.4620 | 0.3592 |
 | HiGHS | 9 | 2 | 12 | 0.6886 | 0.5396 |
 | SCIP | 12 | 5 | 15 | 0.6936 | 0.5379 |
 
@@ -33,7 +33,7 @@ The panel includes all 14 models from experiment 91 and four related scheduling 
 
 ## Timing, reproducibility and verification
 
-* On the 22 paired two-second calls, CLI process overruns fell from 18 to 5. The maximum fell from 2.264 to 2.091 seconds. The five remaining overruns occurred on puerua, manna81, neos-820879, uccase8 and triptim2. The external solvers use their internal time limits. The harness records their optimization calls separately from import and checking, whereas Edge process time includes CLI startup and serialization. The outer wall column includes independent checking overhead.
+* On the 22 paired two-second calls, CLI process overruns fell from 18 to 5. The maximum fell from 2.264 to 2.091 seconds. The five remaining overruns occurred on puerua, manna81, neos-820879, uccase8 and triptim2. The external solvers use their internal time limits. The harness records their optimization calls separately from import and checking, whereas Kortral process time includes CLI startup and serialization. The outer wall column includes independent checking overhead.
 * On [short budgets](transfer92/short.csv) of 0.25, 0.5 and 1 second across two seeds, all 12 candidate calls returned valid plans within their budgets. The parent found seven plans and exceeded all 12 budgets. Initial checked points took 1.07–1.21 ms inside the supply constructor and 1.60–1.79 ms inside the scheduling constructor. These timings start after parsing and dispatch. At 0.25 seconds both scheduling runs returned 587. At 0.5 and 1 second they returned 449. The half-second dual bounds differed across seeds, so a fixed work order does not make time-interrupted search deterministic.
 * [Row and column permutations](transfer92/layout.txt) preserved all four candidate plans. Objectives ranged from −40.32 million to −35.64 million on bmoipr2 and from 475 to 498 on hidden09. Model ordering still affects tie breaking.
 * [Independent replay](transfer92/README.md) covers 80 main calls, 24 short calls and eight permutations. All 78 returned assignments were verified using the HiGHS import and SCIP. [Lower bound witnesses](transfer92/bounds.txt) concern the imported binary64 model. All 38 candidate bounds were independently covered. Offline verification never supplies prices or decisions to the timed runs.

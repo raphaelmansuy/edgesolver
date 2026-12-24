@@ -26,7 +26,7 @@ py=tmp/market-env/bin/python
 d=specs/calendars76
 mkdir -p tmp/76 tmp/audit67
 cargo build --release --locked
-cp target/release/edgesolver tmp/76/pooled
+cp target/release/kortral tmp/76/pooled
 for variant in cache direct
 do
   work=$(mktemp -d)
@@ -34,7 +34,7 @@ do
   if [ "$variant" = cache ]; then file=bundles; else file=calendar; fi
   "$py" "$d/variant.py" "$variant" > "$work/src/search/mip/construction/$file.rs"
   (cd "$work" && cargo build --release --locked)
-  cp "$work/target/release/edgesolver" "tmp/76/$variant"
+  cp "$work/target/release/kortral" "tmp/76/$variant"
 done
 "$py" "$d/run76.py" base tmp/75/final setup > "$d/base-order.csv"
 for s in base highs scip
@@ -55,6 +55,6 @@ ruff check "$d"
 ruff format --check "$d"
 ```
 
-The [runner](run76.py) calls the [common harness](../audit67/run.py) with two workers. Each peer receives a request for four threads. EdgeSolver CLI times include process launch, model parsing and output. Peer times begin after loading. The host was shared with development work. Solve order is fixed and deadlines are cooperative. Replays verify recorded assignments. Rerunning the search can change values and timing.
+The [runner](run76.py) calls the [common harness](../audit67/run.py) with two workers. Each peer receives a request for four threads. Kortral CLI times include process launch, model parsing and output. Peer times begin after loading. The host was shared with development work. Solve order is fixed and deadlines are cooperative. Replays verify recorded assignments. Rerunning the search can change values and timing.
 
 The four entries in `binaries.txt` identify the parent, intermediate cache, direct and final pooled builds in order. The two direct observations are the comp21 rows from the first integrated panel with their build tags relabeled for replay. The cache build already includes the direct calendar method for comp21. Its academic rows isolate caching with the parent repair policy.

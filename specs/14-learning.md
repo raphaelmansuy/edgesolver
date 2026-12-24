@@ -104,7 +104,7 @@ Use the [pinned example cache](05-validation.md) and run from the repository roo
 ```sh
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --offline --locked --release --bin zz-solver --example market --example certify
+cargo build --offline --locked --release --bin kortral --example market --example certify
 run=$(mktemp -d tmp/learning.XXXXXX)
 python3 -B scripts/vendor.py --check-quality > "$run/quality.csv"
 python3 -B scripts/learning-report.py > "$run/coverage.csv"

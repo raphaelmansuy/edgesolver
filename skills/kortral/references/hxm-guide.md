@@ -1,58 +1,110 @@
-# HXM & FlatZinc Quick Reference for AI Agents
+# HXM and FlatZinc guide
 
-Always pre-validate `.hxm` models with `kortral_check_hxm` (or `kortral --check-hxm -`) before solving.
+[Agent skill](../SKILL.md) · [Tool inputs and outputs](schemas.md)
 
----
+Use **HXM** when the model has formulas and curves. Use **FlatZinc** when it is about order and time. For plain sums, the JSON model of `kortral_solve_model` or an LP file is simpler.
 
-## 1. HXM Nonlinear / Global Nonconvex MINLP Template
-
-```text
-function model() {
-    y  <- bool();
-    x1 <- float(0, 6);
-    x2 <- float(0, 6);
-
-    constraint x1 * x2 >= 4 - 2 * y;
-    constraint x1 + x2 <= 8;
-    minimize 2 * x1 + 3 * x2 + 4 * y;
-}
-```
-
-## 2. HXM Knapsack / Indexed Array Template
-
-Notice: array literals use **braces `{...}`** inside `function input()`, and half-open loops use **`0...N`** (three dots).
+## HXM in one minute
 
 ```text
 function input() {
-    weights = {13, 17, 19, 23, 29, 31};
-    values  = {14, 19, 21, 26, 33, 35};
+    weight = {13, 17, 19, 23};
+    value  = {14, 19, 21, 26};
 }
 
 function model() {
-    for [i in 0...6] { x[i] <- bool(); }
-    constraint sum[i in 0...6](weights[i] * x[i]) <= 60;
-    maximize   sum[i in 0...6](values[i] * x[i]);
+    for [i in 0...4] { take[i] <- bool(); }                 // the decisions
+    constraint sum[i in 0...4](weight[i] * take[i]) <= 45;  // a rule
+    maximize   sum[i in 0...4](value[i] * take[i]);         // the goal
 }
 ```
 
-### Supported HXM Decisions & Structural Constraints
-- Decisions: `bool()`, `int(lo, hi)`, `float(lo, hi)`, `list(n)`, `set(n)`, `interval(lo, hi)`
-- Algebraic ops: `+`, `-`, `*`, `/`, `^`, `exp`, `log`, `sin`, `cos`, `sqrt`, `abs`, `min`, `max`, `sum[i in 0...N](...)`
-- Structural globals: `distinct(...)`, `partition[k in 0...K](seq[k])`, `disjoint(...)`, `cover(...)`, `cumulative(...)`
+- `=` stores data. `<-` creates a decision or a formula that depends on decisions.
+- Lists use braces: `{1, 2, 3}`.
+- `0...4` means 0, 1, 2, 3. With two dots, `0..4` also includes 4.
+- Every statement ends with a semicolon.
 
----
+| To decide | Write |
+|---|---|
+| Yes or no | `bool()` |
+| A whole number | `int(low, high)` |
+| Any amount | `float(low, high)` |
+| An order | `list(n)` |
+| A group | `set(n)` |
+| A start and an end | `interval(low, high)` |
 
-## 3. FlatZinc (`.fzn`) CP-SAT Scheduling Template
+You can calculate with `+ - * /`, `pow(x, 2)`, `sqrt`, `exp`, `log`, `sin`, `cos`, `abs`, `min`, `max`, `sum[i in 0...n](...)` and `condition ? a : b`.
 
-Use `kortral_solve_text(format="fzn")` for shift rostering, `alldifferent`, `cumulative`, `disjunctive`, `circuit`, `diffn`, and DFA (`fzn_regular`) automata:
+Ready-made rules: `distinct`, `partition`, `disjoint`, `cover` and `cumulative`.
 
-```fzn
+### A model with a curve
+
+Two amounts are multiplied, so the rule is a curve:
+
+```text
+function model() {
+    boost <- bool();
+    x <- float(0, 6);
+    y <- float(0, 6);
+
+    constraint x * y >= 4 - 2 * boost;
+    constraint x + y <= 8;
+    minimize 2 * x + 3 * y + 4 * boost;
+}
+```
+
+The lowest cost is about 9.80. Check a model with `kortral_check_hxm` before you solve it. A curved model may return `Feasible` without proof.
+
+## FlatZinc in one minute
+
+FlatZinc lists variables, then rules, then the goal. This is a small workshop: three jobs share one machine, and the last job should end as early as possible.
+
+```text
+var 0..20: start_a;
+var 0..20: start_b;
+var 0..20: start_c;
+var 0..20: finish;
+
+% One job at a time. The jobs take 5, 4 and 3 hours.
+constraint fzn_disjunctive([start_a, start_b, start_c], [5, 4, 3]);
+
+% The finish comes after every job: start + hours <= finish
+constraint int_lin_le([1, -1], [start_a, finish], -5);
+constraint int_lin_le([1, -1], [start_b, finish], -4);
+constraint int_lin_le([1, -1], [start_c, finish], -3);
+
+solve minimize finish;
+```
+
+The answer is 12.
+
+| Rule | Meaning |
+|---|---|
+| `int_lin_le([2, 3], [x, y], 10)` | 2x + 3y is at most 10 |
+| `int_lin_eq([1, 1], [x, y], 5)` | x + y is exactly 5 |
+| `int_ne(x, y)` | x and y differ |
+| `fzn_all_different_int([x, y, z])` | All values differ |
+| `fzn_disjunctive([starts], [lengths])` | One at a time |
+| `fzn_cumulative([starts], [lengths], [needs], limit)` | Together never more than the limit |
+| `fzn_circuit([next])` | One round trip through all places |
+| `fzn_regular(...)` | Only allowed patterns, such as rest after a night shift |
+
+All numbers are whole numbers. For half hours, count in half hours. Use small ranges: `0..20` is much faster than `0..1000000`.
+
+### A roster with a pattern
+
+Five days, 1 is a day shift and 2 is a night shift. Two nights in a row are not allowed. We want as many nights as possible, because `total` counts a night as 2:
+
+```text
 var 1..2: d1; var 1..2: d2; var 1..2: d3; var 1..2: d4; var 1..2: d5;
 var 5..10: total;
 
-% State 1 = Day, State 2 = Night; forbid consecutive Night shifts (state 2, symbol 2 -> 0)
+% The table says where each shift leads. From "after a night" (state 2),
+% another night leads to 0, which means forbidden.
 constraint fzn_regular([d1, d2, d3, d4, d5], 2, 2, [1, 2, 1, 0], 1, {1, 2});
 constraint int_lin_eq([1, 1, 1, 1, 1, -1], [d1, d2, d3, d4, d5, total], 0);
 
 solve maximize total;
 ```
+
+The answer is 8: night, day, night, day, night.

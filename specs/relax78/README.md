@@ -27,19 +27,19 @@ d=specs/relax78
 "$py" "$d/strict78.py"
 ```
 
-Keep assertions enabled. [Replay](verify78.py) validates the call lists, names, permutations and archived [points](points.json) using the [shared verifier](../assessment71/replay.py). It checks that the eight fixed-work calls agree and reruns both new MILP proofs. [Repeat replay](repeat78.py) independently checks [serial points](repeated.json). Pair counts follow the order wins, ties, losses, EdgeSolver only, peer only and neither. A native HiGHS tolerance stop retains its original bounds in the CSV. The summary counts it separately when the absolute reported gap exceeds 10⁻⁶.
+Keep assertions enabled. [Replay](verify78.py) validates the call lists, names, permutations and archived [points](points.json) using the [shared verifier](../assessment71/replay.py). It checks that the eight fixed-work calls agree and reruns both new MILP proofs. [Repeat replay](repeat78.py) independently checks [serial points](repeated.json). Pair counts follow the order wins, ties, losses, Kortral only, peer only and neither. A native HiGHS tolerance stop retains its original bounds in the CSV. The summary counts it separately when the absolute reported gap exceeds 10⁻⁶.
 
 ## Fresh experiment
 
-Use a scratch checkout to avoid overwriting evidence. Build the parent with an explicit separate target directory. Cargo's local configuration shares the target directory with nested manifests. The main MILP panel used the build before the subsequent vehicle-routing change. In binaries.txt, tmp/77/final is the parent, tmp/78/final is the measured MILP build and tmp/78/shipping is the final release. [Strict checks](strict.csv) used the last build and independently replay [six points](strict.json). The [shared harness](../audit67/run.py) runs two workers in each batch and requests four threads per peer. EdgeSolver seconds include CLI startup. Peer seconds start after model loading. The extra wall column wraps input, solve, point validation and storage. It excludes later independent proof replay. Four serial pairs per observed loss alternate build order.
+Use a scratch checkout to avoid overwriting evidence. Build the parent with an explicit separate target directory. Cargo's local configuration shares the target directory with nested manifests. The main MILP panel used the build before the subsequent vehicle-routing change. In binaries.txt, tmp/77/final is the parent, tmp/78/final is the measured MILP build and tmp/78/shipping is the final release. [Strict checks](strict.csv) used the last build and independently replay [six points](strict.json). The [shared harness](../audit67/run.py) runs two workers in each batch and requests four threads per peer. Kortral seconds include CLI startup. Peer seconds start after model loading. The extra wall column wraps input, solve, point validation and storage. It excludes later independent proof replay. Four serial pairs per observed loss alternate build order.
 
 ```sh
 mkdir -p tmp/78/parent
 git archive 77408a3 Cargo.toml Cargo.lock src | tar -x -C tmp/78/parent
 cargo build --release --locked --manifest-path tmp/78/parent/Cargo.toml --target-dir tmp/78/base
 cargo build --release --locked
-base=tmp/78/base/release/edgesolver
-edge=target/release/edgesolver
+base=tmp/78/base/release/kortral
+edge=target/release/kortral
 "$py" "$d/run78.py" base "$base" >"$d/base.csv"
 for label in highs scip edge
 do
@@ -52,7 +52,7 @@ done
 "$py" "$d/routeprobe.py" >"$d/routes.json"
 for build in tmp/78/base/release target/release
 do
-  rustc --edition 2024 -O "$d/work.rs" --extern edgesolver="$build/libedgesolver.rlib" -L "dependency=$build/deps" -o "$build/work"
+  rustc --edition 2024 -O "$d/work.rs" --extern kortral="$build/libkortral.rlib" -L "dependency=$build/deps" -o "$build/work"
 done
 echo 'instance,build,limit,nodes,lp_iters,fj_moves,status,dual,seconds' >"$d/work.csv"
 for b in p c c p

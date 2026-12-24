@@ -15,7 +15,7 @@ d=specs/assignment77
 "$py" "$d/repeat77.py"
 ```
 
-[verify77.py](verify77.py) regenerates permutations under `tmp/71`, checks the complete named models and input digests, replays [assignments](points.json) on the original MPS and reports paired scores. [repeat77.py](repeat77.py) does the same for [serial retests](repeated.json). Both use the [SCIP original-model check and separate HiGHS-reader/NumPy evaluation](../assessment71/replay.py). Metrics use the [existing comparison tolerance](../audit67/score.py). The six numbers in each comparison are wins, ties, losses, EdgeSolver only, peer only and neither. The first panel also reuses the [assessment 76](../calendars76/README.md) checks on earlier bounds and optima.
+[verify77.py](verify77.py) regenerates permutations under `tmp/71`, checks the complete named models and input digests, replays [assignments](points.json) on the original MPS and reports paired scores. [repeat77.py](repeat77.py) does the same for [serial retests](repeated.json). Both use the [SCIP original-model check and separate HiGHS-reader/NumPy evaluation](../assessment71/replay.py). Metrics use the [existing comparison tolerance](../audit67/score.py). The six numbers in each comparison are wins, ties, losses, Kortral only, peer only and neither. The first panel also reuses the [assessment 76](../calendars76/README.md) checks on earlier bounds and optima.
 
 [bounds.py](bounds.py) independently constructs a directed cut packing, verifies all activation budgets, reads the [integer timetable prices](witness.json) and calculates a lower bound on the original instance. It checks the variable partition, all claimed exclusions, ownership of costs and the supports of the charged rows. Each local minimum is evaluated in reverse group order with Python integers. The six fixed-work assignments are checked against the original matrix separately. Other time-limited bounds receive consistency checks against known feasible values. An optimal status in the second panel does not supply an independent proof.
 
@@ -30,7 +30,7 @@ py=tmp/market-env/bin/python
 d=specs/assignment77
 mkdir -p tmp/77 tmp/audit67
 cargo build --locked --release
-cp target/release/edgesolver tmp/77/final
+cp target/release/kortral tmp/77/final
 shasum -a 256 tmp/76/pooled tmp/77/final > "$d/binaries.txt"
 for solver in base highs scip
 do
@@ -52,6 +52,6 @@ ruff check "$d"
 ruff format --check "$d"
 ```
 
-[run77.py](run77.py) and [control77.py](control77.py) use the [shared harness](../audit67/run.py) with two workers and four requested threads per peer. EdgeSolver wall times include startup, input and output. Peer timers start after reading. The machine was shared with development work. Trial ordering and timing affect results. The second panel rotates solver order. Retests alternate the two EdgeSolver builds serially for four pairs on every comparable second-panel loss. [strict.py](strict.py) runs the candidate alone with a 1.75-second internal allowance, a two-second process timeout and an elapsed-time check. A late call gets no credit.
+[run77.py](run77.py) and [control77.py](control77.py) use the [shared harness](../audit67/run.py) with two workers and four requested threads per peer. Kortral wall times include startup, input and output. Peer timers start after reading. The machine was shared with development work. Trial ordering and timing affect results. The second panel rotates solver order. Retests alternate the two Kortral builds serially for four pairs on every comparable second-panel loss. [strict.py](strict.py) runs the candidate alone with a 1.75-second internal allowance, a two-second process timeout and an elapsed-time check. A late call gets no credit.
 
-[probe77.py](probe77.py) compiles an instrumented copy of the current Rust pattern routines in a temporary directory. It captures the best complete price sweep, compares fixed update counts with and without adjustments for inconsistent local choices and tests temporary softening at eight million proposals. This probe requires the release library at `target/release/libedgesolver.rlib`. It does not modify the implementation or supply data to the solver. The witness is for the original model. Equivalence of the shuffled inputs makes the same lower bound applicable there.
+[probe77.py](probe77.py) compiles an instrumented copy of the current Rust pattern routines in a temporary directory. It captures the best complete price sweep, compares fixed update counts with and without adjustments for inconsistent local choices and tests temporary softening at eight million proposals. This probe requires the release library at `target/release/libkortral.rlib`. It does not modify the implementation or supply data to the solver. The witness is for the original model. Equivalence of the shuffled inputs makes the same lower bound applicable there.

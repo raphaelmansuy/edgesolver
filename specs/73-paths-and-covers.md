@@ -36,7 +36,7 @@ For group prices p and backward distances d, each arc from u to v obeys d(u) −
 | HiGHS | 65.102778 | 0 | 65.102778 | 23.261535 |
 | SCIP | — | — | — | — |
 
-A separate exact-fraction calculation gives 23.261535492993596. The HiGHS ten-second bound exceeds the final EdgeSolver value by less than 10⁻⁹. This closes the observed LP-bound difference to comparison tolerance. The incumbent still exceeds the public reference of 24.16319444 by 4.15%. The beam discards states and supplies no optimality proof.
+A separate exact-fraction calculation gives 23.261535492993596. The HiGHS ten-second bound exceeds the final Kortral value by less than 10⁻⁹. This closes the observed LP-bound difference to comparison tolerance. The incumbent still exceeds the public reference of 24.16319444 by 4.15%. The beam discards states and supplies no optimality proof.
 
 ### seymour — use unmet demands twice
 
@@ -46,16 +46,16 @@ The independent verifier checked 323 additional row supports by finding original
 
 ## Panel results
 
-The [twelve assessment 71 models](assessment71/panel.csv) are now development data. Results count each original once. The deleted control and nine joint shuffles are excluded. These are seed-zero trials on Apple silicon with two benchmark workers, HiGHS 1.16.1 and SCIP 10.0.2 limited to four threads each. EdgeSolver uses its release CLI. Its measured wall time includes startup, parsing and output. Peer timings cover the solve after model loading. The limits are cooperative. No final panel call exceeded its nominal budget by more than 10%. The first development panel overlapped a build and tests. The final panel ran after those completed.
+The [twelve assessment 71 models](assessment71/panel.csv) are now development data. Results count each original once. The deleted control and nine joint shuffles are excluded. These are seed-zero trials on Apple silicon with two benchmark workers, HiGHS 1.16.1 and SCIP 10.0.2 limited to four threads each. Kortral uses its release CLI. Its measured wall time includes startup, parsing and output. Peer timings cover the solve after model loading. The limits are cooperative. No final panel call exceeded its nominal budget by more than 10%. The first development panel overlapped a build and tests. The final panel ran after those completed.
 
 | Solver | 2 s incumbents | 10 s incumbents | 10 s finite bounds | 10 s reported optima |
 |---|---:|---:|---:|---:|
-| Frozen EdgeSolver | 6 | 6 | 12 | 0 |
-| Final EdgeSolver | 7 | 7 | 12 | 0 |
+| Frozen Kortral | 6 | 6 | 12 | 0 |
+| Final Kortral | 7 | 7 | 12 | 0 |
 | HiGHS | 10 | 10 | 11 | 1 |
 | SCIP | 8 | 9 | 11 | 0 |
 
-| Ten-second comparison | Better | Tied | Worse | EdgeSolver only | Peer only | Neither |
+| Ten-second comparison | Better | Tied | Worse | Kortral only | Peer only | Neither |
 |---|---:|---:|---:|---:|---:|---:|
 | Primal vs parent | 2 | 4 | 0 | 1 | 0 | 5 |
 | Bound vs parent | 5 | 6 | 1 | 0 | 0 | 0 |

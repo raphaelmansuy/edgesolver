@@ -1,12 +1,12 @@
 # Spec 57 · Lean 4 Formal Verification, Certified Proof Checking & Tactic Oracle Plan (`formal/`)
 
-This engineering plan specifies how to integrate **Lean 4** cleanly alongside EdgeSolver's pure-safe-Rust core (`#![forbid(unsafe_code)]`, zero new root Cargo dependencies) to deliver:
-1. A **machine-checked Lean 4 exact-rational ($\mathbb{Q}$) verifier** for EdgeSolver's Farkas LP, VIPR 1.0 MILP, and DRAT/LRAT CP-SAT certificates (`formal/edgecert/`).
-2. A **machine-checked Lean 4 + Mathlib soundness theorem suite** proving EdgeSolver's highest-risk cuts, nonlinear envelopes, rounding rules, pricing relaxations, and `BoundBus` concurrency invariants (`formal/theorems/`).
-3. An **open-source Lean 4 Lake tactic package** (`formal/lean-edgesolver/`) calling `libedgesolver_capi` via C FFI as a zero-trust certifying LP/MILP/SOS oracle inside Lean 4.
+This engineering plan specifies how to integrate **Lean 4** cleanly alongside Kortral's pure-safe-Rust core (`#![forbid(unsafe_code)]`, zero new root Cargo dependencies) to deliver:
+1. A **machine-checked Lean 4 exact-rational ($\mathbb{Q}$) verifier** for Kortral's Farkas LP, VIPR 1.0 MILP, and DRAT/LRAT CP-SAT certificates (`formal/kortralcert/`).
+2. A **machine-checked Lean 4 + Mathlib soundness theorem suite** proving Kortral's highest-risk cuts, nonlinear envelopes, rounding rules, pricing relaxations, and `BoundBus` concurrency invariants (`formal/theorems/`).
+3. An **open-source Lean 4 Lake tactic package** (`formal/kortralcert/`) calling `libkortral_capi` via C FFI as a zero-trust certifying LP/MILP/SOS oracle inside Lean 4.
 4. Reference **compiled Lean 4 Policy Guardrails** (`formal/policy-guardrails/`) for the 3-layer Neuro-Symbolic AI Agent stack.
 
-Companion editorial article: [`docs/articles/lean4-formally-verified-optimization-edgesolver.md`](../docs/articles/lean4-formally-verified-optimization-edgesolver.md).
+Companion editorial article: [`docs/articles/lean4-formally-verified-optimization-kortral.md`](../docs/articles/lean4-formally-verified-optimization-kortral.md).
 
 ---
 
@@ -25,13 +25,13 @@ formal/
 ├── edgecert/                      # Phase L1: Formally verified VIPR / Farkas / DRAT checker
 │   ├── lakefile.toml
 │   ├── lean-toolchain
-│   ├── EdgeCert/
+│   ├── KortralCert/
 │   │   ├── RationalLp.lean        # Exact Q LP/MILP definitions & feasibility semantics
 │   │   ├── Farkas.lean            # `checkFarkas` + `checkFarkas_sound` theorem
 │   │   ├── Vipr.lean              # Recursive B&B + CG/Split + Assumption tree verifier + soundness proof
 │   │   ├── Drat.lean              # RUP/DRAT clause check kernel for `cdcl.rs` proofs
 │   │   └── Main.lean              # Standalone CLI `edgecert-lean --vipr model.vipr`
-├── theorems/                      # Phase L2: Machine-checked proofs of EdgeSolver dual math
+├── theorems/                      # Phase L2: Machine-checked proofs of Kortral dual math
 │   ├── lakefile.toml
 │   ├── EdgeTheorems/
 │   │   ├── FlowCover.lean         # Generalized Flow-Cover (shared y_j, shifted l_j, Mode A & B)
@@ -40,13 +40,13 @@ formal/
 │   │   ├── MarginalRC.lean        # Ryoo–Sahinidis reduced-cost range reduction + zero_dual_bound
 │   │   ├── BucketGraphVrp.lean    # Bidirectional Q/2 half-way join + conservative collapse soundness
 │   │   └── BoundBusSafety.lean    # Concurrent BoundBus monotonicity, closure tol & static_vars safety
-├── lean-edgesolver/               # Phase L3: Lake tactic package calling `libedgesolver_capi`
+├── lean-kortral/               # Phase L3: Lake tactic package calling `libkortral_capi`
 │   ├── lakefile.toml
-│   ├── c/edgesolver_lean_shim.c   # Thin Lean4 `lean_object*` <-> `libedgesolver_capi` FFI shim
-│   └── EdgeSolver/
-│       ├── Ffi.lean               # `@[extern "..."]` bindings to `edgesolver_solve_csr_f64` & witness API
+│   ├── c/kortral_lean_shim.c   # Thin Lean4 `lean_object*` <-> `libkortral_capi` FFI shim
+│   └── Kortral/
+│       ├── Ffi.lean               # `@[extern "..."]` bindings to `kortral_solve_csr_f64` & witness API
 │       ├── Rationalize.lean       # Exact continued-fraction f64 -> Q dual witness lifter
-│       └── Tactic.lean            # `edgesolver_linarith`, `edgesolver_mip`, `edgesolver_sos` tactics
+│       └── Tactic.lean            # `kortral_linarith`, `kortral_mip`, `kortral_sos` tactics
 └── policy-guardrails/             # Phase L4: Reference Lean 4 AI-Agent execution guardrails
     ├── FleetSlaPolicy.lean        # Driver hours, vehicle capacity, mandatory time-window invariant
     ├── ShiftLegalityPolicy.lean   # DFA no-consecutive-nights & weekly hours invariant
@@ -59,20 +59,20 @@ formal/
 
 Only **two** thin, strictly scoped C-ABI additions are needed in `bindings/c-abi/src/lib.rs` (zero changes to root `Cargo.toml`):
 
-1. **`edgesolver_solve_csr_with_duals_f64(...)`** — identical to `edgesolver_solve_csr_f64`, plus optional output buffer `y_out: *mut f64` (`len = m`) returning the certified dual vector `y` directly to `lean-edgesolver` for instant Farkas witness replay.
-2. **`edgesolver_export_vipr_csr_json(...)`** — runs `mip::solve_mip_with_vipr` over raw CSR buffers and returns the VIPR 1.0 certificate text for direct streaming into `formal/edgecert/`.
+1. **`kortral_solve_csr_with_duals_f64(...)`** — identical to `kortral_solve_csr_f64`, plus optional output buffer `y_out: *mut f64` (`len = m`) returning the certified dual vector `y` directly to `lean-kortral` for instant Farkas witness replay.
+2. **`kortral_export_vipr_csr_json(...)`** — runs `mip::solve_mip_with_vipr` over raw CSR buffers and returns the VIPR 1.0 certificate text for direct streaming into `formal/kortralcert/`.
 
 ---
 
 ## 4. Phased Implementation Plan & Measurable Exit Gates
 
-### Phase L1 — Verified Exact-Rational VIPR & Farkas Checker (`formal/edgecert/`)
+### Phase L1 — Verified Exact-Rational VIPR & Farkas Checker (`formal/kortralcert/`)
 - **Deliverables:**
-  - Implement `RationalLp.lean`, `Farkas.lean`, and `Vipr.lean` in Lean 4 + Mathlib with **zero `sorry`** and **zero custom `axiom`s** (`#print axioms EdgeCert.checkVipr_sound` prints only `[propext, Classical.choice, Quot.sound]` or pure constructive axioms).
+  - Implement `RationalLp.lean`, `Farkas.lean`, and `Vipr.lean` in Lean 4 + Mathlib with **zero `sorry`** and **zero custom `axiom`s** (`#print axioms KortralCert.checkVipr_sound` prints only `[propext, Classical.choice, Quot.sound]` or pure constructive axioms).
   - Compile standalone `edgecert-lean` binary via `lake build`.
   - Add Rust-side rational witness polishing helper in `src/cert.rs` (converting `f64` Farkas/VIPR multipliers to exact `i128`/`i64` fractions when `--proof` is requested).
 - **Exit Gate (Measured):**
-  - `edgecert-lean` verifies 100% of EdgeSolver's `--proof` VIPR outputs on `tests/phase18_five_walls.rs`, `flugpl.mps`, and 20 synthetic + real compact MIPLIB instances (`0` false accepts on mutated/corrupted VIPR certificates!).
+  - `edgecert-lean` verifies 100% of Kortral's `--proof` VIPR outputs on `tests/phase18_five_walls.rs`, `flugpl.mps`, and 20 synthetic + real compact MIPLIB instances (`0` false accepts on mutated/corrupted VIPR certificates!).
 
 ### Phase L2 — Machine-Checked Core Soundness Theorem Suite (`formal/theorems/`)
 - **Deliverables:**
@@ -82,10 +82,10 @@ Only **two** thin, strictly scoped C-ABI additions are needed in `bindings/c-abi
   - `lake build` compiles all 6 modules with **0 warnings, 0 `sorry`, 0 custom axioms**.
   - Cross-check every Rust cut/envelope precondition against its Lean 4 theorem hypotheses; fix any Rust guard found weaker than the proven Lean 4 hypothesis.
 
-### Phase L3 — `lean-edgesolver` Certifying Oracle Tactic (`formal/lean-edgesolver/`)
+### Phase L3 — `lean-kortral` Certifying Oracle Tactic (`formal/kortralcert/`)
 - **Deliverables:**
-  - Build C shim `c/edgesolver_lean_shim.c` linking `libedgesolver_capi` cleanly on Linux and macOS.
-  - Implement `edgesolver_linarith` (Farkas LP witness replay) and `edgesolver_sos` (Shor/Cholesky $L D L^T$ PSD witness replay) tactics with **full Lean 4 kernel verification**.
+  - Build C shim `c/kortral_lean_shim.c` linking `libkortral_capi` cleanly on Linux and macOS.
+  - Implement `kortral_linarith` (Farkas LP witness replay) and `kortral_sos` (Shor/Cholesky $L D L^T$ PSD witness replay) tactics with **full Lean 4 kernel verification**.
   - Benchmark on 50-, 200-, and 1,000-constraint linear & quadratic inequality proof obligations vs. native `linarith` / `nlinarith`.
 - **Exit Gate (Measured):**
   - All tactic proof terms pass `#print axioms` with zero unverified axioms.
@@ -93,10 +93,10 @@ Only **two** thin, strictly scoped C-ABI additions are needed in `bindings/c-abi
 
 ### Phase L4 — 3-Layer Verified AI-Agent Guardrails & CI Integration (`formal/policy-guardrails/`, `.github/workflows/lean4.yml`)
 - **Deliverables:**
-  - Reference compiled Lean 4 policy checkers (`FleetSlaPolicy`, `ShiftLegalityPolicy`, `PortfolioCompliance`) consuming EdgeSolver JSON outputs via stdin and returning `{verified: true | false, violated_theorem: ...}`.
+  - Reference compiled Lean 4 policy checkers (`FleetSlaPolicy`, `ShiftLegalityPolicy`, `PortfolioCompliance`) consuming Kortral JSON outputs via stdin and returning `{verified: true | false, violated_theorem: ...}`.
   - Add an independent GitHub Actions workflow `.github/workflows/lean4.yml` (triggered on changes to `formal/**`, `src/cert.rs`, or `bindings/c-abi/**`) running `lake build` + `edgecert-lean` verification + `sorry`-freedom check.
 - **Exit Gate (Measured):**
-  - End-to-end demo script: AI Agent → EdgeSolver (`solve_csr` / `--iis`) → Compiled Lean 4 Policy Guardrail rejects deliberately corrupted plans with exact theorem names and approves valid optimal plans in `< 5 ms`.
+  - End-to-end demo script: AI Agent → Kortral (`solve_csr` / `--iis`) → Compiled Lean 4 Policy Guardrail rejects deliberately corrupted plans with exact theorem names and approves valid optimal plans in `< 5 ms`.
 
 ---
 

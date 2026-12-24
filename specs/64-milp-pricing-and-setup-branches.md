@@ -6,14 +6,14 @@
 
 The merged baseline is e601ffe. The table uses one benchmark worker and the same two seeds for each solver. All models minimize. Smaller feasible objectives and larger lower bounds are better. A single number means both seeds agreed at the displayed precision.
 
-| Model and quantity | Previous EdgeSolver | Revised EdgeSolver | HiGHS 1.16.1 | SCIP 10.0.2 |
+| Model and quantity | Previous Kortral | Revised Kortral | HiGHS 1.16.1 | SCIP 10.0.2 |
 |---|---:|---:|---:|---:|
 | binkar10_1 objective | 6,770.64 / 6,746.76 | **6,742.200024** | 6,748.78 / 6,747.31 | 6,749.29 / 6,742.20 |
 | mad objective | 0.7494 / 0.4908 | **0.0268** | 0.3170 / 0.2798 | 0.4208 / 0.4204 |
 | tr12-30 lower bound | 130,124.42 | **130,416.09** | 130,363.74 / 130,359.10 | 130,301.06 / 130,327.18 |
 | tr12-30 objective | 133,226 | **130,601** | 131,321 / 131,475 | 131,495 / 131,340 |
 
-EdgeSolver returned **Feasible** on all three. A longer HiGHS solve matched the binkar objective and bound at 6,742.200024 on this input. The [reference](assessment/reference.csv) differs by 0.0001405. The mad point matches the reference to rounding, with a lower bound of zero. The tr12-30 point is five above the reference of 130,596. Its measured primal-dual gap fell from 2.328% to 0.142%.
+Kortral returned **Feasible** on all three. A longer HiGHS solve matched the binkar objective and bound at 6,742.200024 on this input. The [reference](assessment/reference.csv) differs by 0.0001405. The mad point matches the reference to rounding, with a lower bound of zero. The tr12-30 point is five above the reference of 130,596. Its measured primal-dual gap fell from 2.328% to 0.142%.
 
 The two-second limit is cooperative. One revised binkar call took 2.246 seconds. In [separate one-second runs](joint/short0.csv) [on both seeds](joint/short1.csv), the two primal targets were identical, the tr12-30 bounds were 130,400.90 and 130,404.28, and the longest revised call was 1.018 seconds.
 
@@ -47,11 +47,11 @@ Longer runs on the unmodified tr12-30 MPS reached lower bounds of **130,431.24**
 
 | Comparison | Primal | Lower bound |
 |---|---:|---:|
-| Previous EdgeSolver | 7 / 53 / 0 | 9 / 50 / 3 |
+| Previous Kortral | 7 / 53 / 0 | 9 / 50 / 3 |
 | HiGHS | 34 / 10 / 9 | 48 / 14 / 0 |
 | SCIP | 39 / 9 / 8 | 50 / 12 / 0 |
 
-Both EdgeSolver versions found 60 incumbents. Both missed ns1208400 twice. HiGHS found 53 and SCIP 56. Three lower bounds fell behind the previous build on time, gen-ip054 and mas74 on seed 0 and pg5_34 on seed 1. All three tied on both metrics in the [equal-node replay](joint/matched.csv). Every targeted incumbent improved in the six corresponding replays, and both tr12-30 lower bounds improved. Different node types have different costs. This comparison controls the reported node count only.
+Both Kortral versions found 60 incumbents. Both missed ns1208400 twice. HiGHS found 53 and SCIP 56. Three lower bounds fell behind the previous build on time, gen-ip054 and mas74 on seed 0 and pg5_34 on seed 1. All three tied on both metrics in the [equal-node replay](joint/matched.csv). Every targeted incumbent improved in the six corresponding replays, and both tr12-30 lower bounds improved. Different node types have different costs. This comparison controls the reported node count only.
 
 ## Research and remaining work
 

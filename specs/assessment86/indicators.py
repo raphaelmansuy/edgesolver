@@ -11,7 +11,7 @@ def results():
     for n in sorted(INDICATORS):
         path = source(n)
         edge = subprocess.run(
-            ["target/release/edgesolver", path, "hxTimeLimit=2"],
+            ["target/release/kortral", path, "hxTimeLimit=2"],
             capture_output=True,
             text=True,
         )

@@ -290,7 +290,7 @@ pub fn parse_program(src: &str) -> Result<NlProgram> {
         return parse_linear_body(n, m_cons, is_int, &lines, pos).map(NlProgram::Linear);
     }
 
-    // Full Nonlinear NLP / MINLP `.nl` expression-tree compilation -> ZZ `Model` DAG!
+    // Full Nonlinear NLP / MINLP `.nl` expression-tree compilation -> Kortral `Model` DAG!
     let mut lx = vec![-1e9f64; n];
     let mut ux = vec![1e9f64; n];
     let mut lc = vec![f64::NEG_INFINITY; m_cons];
@@ -506,7 +506,7 @@ pub fn parse_program(src: &str) -> Result<NlProgram> {
         }
     }
 
-    // Step 2: Construct native ZZ `Model` with exact decision bounds, CSE defined vars, nonlinear constraints & obj!
+    // Step 2: Construct native Kortral `Model` with exact decision bounds, CSE defined vars, nonlinear constraints & obj!
     let mut model = Model::default();
     let mut var_nodes = Vec::with_capacity(n);
     for j in 0..n {

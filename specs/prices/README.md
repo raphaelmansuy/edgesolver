@@ -6,7 +6,7 @@ Run `python3 specs/prices/score.py` at the repository root for the standard-libr
 
 ## Fresh runs
 
-The panel used the existing Apple M4 Max environment, HiGHS 1.16.1 and SCIP 10.0.2. Install the [benchmark dependencies](../capacity/README.md). Build the CLI with `cargo build --release --locked` in separate checkouts of `4024694` and this revision. Save the baseline as `tmp/general/quota` and the candidate as `tmp/general/forest`. Keep the current candidate as `target/release/edgesolver` for the VIPR replay.
+The panel used the existing Apple M4 Max environment, HiGHS 1.16.1 and SCIP 10.0.2. Install the [benchmark dependencies](../capacity/README.md). Build the CLI with `cargo build --release --locked` in separate checkouts of `4024694` and this revision. Save the baseline as `tmp/general/quota` and the candidate as `tmp/general/forest`. Keep the current candidate as `target/release/kortral` for the VIPR replay.
 
 ```sh
 for seed in 0 1

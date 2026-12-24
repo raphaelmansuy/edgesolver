@@ -31,12 +31,12 @@ Build the parent separately with `cargo build --release --locked` and copy its e
 
 ```sh
 bash "$d/freeze.sh" | diff -u "$d/panel.csv" -
-cp target/release/edgesolver tmp/87/edge
+cp target/release/kortral tmp/87/edge
 "$py" "$d/bench87.py" --run > "$d/runs.csv"
 "$py" "$d/bench87.py" --run --repeat > "$d/repeat.csv"
 "$py" "$d/bench87.py" --pack
 ```
 
-Runs are serial with rotated order, two nominal seconds, Edge defaults and four-thread caps for peers. Seed zero covers all four solvers. Two additional paired seeds cover the entire new panel and two development checks. Repeats were added after seeing initial outcomes. Solver times and driver wall times differ. The latter include model reading and witness handling. Clocks and parallel search can change results. The six paired counts in results.txt give wins, ties, losses, Edge only, comparator only and neither.
+Runs are serial with rotated order, two nominal seconds, Kortral defaults and four-thread caps for peers. Seed zero covers all four solvers. Two additional paired seeds cover the entire new panel and two development checks. Repeats were added after seeing initial outcomes. Solver times and driver wall times differ. The latter include model reading and witness handling. Clocks and parallel search can change results. The six paired counts in results.txt give wins, ties, losses, Kortral only, comparator only and neither.
 
 For the historical control, materialize the prior 87-model cache as in [experiment 85](../transfer85/README.md), then run `"$py" "$d/kernel.py" --history | diff -u "$d/history.txt" -`. This uses each of the 63 available provededge starts once. For source validation run `cargo fmt --check`, `cargo clippy --locked --release --all-targets -- -D warnings` and `cargo test --release --locked --no-fail-fast -- --test-threads=1`.

@@ -9,7 +9,7 @@ Implemented, wired live, and independently measured all four waves of the First-
 ### Wave 1 — MPS `INDICATORS` Interoperability & Hard Library Deadline Reserve (`src/mps.rs`, `src/search/lp.rs`)
 * **Exact Finite-Activity Big-M Indicator Linearization (`IF row bin_col 0|1`):** Handles both `0` and `1` triggers, one-sided (`L`/`G`) and two-sided (`E`/ranged) rows, and explicitly rejects non-binary indicators, duplicate row indicators, or infinite inactive activities (never silently dropping constraints).
 * **Hard Library Deadline Reserve (`make_deadline`):** Reserves `min(40 ms, 3%)` on budgets `>= 500 ms` across CLI, Rust library, and C-ABI.
-* **Measured on all 4 real MIPLIB indicator files from `specs/86` (`hxTimeLimit=2.0`, previously 4/4 rejected at parse time by both EdgeSolver and HiGHS 1.16.1):**
+* **Measured on all 4 real MIPLIB indicator files from `specs/86` (`hxTimeLimit=2.0`, previously 4/4 rejected at parse time by both Kortral and HiGHS 1.16.1):**
   * `shipschedule3shipsi.mps` (2,698 indicators): Parsed & solved cleanly in **`1.92 s`** (`LB = -265,650.0`)
   * `ghoulomb4-9-10i.mps` (12,248 indicators): Parsed & found **zero-violation feasible solution (`obj = 65.0`, `LB = 9.0`, `viol = 0.00e+00`) in `1.89 s`**!
   * `oocsp-racks030e6cci.mps` (11,460 indicators): Parsed & ran cleanly in **`1.87 s`**
@@ -40,10 +40,10 @@ Implemented, wired live, and independently measured all four waves of the First-
 * **Exact Convex/Concave Outer-Approximation Tangent Separator (`minlp.rs::separate_convex_oa_cuts`):** Wired live alongside Shor SDP & MILP cuts; verified proving global `Status::Optimal` on nonconvex `exp(x) >= 4 - 2y` + `x^2 + 5y` MINLP (`(ln 4)^2 ≈ 1.921812`).
 * **CUDA Graph 200-Iter Epoch Capture (`accelerators/cuda/hpr_lp.cu`):** Captured 200 consecutive FP64 HPR-LP iterations + warp-reduced KKT check into one reusable `cudaGraphExec_t` (reduces 80,000 host kernel launches to 200 `cudaGraphLaunch` calls; ready for Modal H100 measurement once network connectivity resumes).
 
-### Wave 4 — Lifted VIPR Ceiling, Zero-Copy C-ABI Dual Witness & Lean 4 `EdgeCert` Kernel (`src/search/mip.rs`, `bindings/c-abi/src/lib.rs`, `python/edgesolver/__init__.py`, `formal/edgecert/`, `.github/workflows/lean4.yml`)
+### Wave 4 — Lifted VIPR Ceiling, Zero-Copy C-ABI Dual Witness & Lean 4 `KortralCert` Kernel (`src/search/mip.rs`, `bindings/c-abi/src/lib.rs`, `python/kortral/__init__.py`, `formal/kortralcert/`, `.github/workflows/lean4.yml`)
 * **VIPR Proof Export (`mip.rs::solve_mip_with_vipr`):** Raised row ceiling `2,000 → 12,000`, leaf cap `2,048 → 8,192`, and added 25% proof budget reserve. `flugpl.mps` exports a complete `220,418`-byte VIPR 1.0 proof in `0.08 s`; `beavma.mps` and `qnet1.mps` honestly decline incomplete proof export (highlighting in-search presolve+cut derivation logging as the next proof milestone).
-* **Zero-Copy C-ABI Dual Witness (`edgesolver_solve_lp_duals_csr_f64` & `python/edgesolver::solve_lp_with_duals_csr`):** Independently verified live in Python via exact Farkas replay (`farkas_lb = -10.000000000 == primal = -10.000000000`, `y = [-2.0]`, `viol = 0.0`).
-* **Pure Lean 4 Zero-`sorry` Formal Verification Kernel (`formal/edgecert/EdgeCert/Farkas.lean` + `.github/workflows/lean4.yml`):** Zero-dependency Lean 4 (`v4.14.0`) proofs of `zero_dual_bound_sound`, `farkas_single_row_sound`, `lot_sizing_two_period_sound`, and `bound_bus_exact_closure`, verified automatically by GitHub Actions CI.
+* **Zero-Copy C-ABI Dual Witness (`kortral_solve_lp_duals_csr_f64` & `python/kortral::solve_lp_with_duals_csr`):** Independently verified live in Python via exact Farkas replay (`farkas_lb = -10.000000000 == primal = -10.000000000`, `y = [-2.0]`, `viol = 0.0`).
+* **Pure Lean 4 Zero-`sorry` Formal Verification Kernel (`formal/kortralcert/KortralCert/Farkas.lean` + `.github/workflows/lean4.yml`):** Zero-dependency Lean 4 (`v4.14.0`) proofs of `zero_dual_bound_sound`, `farkas_single_row_sound`, `lot_sizing_two_period_sound`, and `bound_bus_exact_closure`, verified automatically by GitHub Actions CI.
 
 ---
 
@@ -51,5 +51,5 @@ Implemented, wired live, and independently measured all four waves of the First-
 - `cargo fmt --check` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 - `cargo test --locked --release`: **407 / 407 PASS** (0 failed, 3 ignored; includes `tests/phase26_waves1_to_4_unified_sota.rs`)
-- Release builds (`edgesolver`, `edgesolver-capi`) + live Python `solve_lp_with_duals_csr` Farkas verification: **PASS**
+- Release builds (`kortral`, `kortral-capi`) + live Python `solve_lp_with_duals_csr` Farkas verification: **PASS**
 - `python3 scripts/vendor.py --check-quality`: **PASS**

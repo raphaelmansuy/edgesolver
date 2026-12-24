@@ -2,7 +2,7 @@
 
 [Previous assessment](75-schedules-and-prices.md) · [Reproduction](calendars76/README.md) · [Candidate](calendars76/edge.csv) · [Parent](calendars76/base.csv) · [HiGHS](calendars76/highs.csv) · [SCIP](calendars76/scip.csv)
 
-**Decision.** Keep both scheduling changes. On the original files at seed zero, EdgeSolver proved the academic timetable optimum and improved the comp21-2idx interval from **[2, 619] to [45, 92]** at ten seconds. The latter still spans 47 units. The panel reference of 74 is 18 units better than our incumbent. This is evidence for two structural methods on a development panel. It cannot establish general MILP leadership.
+**Decision.** Keep both scheduling changes. On the original files at seed zero, Kortral proved the academic timetable optimum and improved the comp21-2idx interval from **[2, 619] to [45, 92]** at ten seconds. The latter still spans 47 units. The panel reference of 74 is 18 units better than our incumbent. This is evidence for two structural methods on a development panel. It cannot establish general MILP leadership.
 
 ## Plan from first principles
 
@@ -61,7 +61,7 @@ The independent checker uses the names to locate this witness in the original MP
 
 All objectives are minimized. Each entry gives incumbent / lower bound. A dash marks a missing result.
 
-| Model and requested seconds | Parent | EdgeSolver | HiGHS | SCIP |
+| Model and requested seconds | Parent | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|---:|
 | Academic, 2 | 27 / 0 | **2 / 0** | 5,132 / 0 | — / — |
 | Academic, 10 | 23 / 0 | **0 / 0** | 5,132 / 0 | — / 0 |
@@ -81,7 +81,7 @@ At ten seconds, the academic run finished in 2.06 seconds. On comp21 the relativ
 
 The cache median excludes its missing result. Two final academic shuffle calls lasted 2.88 seconds. The cost threshold held on the other eight as well. No seed-zero original candidate call exceeded its requested time by more than 10%. The [extra seeds](calendars76/seeds.csv) are an important qualification. At ten seconds seeds 0, 1 and 2 gave academic costs **0, 1, 5** and comp21 costs **92, 102, 94** with bound 45. At two seconds the academic costs were **2, 1, 213**. Input-order stability does not eliminate seed sensitivity.
 
-| Seed-zero comparison across 12 models | Better | Tied | Worse | Only EdgeSolver returned metric |
+| Seed-zero comparison across 12 models | Better | Tied | Worse | Only Kortral returned metric |
 |---|---:|---:|---:|---:|
 | Two-second primal vs parent | 2 | 10 | 0 | 0 |
 | Two-second bound vs parent | 2 | 10 | 0 | 0 |
@@ -92,14 +92,14 @@ The cache median excludes its missing result. Two final academic shuffle calls l
 | Ten-second primal vs SCIP | 7 | 1 | 1 | 3 |
 | Ten-second bound vs SCIP | 6 | 1 | 4 | 1 |
 
-The extra two-second bound improvement was a small trento1 timing difference. The pricing algorithm is unchanged. At ten seconds EdgeSolver reported four optima, the parent three, HiGHS one and SCIP zero. [Independent replay](calendars76/verify76.py) checked all 173 returned assignments from 190 calls against the original models using SCIP and a separate HiGHS-reader/NumPy calculation. The archive replay matched the collection pass. The checks cover the four optima, the new lower bound and earlier lecture and trento1 witnesses. Remaining time-limited bounds received consistency checks against known feasible values.
+The extra two-second bound improvement was a small trento1 timing difference. The pricing algorithm is unchanged. At ten seconds Kortral reported four optima, the parent three, HiGHS one and SCIP zero. [Independent replay](calendars76/verify76.py) checked all 173 returned assignments from 190 calls against the original models using SCIP and a separate HiGHS-reader/NumPy calculation. The archive replay matched the collection pass. The checks cover the four optima, the new lower bound and earlier lecture and trento1 witnesses. Remaining time-limited bounds received consistency checks against known feasible values.
 
 The release suite passed 337 tests with three ignored. Formatting, Clippy with warnings denied and Ruff passed. The new Rust tests compare lower bounds with exhaustive enumeration on small binary programs, reject ambiguous indicators and reused charges, check expiry before joint search, and verify exact rollback of shared signals.
 
-The panel was reused during development. Runs shared a host, used two workers and requested four threads from each peer. EdgeSolver timings include parsing and CLI overhead. Peer timings exclude model loading. The observations do not estimate a population win rate. No inference about universal dominance follows.
+The panel was reused during development. Runs shared a host, used two workers and requested four threads from each peer. Kortral timings include parsing and CLI overhead. Peer timings exclude model loading. The observations do not estimate a population win rate. No inference about universal dominance follows.
 
 ## Next decisions
 
-1. **Address the repeatable losses first.** On beasleyC3, EdgeSolver returned 836 / 641 against 754 / 754 for HiGHS. On uct-subprob it reached 361 / 242 against 346 / 274. Measure the cost of each capacity violation and the best bound after each separation round. Test cover lifting on a fixed relaxation and coordinated assignment exchanges separately. Require improvements in both metrics over three seeds before changing the defaults.
+1. **Address the repeatable losses first.** On beasleyC3, Kortral returned 836 / 641 against 754 / 754 for HiGHS. On uct-subprob it reached 361 / 242 against 346 / 274. Measure the cost of each capacity violation and the best bound after each separation round. Test cover lifting on a fixed relaxation and coordinated assignment exchanges separately. Require improvements in both metrics over three seeds before changing the defaults.
 2. **Close the remaining proof gaps.** Extend counted-day witnesses to adjacent periods only on blocks where singletons leave a large gap. For lectures, test fractional packing of overlapping conflict certificates against the current 19 / 24 bound and objective. Independently check the coefficient budget of each paid term. Retain trento1, tbfp-network and mzzv11 as dual controls.
 3. **Separate robustness from tuning.** Freeze binaries and a new family-disjoint panel before viewing results. Include renaming, strict external deadlines, matched thread budgets and time-to-first-feasible. Compare area under the gap curve and report missing points separately. Reject any invalid certificate, reproducible loss on the controls or speed claim that omits reconstruction time.

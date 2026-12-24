@@ -2,11 +2,11 @@
 
 [Previous report](80-projection-and-transfer.md) · [Reproduction](transfer81/README.md) · [Three builds](transfer81/paired.txt) · [Peers](transfer81/summary.txt) · [Independent calculations](transfer81/proofs.txt) · [Feasibility experiment](transfer81/diagnosis.csv)
 
-**Decision. Keep two general bound improvements. Prioritize coordinated integer repair next.** The previous report found four new optima in development and no increase in feasible coverage on eight additional families. HiGHS won all six comparable dual bounds there. This experiment changes how EdgeSolver uses LP information across problem classes. No production code reads names, reference costs, solver results or benchmark files.
+**Decision. Keep two general bound improvements. Prioritize coordinated integer repair next.** The previous report found four new optima in development and no increase in feasible coverage on eight additional families. HiGHS won all six comparable dual bounds there. This experiment changes how Kortral uses LP information across problem classes. No production code reads names, reference costs, solver results or benchmark files.
 
 ## Plan and outcomes
 
-1. Freeze eight further families and keep them out of development. Test whether an LP result loses information when EdgeSolver changes algorithms. Reproduce the failure with fixed work, then compare the parent, a retention build and the final release.
+1. Freeze eight further families and keep them out of development. Test whether an LP result loses information when Kortral changes algorithms. Reproduce the failure with fixed work, then compare the parent, a retention build and the final release.
 2. Strengthen the generic relaxation where independent box minimizers cannot coexist. Test the proof on signed small models by enumeration and replay two large witnesses from original data.
 3. Measure transfer, expose losses, retest in reverse order and investigate the remaining failure with an independent LP oracle. Treat this last step as exploration after the freeze. Any future algorithm informed by these eight needs a different test set.
 
@@ -67,7 +67,7 @@ The final build won 12 dual comparisons, tied 42 and lost two against the parent
 
 The [initial comparison](transfer81/summary.txt) also matters. Candidate execution overlapped release test compilation. That run had seven dual wins, 40 ties and nine losses to the parent, with a worse mean clipped error of 0.2975 versus 0.2896. In particular fiball fell to 5 from 137.07. All three builds recovered 137.07 in the rotating run after compilation. These trials show sensitivity to load. Neither trial establishes a stable average speed advantage.
 
-In the initial comparison EdgeSolver, HiGHS and SCIP respectively found 44, 33 and 27 points on 56 models. This aggregate includes 48 previously used models. On the eight fresh families, counts were **2, 3 and 4** and optimal counts were **0, 0 and 2**. HiGHS beat EdgeSolver on five common dual bounds and tied two, with one missing HiGHS bound. SCIP won four, tied two and lost one, also missing one. HiGHS won every comparable dual on the nine development models at ten seconds. Strong results on earlier families do not establish general leadership.
+In the initial comparison Kortral, HiGHS and SCIP respectively found 44, 33 and 27 points on 56 models. This aggregate includes 48 previously used models. On the eight fresh families, counts were **2, 3 and 4** and optimal counts were **0, 0 and 2**. HiGHS beat Kortral on five common dual bounds and tied two, with one missing HiGHS bound. SCIP won four, tied two and lost one, also missing one. HiGHS won every comparable dual on the nine development models at ten seconds. Strong results on earlier families do not establish general leadership.
 
 ### Regressions and decision risk
 
@@ -89,7 +89,7 @@ In mechanical equilibrium, a local displacement must respect every coupled const
 
 The latter two runs each received an extra two seconds per restricted MILP after the LP solve. SCIP and a separate matrix evaluator checked the resulting points. The wider set produced 69 on nursesched-sprint02 against reference 58. On exp-1-500-5-5, moving 134 fractional integers sufficed for 65,916 against 65,887. On germanrr the wider rule released all 10,359 previously fixed integers and timed out. On peg-solitaire-a3 and decomp2 the continuous optimum already equaled the catalog optimum, yet even the expanded restrictions were infeasible. A zero objective gap for the relaxation leaves a genuine search problem.
 
-These are oracle experiments. They received more time, used a different engine and informed the next design. They do not count as EdgeSolver incumbents or competitive wins.
+These are oracle experiments. They received more time, used a different engine and informed the next design. They do not count as Kortral incumbents or competitive wins.
 
 ## Next experiment and rejection criteria
 

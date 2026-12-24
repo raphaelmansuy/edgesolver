@@ -1,7 +1,7 @@
 """Independent lower certificate on the original truss.
 
 Use rational centered force modes, exact rank and integer enclosures.
-No pivots, witnesses or prices are imported from EdgeSolver.
+No pivots, witnesses or prices are imported from Kortral.
 """
 
 from fractions import Fraction as F

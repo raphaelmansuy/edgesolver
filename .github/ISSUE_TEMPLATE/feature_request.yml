@@ -1,5 +1,5 @@
 name: Feature Request
-description: Suggest a new global constraint, cut family, file format feature, binding, or API improvement.
+description: Suggest something Kortral should be able to do.
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
@@ -7,13 +7,13 @@ body:
     id: problem
     attributes:
       label: Use Case & Motivation
-      description: What optimization problem or workflow are you trying to solve?
+      description: What are you trying to plan or decide?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: Proposed Solution / API
-      description: Describe the desired behavior, mathematical formulation, or interface.
+      description: How should it work? An example of input and answer helps.
     validations:
       required: true

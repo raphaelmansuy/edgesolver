@@ -1,93 +1,139 @@
-# Kortral WebAssembly (`wasm32-unknown-unknown`) & Browser Web Studio
+# Kortral in the browser
 
-Run the full **Kortral** multi-paradigm optimization engine (**LP, MILP, MPS + `INDICATORS`, CPLEX `.lp`, AMPL `.nl`, FlatZinc `.fzn` CP-SAT, CVRP Routing, HXM, NLP/MINLP, and Minimal IIS Conflict Refiner**) **100% locally inside any web browser** with zero backend server, zero external JS dependencies, and exact millisecond hard deadlines wired to `performance.now()`.
+[Documentation index](../../docs/README.md) · [See it in action](https://raphaelmansuy.github.io/kortral/) · [Try the Studio](https://raphaelmansuy.github.io/kortral/studio/)
 
-- **Binary size:** `6.67 MB` release LTO (`~2.24 MB` gzipped)
-- **Root safety:** `kortral` core remains 100% `#![forbid(unsafe_code)]`; `src/time.rs` & `src/parallel.rs` eliminate all `std::time::Instant` and `std::thread::scope` WASM panics.
-- **Browser threading:** Ships with a ready-to-use Web Worker (`web/worker.js`) so heavy solves never block the UI thread.
+Kortral compiles to WebAssembly, a format that every modern browser can run. The visitor downloads about 2.3 MB once (compressed). After that, everything is solved on their own device. You need no server, and no data leaves the page. It also runs in Node.js and Deno.
 
----
+## 1. Build it
 
-## 1. Build `kortral_wasm.wasm`
+You need [Rust](https://rustup.rs) 1.88 or newer. Run this in the main folder of the repository:
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo build --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown --release
-cp target/wasm32-unknown-unknown/release/kortral_wasm.wasm bindings/wasm/web/
+cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
 ```
 
-## 2. Run Automated Node.js V8 WebAssembly Test Suite
+Copy two files to your website:
 
 ```bash
-node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
+cp bindings/wasm/kortral.js my-site/
+cp target/wasm32-unknown-unknown/release/kortral_wasm.wasm my-site/
 ```
 
-Verified end-to-end inside Node.js V8:
-- HXM MILP Knapsack (`Optimal`, `6.3 ms`), HXM Nonlinear (`3.8 ms`), FlatZinc `.fzn` CP-SAT (`Optimal`, `4.2 ms`)
-- CPLEX `.lp` General/Binary MILP (`Optimal`, `36.8 ms`), Structured JSON MILP (`Optimal`, `0.9 ms`), Minimal IIS (`verified_minimal: true`)
-- 10-Stop CVRP Routing (`verified: true`, `500.8 ms`)
-- Real MIPLIB 2017 `opt1217.mps` (`Optimal -16/-16`, `256.8 ms`), `haprp.mps` (`Optimal 3,673,280.68`, `176.8 ms`)
-- Real MIPLIB 2017 `drayage-25-27.mps` (11k vars) @ `1,000 ms` hard `performance.now()` clock (`990.0 ms`, `0` overrun)
+The second file is about 7 MB. Let your web server compress it, or see [Make the download small](#make-the-download-small).
 
-## 3. Launch the Zero-Backend Browser Web Solve Studio
-
-```bash
-python3 -m http.server 8080 --directory bindings/wasm
-# Open http://localhost:8080/web/ in Chrome, Safari, Firefox, or Edge
-```
-
-Features drag-and-drop `.mps`, `.lp`, `.hxm`, `.fzn`, and `.json` file loading (all data stays strictly in your browser), built-in presets, live millisecond time-limit control, and structured JSON inspection.
-
----
-
-## 4. ES Module / TypeScript API (`kortral.js` + `kortral.d.ts`)
+## 2. Solve something
 
 ```js
 import { Kortral } from "./kortral.js";
 
 const solver = await Kortral.load("./kortral_wasm.wasm");
 
-// 1. Solve CPLEX .lp
-const lpRes = solver.solveLp(`
+const answer = solver.solveLp(`
 Maximize
- obj: 40 x1 + 55 x2
+ profit: 40 tables + 30 chairs
 Subject To
- c1: 2 x1 + 3 x2 <= 11
+ work: 2 tables + chairs <= 100
+ wood: tables + chairs <= 80
 General
- x1 x2
-End`, { timeLimitMs: 2000, seed: 0 });
+ tables chairs
+End`, { timeLimitMs: 2000 });
 
-// 2. Solve Structured JSON MILP (no text formatting required)
-const jsonRes = solver.solveModel({
-  maximize: true,
-  names: ["a", "b"],
-  c: [12, 18],
-  lx: [0, 0],
-  ux: [1, 1],
-  is_int: [true, true],
-  lc: [-1e30],
-  uc: [7],
-  triplets: [[0, 0, 3], [0, 1, 4]],
-}, { timeLimitMs: 2000 });
-
-// 3. Solve CVRP Routing JSON
-const vrpRes = solver.solveVrp({
-  capacity: 30,
-  coords: [[50, 50], [20, 75], [80, 80], [22, 25]],
-  demands: [8, 10, 9],
-}, { timeLimitMs: 500 });
+console.log(answer.status);     // "Optimal"
+console.log(answer.decisions);  // { tables: 20, chairs: 60 }
 ```
 
-### Complete Method Surface
-| Method | Description |
-|---|---|
-| `Kortral.load(source)` | Load from URL, `Response` (streaming), `ArrayBuffer`, `Uint8Array`, or `WebAssembly.Module` |
-| `version()` | Returns `{ name: "kortral", version, target, formats }` |
-| `solveHxm(source, opts)` | Compile and solve `.hxm` (MILP, VRP, JSP, NLP, Global MINLP) |
-| `solveMps(mpsText, opts)` | Solve standard industrial `.mps` including `INDICATORS` |
-| `solveLp(lpText, opts)` | Solve CPLEX `.lp` format |
-| `solveNl(nlText, opts)` | Solve AMPL `.nl` format |
-| `solveFzn(fznText, opts)` | Solve FlatZinc `.fzn` CP-SAT models |
-| `solveModel(json, opts)` | Solve structured JSON LP/MILP directly |
-| `computeIis(json, opts)` | Compute Minimal Irreducible Inconsistent Subsystem (IIS) |
-| `solveVrp(json, opts)` | Solve Capacitated Vehicle Routing Problem (CVRP) |
+Always check `status` before you use the plan. `Optimal` is proven, `Feasible` is a good plan without proof, and anything else is not a plan.
+
+## 3. Keep the page responsive
+
+Solving blocks the page until it is done. For anything longer than a blink, run Kortral in a web worker, a second thread of the browser. Two are ready to copy:
+
+- [`web/worker.js`](web/worker.js) is the shortest version.
+- [`site/src/js/worker.js`](../../site/src/js/worker.js) and [`solver.js`](../../site/src/js/solver.js) also handle errors, a stop button and a compressed download.
+
+The browser version uses one thread. Large models take longer than on the command line.
+
+## All functions
+
+| Function | Takes | Solves |
+|---|---|---|
+| `Kortral.load(source)` | An address, a response, bytes or a compiled module | Loads the solver. Call it once. |
+| `solveLp(text, options)` | An LP file | Linear and whole-number models |
+| `solveMps(text, options)` | An MPS file | The same, in the format most tools export |
+| `solveModel(json, options)` | A table of numbers | The same, from your own program |
+| `solveVrp(json, options)` | Places, loads and capacity | Delivery routes, without proof |
+| `solveFzn(text, options)` | A FlatZinc file | Schedules and rosters |
+| `solveHxm(text, options)` | An HXM model | Formulas and curves |
+| `solveNl(text, options)` | An NL file | Curved models from AMPL or Pyomo |
+| `computeIis(json, options)` | The same table as `solveModel` | Finds the rules that clash |
+| `version()` | | Name, version and formats |
+
+**Options:** `timeLimitMs` (default 2,000), `seed` (default 0), and for `solveHxm` also `inputData`. `solveFzn`, `solveVrp` and `computeIis` use only the time limit.
+
+If a model cannot be read, the result has an `error` field with a message. The function does not throw.
+
+The types for TypeScript are in [`kortral.d.ts`](kortral.d.ts).
+
+### The JSON for `solveModel` and `computeIis`
+
+This is the joiner's model again, as numbers. It is more compact than [the named JSON](../../skills/kortral/references/schemas.md) of the command line.
+
+```js
+solver.solveModel({
+  maximize: true,
+  names: ["tables", "chairs"],
+  c: [40, 30],            // the goal
+  lx: [0, 0],             // lowest values
+  ux: [40, 80],           // highest values
+  is_int: [true, true],   // whole numbers only
+  lc: [-1e30, -1e30],     // lowest total of each rule (none)
+  uc: [100, 80],          // highest total of each rule
+  triplets: [             // [rule, variable, number], counted from 0
+    [0, 0, 2], [0, 1, 1],
+    [1, 0, 1], [1, 1, 1],
+  ],
+});
+```
+
+`solveModel` returns `status`, `objective`, `dual_bound`, `violation`, `x` (values in order) and `values` (values by name).
+
+`computeIis` returns `rows`, `lower_bounds` and `upper_bounds`: the numbers of the rules and limits that clash, counted from 0. If nothing clashes, it returns `{ "status": "NoIisFound" }`.
+
+### The JSON for `solveVrp`
+
+```js
+solver.solveVrp({
+  capacity: 20,
+  coords: [[50, 50], [45, 80], [55, 82]],  // the depot first, then the customers
+  demands: [8, 9],                          // one for each customer
+}, { timeLimitMs: 300 });
+```
+
+It returns `routes` (customer 1 is the first after the depot), `total_distance`, `num_routes` and `verified`. `verified` means that every customer is served and no vehicle is overloaded. It does not mean that no shorter routes exist.
+
+## Make the download small
+
+GitHub Pages and many other hosts may not compress `.wasm` files. You can do it yourself:
+
+```bash
+gzip -9 -k kortral_wasm.wasm
+```
+
+Then unpack it in the browser:
+
+```js
+const packed = await fetch("./kortral_wasm.wasm.gz");
+const stream = packed.body.pipeThrough(new DecompressionStream("gzip"));
+const solver = await Kortral.load(await new Response(stream).arrayBuffer());
+```
+
+## Test it
+
+```bash
+node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
+```
+
+This solves one model of each kind in Node.js and compares the answers. Three larger public models are included if you have downloaded them.
+
+The folder [`web/`](web/) has a small test page. To open it, copy the `.wasm` file there, then run `python3 -m http.server 8080 --directory bindings/wasm` and visit <http://localhost:8080/web/>.

@@ -1,4 +1,4 @@
-# ZZ Solver — Deep First-Principles SOTA Gap-Closure Plan (December 2026 → 2027)
+# Kortral — Deep First-Principles SOTA Gap-Closure Plan (December 2026 → 2027)
 
 ## 1. First-Principles Thesis: The Four Physical Laws of Optimization
 
@@ -22,14 +22,14 @@ Every optimization solver on Earth — regardless of paradigm (MILP, LP, CP/SAT,
 | **Gap 5 · Global Nonconvex MINLP Unification** | BARON 24 / Gurobi Global (MINLPLib) | Lack of tree-wide dual reduced-cost bound tightening, indefinite quadratic spectral convexification, and MILP cutting planes inside MINLP root relaxations. | 1. **Tree-Wide BARON Dual-Marginal Reduced-Cost Bound Tightening (RCBT)** in `src/search/minlp.rs`<br>2. **Spectral $\alpha$-BB Eigenvalue Convexification** ($x^T Q x = x^T(Q + \alpha I)x - \alpha \|x\|^2$) for indefinite quadratics & multilinear envelopes<br>3. **Unified Root MILP Cutting Planes** (Marchand–Wolsey Aggregated VUB c-MIR + GMI cuts) inside `minlp.rs` |
 | **Gap 6 · 3k–30k Stop VRP & Exact BPC $>50$ Stops** | Hexaly 16 / PyVRP 0.14 / VRPSolver | $O(N^2)$ distance matrices blow up RAM above 3,000 stops; exact BPC needs Rank-1 Subset-Row Cuts to close the last 1–2% root gap on 40–100+ customer CVRPLIB instances. | 1. **Zero-$O(N^2)$-Matrix Spatial-Grid Granular Mega-CVRP (`solve_mega_cvrp_kd`)** in `src/search/vrp.rs` with 2-Opt, Cross-Route Relocate/Swap, Or-Opt (2/3-chain), 2-Opt\*, and Ruin-and-Recreate scaling to 30,000 stops in `< 12 MB` RAM<br>2. **Limited-Memory Rank-1 (3-Node Subset-Row Chvátal–Gomory $\lfloor 1/2 \rfloor$) Cuts (`sr_cuts`)** inside exact $ng$-route pricing (`src/search/vrp_cg.rs`) |
 | **Gap 7 · Portable First-Order GPU SOTA (`HPR-LP`)** | COPT-GPU / NVIDIA cuOpt 26.06 | Classic PDHG metric balancing trails 2026 Halpern Peaceman–Rachford (`HPR-LP`); no first-order Farkas infeasibility detector or cross-vendor GPU shader portability. | 1. **HPR-LP Hybrid Displacement + KKT Residual Metric Balancing & Reflected Halpern Step** (`accelerators/metal/src/rpdhg.rs` & `src/search/ipm.rs`)<br>2. **First-Order Farkas Infeasibility Certificate Detector** (extracting exact dual infeasibility rays from diverging PDHG/HPR iterates)<br>3. **Vendor-Neutral Portable WGSL Compute Shader (`accelerators/metal/shaders/hpr_lp.wgsl`)** ready for Linux Vulkan/CUDA/WGPU backends |
-| **Gap 8 · Ecosystem Drop-In, `BoundBus` & Proof Trust** | Gurobi / SCIP / VIPR / DRAT | Single-engine top-level dispatch (`if/else`), `.hxm`/`.mps`-only CLI, no machine-checkable proof certificates. | 1. **Lock-Free Concurrent `BoundBus` (`src/search/bound_bus.rs`)** sharing primal incumbents + certified dual bounds across parallel primal/dual workers<br>2. **Standard Industry Parsers:** CPLEX `.lp` (`src/lp_fmt.rs`), MiniZinc `.fzn` (`src/fzn_fmt.rs`), and AMPL `.nl` ASCII (`src/nl_fmt.rs`) directly wired into `zz-solver` CLI<br>3. **Machine-Checkable Proof Certificates (`src/cert.rs`):** **VIPR 1.0** MILP dual/branching certificate verifier & emitter + **DRAT** SAT/CDCL clause-addition proof verifier & emitter |
+| **Gap 8 · Ecosystem Drop-In, `BoundBus` & Proof Trust** | Gurobi / SCIP / VIPR / DRAT | Single-engine top-level dispatch (`if/else`), `.hxm`/`.mps`-only CLI, no machine-checkable proof certificates. | 1. **Lock-Free Concurrent `BoundBus` (`src/search/bound_bus.rs`)** sharing primal incumbents + certified dual bounds across parallel primal/dual workers<br>2. **Standard Industry Parsers:** CPLEX `.lp` (`src/lp_fmt.rs`), MiniZinc `.fzn` (`src/fzn_fmt.rs`), and AMPL `.nl` ASCII (`src/nl_fmt.rs`) directly wired into `kortral` CLI<br>3. **Machine-Checkable Proof Certificates (`src/cert.rs`):** **VIPR 1.0** MILP dual/branching certificate verifier & emitter + **DRAT** SAT/CDCL clause-addition proof verifier & emitter |
 
 ---
 
 ## 3. Verification Discipline
 
 Every gap closure MUST satisfy:
-1. `#![forbid(unsafe_code)]` preserved across root crate `zz-solver`; zero new external crates in root `Cargo.toml` (`--locked`).
+1. `#![forbid(unsafe_code)]` preserved across root crate `kortral`; zero new external crates in root `Cargo.toml` (`--locked`).
 2. Independent primal feasibility & dual soundness verification on every benchmark (`violation <= 1e-6`, `dual_bound <= true_opt + tol`).
 3. Before-vs-after empirical measurements recorded honestly in `specs/39-sota-gap-closure-results.md`.
 4. Full CI gate: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked --release`, `bindings/c-abi`, `accelerators/metal`, and `scripts/vendor.py --check-quality` (`33/33`).

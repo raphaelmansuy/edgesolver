@@ -224,8 +224,8 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "kortral_solve_model",
-                "title": "Solve Named JSON LP/MILP",
-                "description": "Solve a named LP/MILP. Returns status, objective, dual_bound, gap_pct, violation, values, binding_constraints, plus optional constraint_slacks (`include_slacks`), LP duals (`compute_duals`), and Lean 4 cert (`emit_lean4_cert`).",
+                "title": "Find the best plan",
+                "description": "Find the best plan for amounts, whole numbers and yes-or-no choices with straight-line rules (LP/MILP). Use `values` only if status is Optimal (proven) or Feasible (no proof) and violation <= 1e-6. Options: `include_slacks` (use and room of each rule), `compute_duals` (worth of one more unit; continuous variables only).",
                 "inputSchema": {
                     "type": "object",
                     "required": ["variables", "objective"],
@@ -239,8 +239,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_diagnose_iis",
-                "title": "Diagnose Infeasible Model (IIS)",
-                "description": "Compute a verified Minimal IIS mapped to named conflicting_constraints and variable bounds. Call when `kortral_solve_model` returns `Infeasible`.",
+                "title": "Find the rules that clash",
+                "description": "Find a smallest group of rules and limits that cannot all be kept (IIS). Call it with the same model when `kortral_solve_model` returns `Infeasible`.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["variables", "objective"],
@@ -254,8 +254,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_pareto_sweep",
-                "title": "Two-Objective Pareto Frontier",
-                "description": "Compute a non-dominated 2-objective Pareto frontier (including interior integer trade-offs) via augmented ε-constraint.",
+                "title": "Compare two goals",
+                "description": "Compare two goals, such as cost and speed. Returns plans from best on goal 1 to best on goal 2; none is worse than another on both.",
                 "inputSchema": {
                     "type": "object",
                     "$defs": { "obj": obj_def },
@@ -270,8 +270,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_solve_vrp",
-                "title": "Solve CVRP Routing",
-                "description": "Solve Capacitated Vehicle Routing for a named depot and customers. Returns verified routes, loads, and distances. Use 300-500ms for <30 stops.",
+                "title": "Plan delivery routes",
+                "description": "Plan routes for vehicles with a capacity. `verified` means everyone is served and no vehicle is overloaded, not that the routes are proven shortest. Straight-line distances; no time windows. 300-500 ms is enough below 30 stops.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["depot", "customers", "capacity"],
@@ -302,8 +302,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_solve_text",
-                "title": "Solve Text Model",
-                "description": "Solve 'hxm' (NLP/MINLP), 'fzn' (FlatZinc CP-SAT), 'lp', 'mps' (+INDICATORS), or 'nl'. Optional `diagnose_iis` and `emit_vipr` on lp/mps.",
+                "title": "Solve a model file",
+                "description": "Solve a model written as text: 'hxm' (formulas and curves), 'fzn' (FlatZinc: schedules, rosters), 'lp', 'mps' or 'nl'. For lp/mps, `diagnose_iis` finds clashing rules and `emit_vipr` adds a checkable proof.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["format", "source"],
@@ -326,8 +326,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_check_hxm",
-                "title": "Validate .hxm Model",
-                "description": "Pre-flight `.hxm` validator returning variable/constraint counts or exact line/column diagnostics and repair hints.",
+                "title": "Check an HXM model",
+                "description": "Check an HXM model without solving it. Returns its size, or the line and column of a mistake with a hint.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["source"],
@@ -344,8 +344,8 @@ fn tools_list() -> Value {
             },
             {
                 "name": "kortral_capabilities",
-                "title": "Inspect Capabilities",
-                "description": "Return Kortral version, paradigms, formats, limits, and Lean 4 KortralCert metadata.",
+                "title": "List what Kortral supports",
+                "description": "List the version, formats, tools and time limits.",
                 "inputSchema": {
                     "type": "object",
                     "additionalProperties": false
@@ -369,26 +369,26 @@ fn resources_list() -> Value {
         "resources": [
             {
                 "uri": "kortral://guide/modeling",
-                "name": "Kortral AI Agent Modeling Guide",
-                "description": "Tool selection decision tree, verification protocol, and Big-M hygiene rules.",
+                "name": "How to use Kortral",
+                "description": "Which tool to use and how to check an answer.",
                 "mimeType": "text/markdown"
             },
             {
                 "uri": "kortral://guide/hxm-syntax",
-                "name": "Kortral HXM Modeling Language Quick Reference",
-                "description": "Syntax cheatsheet for nonlinear NLP, Global MINLP, and combinatorial .hxm models.",
+                "name": "HXM quick reference",
+                "description": "How to write HXM models with formulas and curves.",
                 "mimeType": "text/markdown"
             },
             {
                 "uri": "kortral://examples/milp-json",
-                "name": "Example: Structured JSON MILP + IIS + Pareto",
-                "description": "Minimal copy-paste JSON payload for kortral_solve_model.",
+                "name": "Example: tables and chairs",
+                "description": "A complete input for kortral_solve_model.",
                 "mimeType": "application/json"
             },
             {
                 "uri": "kortral://examples/vrp-json",
-                "name": "Example: Capacitated Vehicle Routing JSON",
-                "description": "Minimal copy-paste JSON payload for kortral_solve_vrp.",
+                "name": "Example: delivery routes",
+                "description": "A complete input for kortral_solve_vrp.",
                 "mimeType": "application/json"
             }
         ]
@@ -399,23 +399,25 @@ fn read_resource(uri: &str) -> Result<Value> {
     let (mime, text) = match uri {
         "kortral://guide/modeling" => (
             "text/markdown",
-            "# Kortral AI Agent Modeling Guide\n\n\
-             1. **Linear / Integer Optimization (LP/MILP):** Prefer `kortral_solve_model` (named JSON variables & constraints). Check `binding_constraints` and set `include_slacks: true` / `compute_duals: true` for capacity slacks & shadow prices.\n\
-             2. **Infeasible Models:** Never guess why a model is infeasible—immediately call `kortral_diagnose_iis` with the exact same JSON payload and explain the returned `conflicting_constraints` and bounds.\n\
-             3. **Two-Objective Trade-offs:** Use `kortral_pareto_sweep` (augmented ε-constraint finds interior integer trade-offs too).\n\
-             4. **Vehicle Routing (CVRP):** Use `kortral_solve_vrp` (pass `time_limit_ms: 300-500` for `< 30` stops).\n\
-             5. **Nonlinear / MINLP / Scheduling / CP-SAT:** Use `kortral_check_hxm` then `kortral_solve_text(format=\"hxm\" | \"fzn\")`.\n\
-             6. **Always Verify:** Report `status`, `objective`, `dual_bound`, `gap_pct`, and `violation` (`<= 1e-6`).\n",
+            "# How to use Kortral\n\n\
+             1. **List the model in words first:** decisions, one goal, every rule. Ask about anything unclear.\n\
+             2. **Amounts, whole numbers, yes-or-no choices:** `kortral_solve_model`. Name every rule after its owner. Read `binding_constraints` to see what limits the plan.\n\
+             3. **Impossible?** Never guess why. Call `kortral_diagnose_iis` with the same model, explain the clash, and offer ways out.\n\
+             4. **Two goals:** `kortral_pareto_sweep`.\n\
+             5. **Vehicles and stops:** `kortral_solve_vrp`. The routes are good, not proven shortest.\n\
+             6. **Order and time:** `kortral_solve_text` with format `fzn`. **Curves:** `kortral_check_hxm`, then `kortral_solve_text` with format `hxm`.\n\
+             7. **Check the answer:** use the plan only if `status` is `Optimal` or `Feasible` and `violation` is at most 1e-6. Say \"proven best\" only for `Optimal`.\n\
+             8. **Limits:** use the real maximum in on/off rules, never a huge number.\n",
         ),
         "kortral://guide/hxm-syntax" => (
             "text/markdown",
-            "# HXM Quick Reference\n\n\
-             - Array literals use **braces** `{1, 2, 3}` (typically inside `function input()`).\n\
-             - Half-open loops use **three dots**: `for [i in 0...N] { x[i] <- bool(); }`.\n\
-             - Decision types: `bool()`, `int(lo, hi)`, `float(lo, hi)`, `list(n)`, `set(n)`, `interval(lo, hi)`.\n\
-             - Objectives: `minimize expr;` or `maximize expr;`.\n\
-             - Constraints: `constraint expr <= rhs;` (`>=`, `==`, `distinct(...)`, `partition[...]`, `cumulative(...)`).\n\
-             - Always validate first via `kortral_check_hxm`.\n",
+            "# HXM quick reference\n\n\
+             - Lists use **braces**: `{1, 2, 3}`, inside `function input()`.\n\
+             - Loops use **three dots** and leave out the end: `for [i in 0...n] { x[i] <- bool(); }`.\n\
+             - Decisions: `bool()`, `int(low, high)`, `float(low, high)`, `list(n)`, `set(n)`, `interval(low, high)`.\n\
+             - Goal: `minimize expression;` or `maximize expression;`.\n\
+             - Rules: `constraint expression <= number;` (also `>=`, `==`, `distinct(...)`, `partition[...]`, `cumulative(...)`).\n\
+             - Check a model with `kortral_check_hxm` before you solve it.\n",
         ),
         "kortral://examples/milp-json" => (
             "application/json",
@@ -467,26 +469,26 @@ fn prompts_list() -> Value {
         "prompts": [
             {
                 "name": "formulate-and-solve",
-                "title": "Formulate & Solve Optimization Problem",
-                "description": "Translate a business or mathematical problem into a verified Kortral optimization model and report the certified solution.",
+                "title": "Solve a planning problem",
+                "description": "Turn a problem in words into a model, solve it, and explain the plan.",
                 "arguments": [
-                    { "name": "problem", "description": "Natural-language problem description, constraints, and goal.", "required": true }
+                    { "name": "problem", "description": "The problem in words: what you can decide, what you want, and the rules.", "required": true }
                 ]
             },
             {
                 "name": "debug-infeasible",
-                "title": "Diagnose Infeasible Optimization Model",
-                "description": "Diagnose an infeasible optimization model using Kortral Minimal IIS and propose concrete constraint relaxations.",
+                "title": "Why is this impossible?",
+                "description": "Find out why a model is impossible and suggest ways out.",
                 "arguments": [
-                    { "name": "model_json", "description": "The infeasible NamedModel JSON payload.", "required": true }
+                    { "name": "model_json", "description": "The model that was sent to kortral_solve_model, as JSON.", "required": true }
                 ]
             },
             {
                 "name": "pareto-tradeoff",
-                "title": "Two-Objective Pareto Trade-off Analysis",
-                "description": "Run an augmented ε-constraint two-objective Pareto frontier sweep and summarize the decision trade-off curve.",
+                "title": "Compare two goals",
+                "description": "Show the choices between two goals that pull against each other.",
                 "arguments": [
-                    { "name": "problem", "description": "Problem description including both competing objectives.", "required": true }
+                    { "name": "problem", "description": "The problem in words, with both goals.", "required": true }
                 ]
             }
         ]
@@ -501,11 +503,11 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("(provide problem description)");
             format!(
-                "Formulate and solve the following optimization problem using Kortral MCP tools.\n\
-                 1. List decision variables, bounds, constraints, and objective explicitly.\n\
-                 2. Solve with `kortral_solve_model` (with `include_slacks: true`, or `kortral_solve_vrp` / `kortral_solve_text` if routing/nonlinear/scheduling).\n\
-                 3. Verify `status`, `violation <= 1e-6`, `objective`, `dual_bound`, `gap_pct`, and `binding_constraints`.\n\
-                 4. If `Infeasible`, immediately call `kortral_diagnose_iis` and report the minimal conflicting constraints.\n\n\
+                "Solve this planning problem with the Kortral tools.\n\
+                 1. List the decisions, the goal and every rule in words. Ask about anything unclear.\n\
+                 2. Solve with `kortral_solve_model` (or `kortral_solve_vrp` for routes, `kortral_solve_text` for schedules and curves). Do not calculate the answer yourself.\n\
+                 3. Use the plan only if `status` is `Optimal` or `Feasible` and `violation <= 1e-6`. Report the score, `gap_pct` and `binding_constraints`.\n\
+                 4. If the status is `Infeasible`, call `kortral_diagnose_iis` with the same model and explain which rules clash.\n\n\
                  Problem:\n{problem}"
             )
         }
@@ -515,10 +517,10 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("{}");
             format!(
-                "Call `kortral_diagnose_iis` on the following model, inspect `conflicting_constraints`, \
-                 `conflicting_lower_bounds`, and `conflicting_upper_bounds`, explain the exact root cause \
-                 in plain business terms, and propose minimal relaxations verified by re-solving with `kortral_solve_model`.\n\n\
-                 Model JSON:\n{model}"
+                "This model is impossible. Call `kortral_diagnose_iis` with it. \
+                 Explain in plain words which rules and limits clash, offer two or three small changes that would help, \
+                 and test each one by solving again with `kortral_solve_model`.\n\n\
+                 Model:\n{model}"
             )
         }
         "pareto-tradeoff" => {
@@ -527,8 +529,9 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("(provide competing objectives)");
             format!(
-                "Model both competing objectives and call `kortral_pareto_sweep` (steps=7) to generate the \
-                 non-dominated Pareto frontier (including interior integer trade-offs). Present a concise decision table highlighting knee points.\n\n\
+                "Write a model with both goals and call `kortral_pareto_sweep` with steps=7. \
+                 Show the plans in a short table, from best on the first goal to best on the second, \
+                 and point out where a small loss on one goal brings a large gain on the other.\n\n\
                  Problem:\n{problem}"
             )
         }

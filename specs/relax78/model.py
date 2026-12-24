@@ -1,4 +1,4 @@
-"""Named original rows from a parser independent of EdgeSolver."""
+"""Named original rows from a parser independent of Kortral."""
 
 import highspy as hs
 from run78 import source

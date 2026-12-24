@@ -1,5 +1,5 @@
 //! Seamless Zero-Dependency Cross-Vendor GPU Accelerator Bridge (`#![forbid(unsafe_code)]`):
-//! Auto-discovers portable GPU acceleration binaries (`KORTRAL_GPU_BIN` -> `ZZ_GPU_BIN` ->
+//! Auto-discovers portable GPU acceleration binaries (`KORTRAL_GPU_BIN` ->
 //! sibling `kortral-cuda` -> `kortral-wgpu` -> `kortral-metal`), streams large LPs over
 //! raw binary IPC in < 2 ms, runs fused GPU HPR-LP 2.0 with mixed-precision `f32`/`f64` refinement,
 //! and independently certifies exact `f64` primal residuals and Neumaier–Shcherbina safe dual bounds on CPU!
@@ -19,21 +19,14 @@ pub(crate) fn gpu_enabled() -> bool {
         return false;
     }
     std::env::var("KORTRAL_GPU").is_ok_and(|v| v == "1")
-        || std::env::var("ZZ_GPU").is_ok_and(|v| v == "1")
 }
 
 fn gpu_crossover_enabled() -> bool {
     std::env::var("KORTRAL_GPU_CROSSOVER").is_ok_and(|v| v == "1")
-        || std::env::var("ZZ_GPU_CROSSOVER").is_ok_and(|v| v == "1")
 }
 
 fn find_gpu_binary() -> Option<PathBuf> {
-    for env_key in [
-        "KORTRAL_GPU_BIN",
-        "KORTRAL_METAL_BIN",
-        "ZZ_GPU_BIN",
-        "ZZ_METAL_BIN",
-    ] {
+    for env_key in ["KORTRAL_GPU_BIN", "KORTRAL_METAL_BIN"] {
         if let Ok(p) = std::env::var(env_key) {
             let pb = PathBuf::from(p);
             if pb.is_file() {
@@ -42,14 +35,7 @@ fn find_gpu_binary() -> Option<PathBuf> {
         }
     }
     if let Ok(exe) = std::env::current_exe() {
-        for name in [
-            "kortral-cuda",
-            "kortral-wgpu",
-            "kortral-metal",
-            "zz-cuda",
-            "zz-wgpu",
-            "zz-metal",
-        ] {
+        for name in ["kortral-cuda", "kortral-wgpu", "kortral-metal"] {
             let sib = exe.with_file_name(name);
             if sib.is_file() {
                 return Some(sib);

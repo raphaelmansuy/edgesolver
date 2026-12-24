@@ -30,7 +30,7 @@ py=tmp/market-env/bin/python
 d=specs/projection75
 mkdir -p tmp/75 tmp/audit67
 cargo build --release --locked
-cp target/release/edgesolver tmp/75/final
+cp target/release/kortral tmp/75/final
 shasum -a 256 tmp/74/final tmp/75/final > "$d/binaries.txt"
 for s in base highs scip
 do
@@ -56,4 +56,4 @@ ruff format --check "$d"
 
 The [fixed iteration probe](work.py) compiles the two cover pricing routines against the same LP implementation. It substitutes iteration caps for deadline checks and uses the public safe-bound method. That wrapper also considers the trivial zero bound. The positive results at all six checkpoints make this fallback immaterial. An iteration in the active-set method may visit fewer columns. These counts do not measure equal processor work.
 
-The [trial runner](run75.py) uses the [common harness](../audit67/run.py). Two workers run separate panel cases, while repeats run one solve at a time within each series. Each peer is requested to use four threads. EdgeSolver timings include process launch, input parsing and output. Peer timings cover optimization after model loading. Deadlines are cooperative. The original machine was shared with development activity, including a release test compilation during part of the candidate panel and an overlapping short repeat series. Repeat orders are seeded. Output from time-limited runs may vary. The replay checks for missing candidate points as a regression.
+The [trial runner](run75.py) uses the [common harness](../audit67/run.py). Two workers run separate panel cases, while repeats run one solve at a time within each series. Each peer is requested to use four threads. Kortral timings include process launch, input parsing and output. Peer timings cover optimization after model loading. Deadlines are cooperative. The original machine was shared with development activity, including a release test compilation during part of the candidate panel and an overlapping short repeat series. Repeat orders are seeded. Output from time-limited runs may vary. The replay checks for missing candidate points as a regression.

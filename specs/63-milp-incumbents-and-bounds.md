@@ -4,7 +4,7 @@
 
 ## Two-second comparison
 
-On the three requested models, EdgeSolver returned a better feasible objective than HiGHS in **six of six** paired runs. It improved all ten lower bounds that lost to SCIP in the previous general panel. These are measurements on development instances. The paired runs share data and a machine, so the counts give no estimate of performance on unseen models.
+On the three requested models, Kortral returned a better feasible objective than HiGHS in **six of six** paired runs. It improved all ten lower bounds that lost to SCIP in the previous general panel. These are measurements on development instances. The paired runs share data and a machine, so the counts give no estimate of performance on unseen models.
 
 All objectives here are minimized. A pair of values gives seeds 0 and 1. One value means the results agreed at the displayed precision.
 
@@ -20,7 +20,7 @@ Only pg5_34 matched the [reference objective](assessment/reference.csv) to its p
 
 The table compares against the original SCIP measurements in [seed 0](residual/isolated0.csv) and [seed 1](residual/isolated1.csv). These rows include only the losing seeds under the existing tolerance. Higher lower bounds are better. The last column gives separate checks on the same MPS hashes, with more time allowed. Every revised bound also beat the corresponding fresh SCIP run.
 
-| Model | Seeds | Earlier EdgeSolver | Archived SCIP | Revised EdgeSolver | Independent lower bound |
+| Model | Seeds | Earlier Kortral | Archived SCIP | Revised Kortral | Independent lower bound |
 |---|---|---:|---:|---:|---:|
 | binkar10_1 | 0, 1 | 6,704.01 | 6,711.93 / 6,719.25 | 6,720.55 | 6,720.56 |
 | cod105 | 0, 1 | −18 | −15.21 / −14.93 | −12 | −12 |
@@ -31,7 +31,7 @@ The table compares against the original SCIP measurements in [seed 0](residual/i
 
 ### Coverage and regressions
 
-The original 28 general models, two seeds and relative or absolute tolerance of 1e−6 are unchanged. Each cell lists wins, ties and losses for EdgeSolver. Only finite paired scores count. The three previously separated controls are included in the raw data. Adding them gives two bound losses to each peer on tr12-30.
+The original 28 general models, two seeds and relative or absolute tolerance of 1e−6 are unchanged. Each cell lists wins, ties and losses for Kortral. Only finite paired scores count. The three previously separated controls are included in the raw data. Adding them gives two bound losses to each peer on tr12-30.
 
 | Peer | Primal objective | Lower bound | Incumbents returned by peer |
 |---|---:|---:|---:|
@@ -39,7 +39,7 @@ The original 28 general models, two seeds and relative or absolute tolerance of 
 | HiGHS | 26 / 8 / 13 | 44 / 12 / 0 | 47 of 56 |
 | SCIP 10.0.2 | 31 / 8 / 11 | 44 / 12 / 0 | 50 of 56 |
 
-EdgeSolver returned 54 incumbents. Across 47 observations with all four primal and dual values, the median primal–dual gap changed from 2.015% to 1.437%. HiGHS recorded 4.312% and SCIP 19.900%. The nominal limit is cooperative. The slowest general calls took 2.66 seconds for the revised CLI, 2.09 for the old CLI, 3.42 for HiGHS and 2.02 for SCIP. CLI time includes process startup and input. The peers report optimizer wall time.
+Kortral returned 54 incumbents. Across 47 observations with all four primal and dual values, the median primal–dual gap changed from 2.015% to 1.437%. HiGHS recorded 4.312% and SCIP 19.900%. The nominal limit is cooperative. The slowest general calls took 2.66 seconds for the revised CLI, 2.09 for the old CLI, 3.42 for HiGHS and 2.02 for SCIP. CLI time includes process startup and input. The peers report optimizer wall time.
 
 Two timed primals regressed against the previous build, both on seed 0. On binkar10_1 the objective changed from 6,770.64 to 6,841.88 and on mad from 0.7494 to 0.8572. On binkar the extra separation increased LP work. On mad the revised run processed 403 nodes against 851. Equal node counts do not imply equal cost. The [matched replay](closure/matched.csv) removes the wall deadline to distinguish work per node from search decisions.
 

@@ -29,7 +29,7 @@ done
 
 ## Replay stored decisions
 
-These commands use the [common checker](../assessment71/replay.py) and require no EdgeSolver executable. They compare the reports against the compact archives with zero entries omitted. The Python proof rechecks all three integer optima using different enumeration from Rust. The nw04 proof uses HiGHS to propose prices and checks the resulting integer bounds. Different HiGHS builds can change the number of states.
+These commands use the [common checker](../assessment71/replay.py) and require no Kortral executable. They compare the reports against the compact archives with zero entries omitted. The Python proof rechecks all three integer optima using different enumeration from Rust. The nw04 proof uses HiGHS to propose prices and checks the resulting integer bounds. Different HiGHS builds can change the number of states.
 
 ```sh
 "$py" "$d/verify85.py" | diff -u "$d/summary.txt" -
@@ -58,10 +58,10 @@ git archive f013cf9 | tar -xf - -C "$build"
 git show f013cf9:src/search/lp.rs >tmp/85/parent_lp.rs
 build_variant() {
   (cd "$build" && cargo build --locked --release)
-  cp "$build/target/release/edgesolver" "tmp/85/$1"
+  cp "$build/target/release/kortral" "tmp/85/$1"
 }
 stage_variant() {
-  rustc --edition 2024 -O "$d/stages.rs" --extern edgesolver="$build/target/release/libedgesolver.rlib" \
+  rustc --edition 2024 -O "$d/stages.rs" --extern kortral="$build/target/release/libkortral.rlib" \
     -L dependency="$build/target/release/deps" -o "tmp/85/$1"
 }
 build_variant parent
@@ -86,14 +86,14 @@ f.write_text(s.replace("        .or_else(|| logic::build", "        .or_else(|| 
 PY
 build_variant release
 cargo build --locked --release
-cp target/release/edgesolver tmp/85/proved
+cp target/release/kortral tmp/85/proved
 ```
 
 The sparse parse harness only calls parse and format. The spectral code included by the reproduction build is never invoked there. The original matrix-only harness preceded that change. Paths and toolchains can affect binary hashes.
 
 ## Rerun the measurements
 
-The following commands overwrite the experiment data in the scratch checkout. Use the same environment as above. The inherited [driver](../audit67/run.py) uses native peer limits with four threads and calls the Edge CLI as a child. The CLI timer includes reading the uncompressed MPS and emitting the result. The wall column adds driver work. Score lines use wins, ties, losses, only Edge, only comparator and both missing. The historical 64 are controls against the parent alone.
+The following commands overwrite the experiment data in the scratch checkout. Use the same environment as above. The inherited [driver](../audit67/run.py) uses native peer limits with four threads and calls the Kortral CLI as a child. The CLI timer includes reading the uncompressed MPS and emitting the result. The wall column adds driver work. Score lines use wins, ties, losses, only Kortral, only comparator and both missing. The historical 64 are controls against the parent alone.
 
 ```sh
 "$py" "$d/stages.py" >"$d/stages.csv"
@@ -102,7 +102,7 @@ sed -e 's/1e-6, 40, None/1e-6, 10000, Some(start + std::time::Duration::from_mil
     -e 's/0\.\.2 {/0..1 {/' tmp/85/fixed.rs >tmp/85/deadline.rs
 for mode in fixed deadline
 do
-  rustc --edition 2024 -O "tmp/85/$mode.rs" --extern edgesolver=target/release/libedgesolver.rlib \
+  rustc --edition 2024 -O "tmp/85/$mode.rs" --extern kortral=target/release/libkortral.rlib \
     -L dependency=target/release/deps -o "tmp/85/$mode"
   head -23 tmp/85/files | xargs "tmp/85/$mode" >"$d/$mode.csv"
 done

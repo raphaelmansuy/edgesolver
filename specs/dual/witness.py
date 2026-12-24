@@ -158,7 +158,7 @@ if __name__ == "__main__":
         replay()
         sys.exit(0)
     binary = (
-        Path(sys.argv[1]) if len(sys.argv) > 1 else Path("target/release/edgesolver")
+        Path(sys.argv[1]) if len(sys.argv) > 1 else Path("target/release/kortral")
     )
     print(
         json.dumps(

@@ -72,7 +72,7 @@ def bench():
                 else:
                     sol, elapsed = run(
                         [
-                            "target/release/edgesolver",
+                            "target/release/kortral",
                             VENDOR / "jobshop.hxm",
                             f"inFileName={path}",
                             f"outFileName={out}",

@@ -1,4 +1,4 @@
-# 02 · Modeler source contract for ZZ Solver 0.2
+# 02 · Modeler source contract for Kortral 0.2
 
 [15.0 gap analysis](07-gap-analysis.md) · [Evaluation semantics](03-engine.md) · [Independent tests](../tests/compat.rs) · [Checked originals](compatibility.csv)
 
@@ -6,7 +6,7 @@ The compatibility unit is a source file plus globals, instance bytes and the out
 
 ## H1 Modules and data
 
-Invoke `zz-solver file.hxm inFileName=data.txt solFileName=new.sol k=3 hxSeed=7`. Bare numeric values become numbers. Other values become strings. The three file globals always carry text. A job-shop script may use `outFileName` in place of `solFileName`. Missing globals can be compared to nil. Run optional input, required model, optional param, solve, then optional output for a feasible incumbent. Phase declarations may appear in any order. Run named helpers with positional parameters and fresh local scopes. Statements may read globals. Use local declarations for temporary variables.
+Invoke `kortral file.hxm inFileName=data.txt solFileName=new.sol k=3 hxSeed=7`. Bare numeric values become numbers. Other values become strings. The three file globals always carry text. A job-shop script may use `outFileName` in place of `solFileName`. Missing globals can be compared to nil. Run optional input, required model, optional param, solve, then optional output for a feasible incumbent. Phase declarations may appear in any order. Run named helpers with positional parameters and fresh local scopes. Statements may read globals. Use local declarations for temporary variables.
 
 `use io;` exposes the caller-supplied input and one output buffer. Use openRead, readInt, readDouble, readString, readln, eof and close. Token reads consume adjacent whitespace, including line breaks. Line reads preserve leading spaces and strip CRLF. Strings accept JSON escapes, concatenation, equality, trim, split, length, startsWith, endsWith, contains, toInt and toDouble. openWrite requires the supplied solution name. print and println support multiple arguments and compact iterations. The CLI sends script console output to stderr, JSON to stdout and writes a new file only after rendering succeeds. Existing files cause a nonzero exit. The interpreter cannot choose an arbitrary filesystem destination. Run trusted models only.
 
@@ -47,6 +47,6 @@ Use `.value = number` in param for scalar decisions, braces for set or full perm
 
 Unsupported tokens, entry points, evaluated methods, parameters and arities produce errors. Helpers and conditional branches are interpreted only when executed. Successful parsing alone gives no assurance that an output path or another data-dependent branch works. Parser and expansion errors carry source locations. There is a 48-call limit, a default two-million-visit expansion guard, a 100,000-element limit on each decision collection and a 100,000-row limit on dynamic lookup. Eager expansion may exhaust resources earlier. Use process isolation and external time or memory limits for untrusted inputs. See the [remaining gaps](07-gap-analysis.md#remaining-work).
 
-For trusted large inputs, [industrial scheduling](19-industrial.md) uses the ZZ CLI option `--expansion-limit 10000000` or Rust `Template::bind_with_limit`. The budget covers all phases, including output. Individual collection bounds still apply.
+For trusted large inputs, [industrial scheduling](19-industrial.md) uses the Kortral CLI option `--expansion-limit 10000000` or Rust `Template::bind_with_limit`. The budget covers all phases, including output. Individual collection bounds still apply.
 
 The [matrix compiler](20-exchanges.md#hxm-compilation) specializes pure rectangular reads, permutations, interval declarations, duration constraints and route precedences. Names, scalar reduction order and loop visits remain observable. Unrecognized shapes use scalar evaluation. Later writes can materialize the indexed bindings.

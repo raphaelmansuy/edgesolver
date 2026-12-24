@@ -23,7 +23,7 @@ The inputs below were already cached outside Git. The runners do not fetch or re
 
 ## Run the experiments
 
-Write new results into a fresh directory under tmp. Run sequentially. The matched experiment uses recorded EdgeSolver elapsed times and reruns PyVRP only. To match a new routing run, put a copy of compare.py next to the new route.csv and invoke the copy with matched.
+Write new results into a fresh directory under tmp. Run sequentially. The matched experiment uses recorded Kortral elapsed times and reruns PyVRP only. To match a new routing run, put a copy of compare.py next to the new route.csv and invoke the copy with matched.
 
 ```sh
 cargo build --locked --release
@@ -37,13 +37,13 @@ do
     tmp/market-env/bin/python specs/assessment/compare.py "$test" > "$out/$test.csv" || break
 done
 python3 specs/assessment/large.py > "$out/large.csv"
-rustc --edition 2024 -O specs/assessment/pricing.rs --extern edgesolver=target/release/libedgesolver.rlib -L dependency=target/release/deps -o "$out/pricing"
+rustc --edition 2024 -O specs/assessment/pricing.rs --extern kortral=target/release/libkortral.rlib -L dependency=target/release/deps -o "$out/pricing"
 "$out/pricing" > "$out/pricing.csv"
 ```
 
 The three initially cached million-operation inputs 81, 85 and 88 ran first. The remaining seven ran next. The runner checks any cached copies against the archive conversion. Every order was replayed before the temporary output was discarded. The CSV stores measurements and input hashes, not the permutations. To retain a fresh witness, run the industrial adapter with a new output path as shown in [large.py](large.py).
 
-Both linear runners record the maximum absolute violation over original row bounds, column bounds, integrality and zero. Objective reconstruction uses a relative tolerance of 10⁻⁸ or absolute 10⁻⁶. The summary applies a 10⁻⁶ absolute feasibility threshold and a separate 10⁻⁶ scaled comparison threshold. Empty cells are missing results. A missing dual column on the HiGHS LP side is intentional. The MIP dual field is inapplicable to continuous LPs. CPU wall measurements are seconds. The HiGHS and PyVRP columns cover the solve calls. CP-SAT provides its solver wall time. EdgeSolver uses process duration except in the large adapter.
+Both linear runners record the maximum absolute violation over original row bounds, column bounds, integrality and zero. Objective reconstruction uses a relative tolerance of 10⁻⁸ or absolute 10⁻⁶. The summary applies a 10⁻⁶ absolute feasibility threshold and a separate 10⁻⁶ scaled comparison threshold. Empty cells are missing results. A missing dual column on the HiGHS LP side is intentional. The MIP dual field is inapplicable to continuous LPs. CPU wall measurements are seconds. The HiGHS and PyVRP columns cover the solve calls. CP-SAT provides its solver wall time. Kortral uses process duration except in the large adapter.
 
 ## Reproduce the diagnostics
 
@@ -52,18 +52,18 @@ The FlatZinc, unbounded LP and bound examples require no external data. The expe
 ```sh
 mkdir -p tmp
 out=$(mktemp -d tmp/diagnostics.XXXXXX)
-target/release/edgesolver specs/assessment/equality.fzn hxTimeLimit=1
-target/release/edgesolver specs/assessment/unbounded.lp hxTimeLimit=1
-rustc --edition 2024 -O specs/assessment/bound.rs --extern edgesolver=target/release/libedgesolver.rlib -L dependency=target/release/deps -o "$out/bound"
+target/release/kortral specs/assessment/equality.fzn hxTimeLimit=1
+target/release/kortral specs/assessment/unbounded.lp hxTimeLimit=1
+rustc --edition 2024 -O specs/assessment/bound.rs --extern kortral=target/release/libkortral.rlib -L dependency=target/release/deps -o "$out/bound"
 "$out/bound"
 ```
 
 With the benchmark cache, inspect the binary variables in [mas74.json](mas74.json) and the partial range in [flugpl.vipr.txt](flugpl.vipr.txt). The saved mas74 assignment is from a second solve with the same objective and integrality error. The search tree and bound can differ from the timed comparison.
 
 ```sh
-target/release/edgesolver tmp/suites/miplib2017_extra/mas74.mps hxTimeLimit=2
-target/release/edgesolver tmp/suites/miplib2017_extra/flugpl.mps --proof "$out/flugpl.vipr" hxTimeLimit=2
-target/release/edgesolver tmp/vendor/cvrp.hxm inFileName=tmp/vendor/A-n33-k5.vrp hxNbThreads=4 hxTimeLimit=1
+target/release/kortral tmp/suites/miplib2017_extra/mas74.mps hxTimeLimit=2
+target/release/kortral tmp/suites/miplib2017_extra/flugpl.mps --proof "$out/flugpl.vipr" hxTimeLimit=2
+target/release/kortral tmp/vendor/cvrp.hxm inFileName=tmp/vendor/A-n33-k5.vrp hxNbThreads=4 hxTimeLimit=1
 ```
 
 ## Follow-up measurements

@@ -1,4 +1,4 @@
-# ZZ Solver — Phase 24 Five-Titans Cross-Fertilization Verified Results (`tests/phase24_five_titans.rs`)
+# Kortral — Phase 24 Five-Titans Cross-Fertilization Verified Results (`tests/phase24_five_titans.rs`)
 
 Implemented, wired live, and empirically verified first-principles closures against all five December 2026 commercial/academic titans (**Gurobi 13 / COPT 9.0 / HiGHS 1.16**, **VRPSolver**, **BARON 24**, **OR-Tools CP-SAT 9.15**, and **NVIDIA cuOpt 26.06**) under strict DRY/SOLID modularity, `#![forbid(unsafe_code)]`, and zero external crates added to root `Cargo.toml` (`--locked`).
 
@@ -27,7 +27,7 @@ Implemented, wired live, and empirically verified first-principles closures agai
 * **Extended Core-Guided Lower-Bound Certifier** inside `solve_cp_portfolio` to certify rising dual lower bounds for **`CpObjective::MinimizeLinear`** as well as `MinimizeVar` (verified exact `Optimal = 8` on 5-day DFA shift schedule and `Optimal = 20` on 4-var `AllDifferent` linear rearrangement).
 
 ### Titan #5 · NVIDIA cuOpt 26.06 & COPT-GPU (`src/search/gpu.rs`, `accelerators/cuda/hpr_lp.cu`)
-* **Live GPU → Simplex Vertex Crossover (`ZZ_GPU=1 ZZ_GPU_CROSSOVER=1`):** Wired `crossover::ipm_crossover_to_basis` + sparse simplex/IPM exact vertex polish inside `src/search/gpu.rs` — measured live on Apple Silicon WGPU (`1,000 × 2,000` LP): **`Status = Optimal, rel_gap = 7.98e-12, viol = 0.00e+00` in `1.18 s`**!
+* **Live GPU → Simplex Vertex Crossover (`KORTRAL_GPU=1 KORTRAL_GPU_CROSSOVER=1`):** Wired `crossover::ipm_crossover_to_basis` + sparse simplex/IPM exact vertex polish inside `src/search/gpu.rs` — measured live on Apple Silicon WGPU (`1,000 × 2,000` LP): **`Status = Optimal, rel_gap = 7.98e-12, viol = 0.00e+00` in `1.18 s`**!
 * **Upgraded `accelerators/cuda/hpr_lp.cu`:** Added cuOpt-style **Adaptive Primal-Dual Weight Ratio Rebalancing (`omega = sqrt(||dx||/||dy||)`)** at every Halpern restart plus native FP64 **`hpr_spmm_primal_batch_kernel` / `hpr_spmm_dual_batch_kernel`** for Linux H100/B200 hosts.
 
 ---
@@ -36,5 +36,5 @@ Implemented, wired live, and empirically verified first-principles closures agai
 - `cargo fmt --check` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo test --locked --release`: **231 / 231 PASS** (60 unit + 170 integration including `tests/phase24_five_titans.rs` + 1 doctest; 0 failed)
-- Release builds (`zz-solver`, `bindings/c-abi`, `accelerators/metal`, `accelerators/wgpu`): **ALL PASS**
+- Release builds (`kortral`, `bindings/c-abi`, `accelerators/metal`, `accelerators/wgpu`): **ALL PASS**
 - `python3 scripts/vendor.py --check-quality`: **33 / 33 PASS**

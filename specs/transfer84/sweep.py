@@ -29,7 +29,7 @@ subprocess.run(
         "dead_code",
         str(work / "fixed.rs"),
         "--extern",
-        "edgesolver=target/release/libedgesolver.rlib",
+        "kortral=target/release/libkortral.rlib",
         "-L",
         "dependency=target/release/deps",
         "-o",

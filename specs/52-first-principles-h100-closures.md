@@ -1,6 +1,6 @@
-# EdgeSolver — Phase 25 First-Principles Closures & Open-Source Release (`tests/phase25_first_principles_closures.rs`)
+# Kortral — Phase 25 First-Principles Closures & Open-Source Release (`tests/phase25_first_principles_closures.rs`)
 
-Implemented, live-wired, stress-tested, and verified first-principles algorithmic upgrades across all five solver paradigms alongside the full repository rename to **EdgeSolver** (`edgesolver`, AGPL-3.0-or-later) and zero-copy Python/C-ABI packaging (`edgesolver-capi`, `edgesolver-wgpu`, `edgesolver-metal`, `edgesolver-cuda`).
+Implemented, live-wired, stress-tested, and verified first-principles algorithmic upgrades across all five solver paradigms alongside the full repository rename to **Kortral** (`kortral`, AGPL-3.0-or-later) and zero-copy Python/C-ABI packaging (`kortral-capi`, `kortral-wgpu`, `kortral-metal`, `kortral-cuda`).
 
 ---
 
@@ -42,10 +42,10 @@ Implemented, live-wired, stress-tested, and verified first-principles algorithmi
 
 ---
 
-## 2. Full Release Verification Gate (`edgesolver`, AGPL-3.0-or-later)
+## 2. Full Release Verification Gate (`kortral`, AGPL-3.0-or-later)
 - `cargo fmt --check` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo test --locked --release`: **235 / 235 PASS** (0 failed, 3 ignored) + **30 / 30** concurrent CP-SAT portfolio stress runs PASS
-- Release builds (`edgesolver`, `edgesolver-capi`, `edgesolver-wgpu`, `edgesolver-metal`): **ALL PASS**
-- Live zero-copy Python `edgesolver.solve_csr` (`libedgesolver_capi`): **PASS (`Optimal, obj = -10.0, viol = 0.0`)**
+- Release builds (`kortral`, `kortral-capi`, `kortral-wgpu`, `kortral-metal`): **ALL PASS**
+- Live zero-copy Python `kortral.solve_csr` (`libkortral_capi`): **PASS (`Optimal, obj = -10.0, viol = 0.0`)**
 - `python3 scripts/vendor.py --check-quality`: **33 / 33 PASS**

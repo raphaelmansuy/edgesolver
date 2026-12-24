@@ -56,7 +56,7 @@ def run():
             cert = source.with_suffix(".vipr")
             report = source.with_suffix(".json")
             report.write_bytes(
-                check_output(["target/release/edgesolver", source, "--proof", cert])
+                check_output(["target/release/kortral", source, "--proof", cert])
             )
             result = json.loads(report.read_text())
             assert (

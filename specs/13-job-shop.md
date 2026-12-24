@@ -6,27 +6,27 @@ This is the pre-learning benchmark. [Spec 14](14-learning.md) updates the proof 
 
 ## Results on all 53 instances
 
-Under the same one-second request and seed 1, the single-worker Rust solver raised the number of proven optima from **15 to 37**. Four workers raised it to **41**, including every case with a closed bound in the published Hexaly column. ZZ found another six optimal schedules for which it could only report Feasible. The comparison covers all three Fisher–Thompson, 40 Lawrence and ten Applegate–Cook files in the pinned Hexaly archive.
+Under the same one-second request and seed 1, the single-worker Rust solver raised the number of proven optima from **15 to 37**. Four workers raised it to **41**, including every case with a closed bound in the published Hexaly column. Kortral found another six optimal schedules for which it could only report Feasible. The comparison covers all three Fisher–Thompson, 40 Lawrence and ten Applegate–Cook files in the pinned Hexaly archive.
 
 | Run | Mean excess over optimum | Mean lower bound shortfall | Optimal schedules | Closed bounds |
 |---|---:|---:|---:|---:|
-| [Prior ZZ, one CPU worker, 1 s](published/comparison.csv) | 1.580% | unrecorded | 25 | 15 |
+| [Prior Kortral, one CPU worker, 1 s](published/comparison.csv) | 1.580% | unrecorded | 25 | 15 |
 | [Published Hexaly 14, up to 600 s](https://github.com/fjyuraszeck/CP-Benchmark) | 0.377% | 2.181% | 38 | 28 |
-| [ZZ, one worker, 1 s](shop/seed-1.csv) | 0.168% | 0.870% | 43 | 37 |
-| [ZZ, four workers, 1 s](shop/seed-1.csv) | 0.063% | 0.454% | 47 | 41 |
-| [ZZ, four workers, 5 s](shop/five.csv) | 0.047% | 0.266% | 49 | 42 |
+| [Kortral, one worker, 1 s](shop/seed-1.csv) | 0.168% | 0.870% | 43 | 37 |
+| [Kortral, four workers, 1 s](shop/seed-1.csv) | 0.063% | 0.454% | 47 | 41 |
+| [Kortral, four workers, 5 s](shop/five.csv) | 0.047% | 0.266% | 49 | 42 |
 
-For each minimization instance with reference optimum O, verified makespan U and certified bound L, average 100 × (U − O) / O and 100 × (O − L) / O separately. An objective hit requires U = O. A proof requires U = L. A missing timeout proof is never inferred from the reference. All primary rows use seed 1 for ZZ. The four-worker one-second run improved 28 earlier ZZ schedules and tied 25. Against the published Hexaly objectives it won 15, tied 36 and lost two, LA22 and ORB01. FT10 illustrates the difference between quality and proof. A single worker found 930 and certified 925. Four workers closed at 930. The published pair was 930 and 858.
+For each minimization instance with reference optimum O, verified makespan U and certified bound L, average 100 × (U − O) / O and 100 × (O − L) / O separately. An objective hit requires U = O. A proof requires U = L. A missing timeout proof is never inferred from the reference. All primary rows use seed 1 for Kortral. The four-worker one-second run improved 28 earlier Kortral schedules and tied 25. Against the published Hexaly objectives it won 15, tied 36 and lost two, LA22 and ORB01. FT10 illustrates the difference between quality and proof. A single worker found 930 and certified 925. Four workers closed at 930. The published pair was 930 and 858.
 
-[The 2026 paper](https://www.mdpi.com/2227-7390/14/12/2179) ran Hexaly 14.0 on an i7-10750H with all threads and up to 600 seconds. ZZ ran on an M4 Max, 16 CPU cores, 128 GB RAM, release Rust 1.95.0. This is an objective and bound comparison on 53 of the 332 study cases. The different machines, budgets and releases preclude a speed ratio or a claim about Hexaly 15. The corpus was also used during tuning. Generalization to other shops remains unmeasured.
+[The 2026 paper](https://www.mdpi.com/2227-7390/14/12/2179) ran Hexaly 14.0 on an i7-10750H with all threads and up to 600 seconds. Kortral ran on an M4 Max, 16 CPU cores, 128 GB RAM, release Rust 1.95.0. This is an objective and bound comparison on 53 of the 332 study cases. The different machines, budgets and releases preclude a speed ratio or a claim about Hexaly 15. The corpus was also used during tuning. Generalization to other shops remains unmeasured.
 
 ### Sensitivity to search and time
 
 The [first](shop/seed-1.csv), [second](shop/seed-2.csv) and [third](shop/seed-3.csv) one-second runs each contain both worker counts. Over 159 solves per configuration, the mean gap fell from 0.184% to 0.082% with four workers. Hits rose from 125 to 138 and proofs from 110 to 124. Single-worker proof counts ranged from 34 to 39. Four-worker counts ranged from 41 to 42. Timed parallel runs can vary at fixed seed. Four workers consume additional CPU time. Every measured solve includes end-of-search verification and map construction. Setup, model output, witness checking and process launch are outside the solve clock. Deadlines are cooperative.
 
-At five seconds the [saved orders](shop/orders.json) matched the published makespan in 38 cases and improved it in 15. The ZZ lower bound was stronger on 20 cases and equal on 33. The four remaining makespan misses are below. Seven other instances reached their optimum without a closed proof, LA24, LA25, LA36, LA38, ORB01, ORB03 and ORB06. ORB06 is one unit from closure at [1009, 1010]. LA27 already has a tight lower bound. For LA29, both the search and proof need work.
+At five seconds the [saved orders](shop/orders.json) matched the published makespan in 38 cases and improved it in 15. The Kortral lower bound was stronger on 20 cases and equal on 33. The four remaining makespan misses are below. Seven other instances reached their optimum without a closed proof, LA24, LA25, LA36, LA38, ORB01, ORB03 and ORB06. ORB06 is one unit from closure at [1009, 1010]. LA27 already has a tight lower bound. For LA29, both the search and proof need work.
 
-| Five-second case | ZZ lower bound | Known optimum | ZZ makespan | Published Hexaly makespan |
+| Five-second case | Kortral lower bound | Known optimum | Kortral makespan | Published Hexaly makespan |
 |---|---:|---:|---:|---:|
 | LA21 | 1033 | 1046 | 1047 | 1058 |
 | LA27 | 1235 | 1235 | 1237 | 1249 |
@@ -85,7 +85,7 @@ Use the [vendor cache instructions](05-validation.md) for `tmp/vendor/jobshop.zi
 ```sh
 cargo test --offline --locked
 cargo test --offline --release --locked
-cargo build --offline --release --locked --bin zz-solver --example market
+cargo build --offline --release --locked --bin kortral --example market
 run=$(mktemp -d tmp/shop.XXXXXX)
 for seed in 1 2 3
 do

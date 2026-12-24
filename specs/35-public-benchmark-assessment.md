@@ -2,28 +2,28 @@
 
 ## 1 · Plain-English Comparison Against Market SOTA (December 2026)
 
-This record compares **ZZ Solver** directly against the world's leading optimization engines on **real, public, third-party benchmark suites** — combining live paired runs on this machine (against **HiGHS 1.16.0**, **OR-Tools CP-SAT 9.15.6755**, and **PyVRP 0.14.1**) with the latest published **November–December 2026** public standings (**Hans Mittelmann Benchmarks**, **MiniZinc Challenge 2026**, **MDPI JSSP 2026**, and **CVRPLIB / Hexaly 16.0**).
+This record compares **Kortral** directly against the world's leading optimization engines on **real, public, third-party benchmark suites** — combining live paired runs on this machine (against **HiGHS 1.16.0**, **OR-Tools CP-SAT 9.15.6755**, and **PyVRP 0.14.1**) with the latest published **November–December 2026** public standings (**Hans Mittelmann Benchmarks**, **MiniZinc Challenge 2026**, **MDPI JSSP 2026**, and **CVRPLIB / Hexaly 16.0**).
 
 ### A · Live Paired Real Public Benchmarks on This Machine
 
 #### 1. Real Public JSPLIB Job-Shop Scheduling (8 Classic Benchmarks, 4 Threads, 1 s)
 
-| Public Instance | Known Optimal | **ZZ Solver (4t, 1 s)** | **OR-Tools CP-SAT 9.15 (4t, 1 s)** | Plain-English Verdict |
+| Public Instance | Known Optimal | **Kortral (4t, 1 s)** | **OR-Tools CP-SAT 9.15 (4t, 1 s)** | Plain-English Verdict |
 |---|---:|---|---|---|
-| `ft06` | 55 | **`Optimal 55` (`4.3 ms`)** | `Optimal 55` (`25.8 ms`) | **ZZ 6.0× faster** |
-| `ft10` | 930 | **`Optimal 930` (`362.9 ms`)** | `Optimal 930` (`900.7 ms`) | **ZZ 2.5× faster** |
-| `ft20` | 1,165 | **`Optimal 1,165` (`56.2 ms`)** | `Optimal 1,165` (`460.3 ms`) | **ZZ 8.2× faster** |
-| `la01` | 666 | **`Optimal 666` (`4.0 ms`)** | `Optimal 666` (`7.7 ms`) | **ZZ 1.9× faster** |
-| `la16` | 945 | **`Optimal 945` (`15.1 ms`)** | `Optimal 945` (`143.2 ms`) | **ZZ 9.5× faster** |
-| `la21` | 1,046 | **`1,046` (Exact BKS, `LB=1,035`)** | `1,085` (`LB=995`) | **ZZ 39 units better & +40 tighter bound** |
-| `la26` | 1,218 | **`Optimal 1,218` (`9.6 ms`)** | `Optimal 1,218` (`556.2 ms`) | **ZZ 57.9× faster** |
-| `la40` | 1,222 | **`1,227` (`LB=1,213`)** | `1,234` (`LB=1,170`) | **ZZ 7 units better & +43 tighter bound** |
+| `ft06` | 55 | **`Optimal 55` (`4.3 ms`)** | `Optimal 55` (`25.8 ms`) | **Kortral 6.0× faster** |
+| `ft10` | 930 | **`Optimal 930` (`362.9 ms`)** | `Optimal 930` (`900.7 ms`) | **Kortral 2.5× faster** |
+| `ft20` | 1,165 | **`Optimal 1,165` (`56.2 ms`)** | `Optimal 1,165` (`460.3 ms`) | **Kortral 8.2× faster** |
+| `la01` | 666 | **`Optimal 666` (`4.0 ms`)** | `Optimal 666` (`7.7 ms`) | **Kortral 1.9× faster** |
+| `la16` | 945 | **`Optimal 945` (`15.1 ms`)** | `Optimal 945` (`143.2 ms`) | **Kortral 9.5× faster** |
+| `la21` | 1,046 | **`1,046` (Exact BKS, `LB=1,035`)** | `1,085` (`LB=995`) | **Kortral 39 units better & +40 tighter bound** |
+| `la26` | 1,218 | **`Optimal 1,218` (`9.6 ms`)** | `Optimal 1,218` (`556.2 ms`) | **Kortral 57.9× faster** |
+| `la40` | 1,222 | **`1,227` (`LB=1,213`)** | `1,234` (`LB=1,170`) | **Kortral 7 units better & +43 tighter bound** |
 
-*Result: **8–0 clean sweep** over 4-thread OR-Tools CP-SAT 9.15 (and across 242 classical JSPLIB instances, ZZ beat published Hexaly 14.0 on 141 vs. 31).*
+*Result: **8–0 clean sweep** over 4-thread OR-Tools CP-SAT 9.15 (and across 242 classical JSPLIB instances, Kortral beat published Hexaly 14.0 on 141 vs. 31).*
 
 #### 2. Real Public CVRPLIB Uchoa Set X (`X-n101..X-n129`, 2 s) & Augerat Set A Exact BPC Proofs
 
-| Public CVRPLIB Instance | World BKS | **ZZ Solver (4t, 2 s)** | **PyVRP 0.14.1 (1t, 2 s)** | ZZ Certified Dual Bound |
+| Public CVRPLIB Instance | World BKS | **Kortral (4t, 2 s)** | **PyVRP 0.14.1 (1t, 2 s)** | Kortral Certified Dual Bound |
 |---|---:|---:|---:|---:|
 | `X-n101-k25` | 27,591 | **`27,591` (`+0.00%` BKS!)** | `27,659` (`+0.25%`) | `27,262` (`1.19%` gap) |
 | `X-n106-k14` | 26,362 | `26,455` (`+0.35%`) | **`26,418` (`+0.21%`)** | `23,690` (`10.45%`) |
@@ -34,7 +34,7 @@ This record compares **ZZ Solver** directly against the world's leading optimiza
 | `X-n129-k18` | 28,940 | **`28,956` (`+0.06%`!)** | `28,999` (`+0.20%`) | `24,900` (`14.01%`) |
 | **Mean Gap to BKS** | — | **`+0.20%`** (4 wins, 1 tie, 2 losses) | `+0.42%` | PyVRP emits **no** dual bounds |
 
-Plus on **Real CVRPLIB Augerat Set A** via ZZ's **Exact Branch-Price-and-Cut (`vrp_cg.rs`)**:
+Plus on **Real CVRPLIB Augerat Set A** via Kortral's **Exact Branch-Price-and-Cut (`vrp_cg.rs`)**:
 - `A-n32-k5`: **`Optimal 784 == 784` (`0.00%` certified proof in `0.32 s`)**
 - `A-n37-k5`: **`Optimal 669 == 669` (`0.00%` certified proof in `0.64 s`)**
 - `A-n33-k5`: `661` BKS (`LB = 658`, `0.45%` gap in `1.03 s`)
@@ -42,15 +42,15 @@ Plus on **Real CVRPLIB Augerat Set A** via ZZ's **Exact Branch-Price-and-Cut (`v
 
 #### 3. Real Public Blind MIPLIB 2017 (12 Unseen Benchmark `.mps` Instances, 5 s vs. 4-Thread HiGHS 1.16.0)
 
-Before our First-Principles MIPLIB breakthrough (Marchand–Wolsey 2001 Bound-Substitution + Multi-Row Aggregation c-MIR + Root Cut-Pool Pruning + LP-Guided Diving + 32-row dense simplex nnz lift), ZZ failed to find feasible solutions on `eil33-2` and `gmu-35-40` and stalled at weak bounds on fixed-charge networks (`tr12-30` LB `29,256`; `p200x1188c` LB `9,191`).
+Before our First-Principles MIPLIB breakthrough (Marchand–Wolsey 2001 Bound-Substitution + Multi-Row Aggregation c-MIR + Root Cut-Pool Pruning + LP-Guided Diving + 32-row dense simplex nnz lift), Kortral failed to find feasible solutions on `eil33-2` and `gmu-35-40` and stalled at weak bounds on fixed-charge networks (`tr12-30` LB `29,256`; `p200x1188c` LB `9,191`).
 
 After implementing **Marchand–Wolsey Aggregated VUB c-MIR + Dual-Feasible Basis-Extension Cut Rounds + Root Cut-Pool Cleanup + 3-Strategy LP-Guided Diving (`specs/phase13/miplib2017_blind12.json`)**:
 
-| Real MIPLIB 2017 Instance | Before ZZ (Obj / LB) | **After ZZ (Obj / LB, 5 s)** | **4t HiGHS 1.16.0 (5 s)** | Impact |
+| Real MIPLIB 2017 Instance | Before Kortral (Obj / LB) | **After Kortral (Obj / LB, 5 s)** | **4t HiGHS 1.16.0 (5 s)** | Impact |
 |---|---|---|---|---|
-| `eil33-2` (4,516 bins) | `None` / `814.38` | **`1,000.24`** / `841.15` | `1,004.12` (TL) | **ZZ beats 4t HiGHS!** (`None -> 1,000.24`, 79× more nodes) |
-| `k16x240b` (network) | `12,047.98` / `7,307.51` | **`11,692.99`** / `7,153.19` | `11,697.00` (TL) | **ZZ beats 4t HiGHS!** (28,824 nodes in 5 s) |
-| `gen-ip054` (gen-int) | `6,840.97` / `6,787.96` | **`6,840.97`** / `6,788.08` | `6,864.32` (TL) | **ZZ beats 4t HiGHS!** (37,604 nodes in 5 s) |
+| `eil33-2` (4,516 bins) | `None` / `814.38` | **`1,000.24`** / `841.15` | `1,004.12` (TL) | **Kortral beats 4t HiGHS!** (`None -> 1,000.24`, 79× more nodes) |
+| `k16x240b` (network) | `12,047.98` / `7,307.51` | **`11,692.99`** / `7,153.19` | `11,697.00` (TL) | **Kortral beats 4t HiGHS!** (28,824 nodes in 5 s) |
+| `gen-ip054` (gen-int) | `6,840.97` / `6,787.96` | **`6,840.97`** / `6,788.08` | `6,864.32` (TL) | **Kortral beats 4t HiGHS!** (37,604 nodes in 5 s) |
 | `tr12-30` (lot-sizing) | `227,511` / `29,256` | `178,864` / **`115,105.51`** | `130,738` (TL) | **LB +293% (`+85,849`), 84.7% of dual gap closed!** |
 | `p200x1188c` (network) | `15,078` / `9,191` | `18,243` / **`12,880.00`** | **`15,078` (Opt 296 ms)** | **LB +40% (`+3,689`), 62.7% of dual gap closed!** |
 | `binkar10_1` (network) | `7,147.55` / `6,685.10` | **`6,843.34`** / `6,682.43` | `6,746.76` (TL) | Primal improved `-304` (within `1.4%` of HiGHS) |
@@ -61,7 +61,7 @@ After implementing **Marchand–Wolsey Aggregated VUB c-MIR + Dual-Feasible Basi
 | `n5-3` | `11,325.00` / `5,115.25` | `None` / **`5,414.23`** | `8,575.00` (TL) | LB improved `+299`, lost primal at 5 s (root cuts took time) |
 | `neos-3083819-nubu` | `6,789,612` / `6,299,673` | `6,789,612` / `6,299,673` | **`6,307,996` (Opt 4.0 s)** | Honest gap (4,725-row LP speed in B&C) |
 
-**100% mathematical soundness across all 12 real MIPLIB 2017 instances (`zz_lb <= true_opt`, zero crashes, zero false optimality claims), beating 4-thread HiGHS 1.16.0 on 3 of 12 blind instances.**
+**100% mathematical soundness across all 12 real MIPLIB 2017 instances (`kortral_lb <= true_opt`, zero crashes, zero false optimality claims), beating 4-thread HiGHS 1.16.0 on 3 of 12 blind instances.**
 
 ---
 

@@ -1,6 +1,6 @@
-# EdgeSolver research plan and first measured implementation
+# Kortral research plan and first measured implementation
 
-**21 December 2026** · [Starting assessment](67-edgesolver-assessment.md) · [Reproduction guide](measure68/README.md) · [Solver results](measure68/results.csv) · [Hardware measurements](measure68/crossover.csv)
+**21 December 2026** · [Starting assessment](67-kortral-assessment.md) · [Reproduction guide](measure68/README.md) · [Solver results](measure68/results.csv) · [Hardware measurements](measure68/crossover.csv)
 
 **Decision.** Keep the new parsing, presolve, scheduling and Metal checks. Limit the routing experiment to the pricing regime where it helped. The next general MILP investment should be finding the first feasible solution. The strongest candidate for a public leadership comparison remains fixed-route job-shop scheduling.
 
@@ -31,7 +31,7 @@ This is a necessary-condition argument. Every deduction uses integer coefficient
 
 **Independent proof on neos859080.** The [fraction checker](measure68/proof.py) parses the original file directly. It pairs 80 columns into 40 differences dⱼ in [−10,10]. Exact elimination gives rank 39 and d₀ = (463606/462873) d₃₉. Coprimality forces d₃₉ to be a multiple of 462873. Its bounds force zero and then all differences are zero. Equal nonnegative pair members cannot both be positive because their activation bits sum to at most one. Every pair vanishes, contradicting a required positive total.
 
-In the final panel run the baseline returned Unknown in 1.77 s. EdgeSolver returned Infeasible with zero branch nodes in 8.95 ms, HiGHS in 86.06 ms and SCIP in 422.94 ms. All eleven original and permuted runs in the separate layout test closed at presolve. The exact argument applies to the original matrix and the permutation checker verifies equivalence. These timings include different interface costs and should not be extrapolated.
+In the final panel run the baseline returned Unknown in 1.77 s. Kortral returned Infeasible with zero branch nodes in 8.95 ms, HiGHS in 86.06 ms and SCIP in 422.94 ms. All eleven original and permuted runs in the separate layout test closed at presolve. The exact argument applies to the original matrix and the permutation checker verifies equivalence. These timings include different interface costs and should not be extrapolated.
 
 On [240 generated models](measure68/exact.csv) both builds matched all 205 finite optima and 35 infeasibility decisions by exhaustive enumeration. Total reported nodes fell from 1,629 to 1,603. No general node-speed claim follows. [SCIP 10's exact mode](https://scipopt.org/doc-10.0.0/html/RN10.php) sets a wider standard through rational presolve, safe bounds and branch-and-bound certification. The current independent derivation covers this instance. A general proof log for the new reductions is still needed.
 
@@ -39,18 +39,18 @@ On [240 generated models](measure68/exact.csv) both builds matched all 205 finit
 
 An exact slot equation represents a team on a date. A bye belongs to one slot, a game to two. Consecutive-bye exclusions form paths, prefix constraints suggest the time direction, and venue windows identify compatible game orientations. The [new recovery pass](../src/search/mip/league/layout.rs) proposes a bijection, checks it, permutes the model and invokes the same [structural and bound checks](../src/search/mip/league.rs) as the fast path. It maps the solution back before the original-space incumbent check. A failed mapping cannot justify pruning.
 
-The baseline solved one of the three directly compared ns1208400 layouts. The revision solved three of three. Neither HiGHS nor SCIP supplied a point on those three runs within two seconds. The extended EdgeSolver test reached objective 2 in **15/15 layouts** at a median 60.4 ms. These include eight new permutation seeds. Each solution replayed with a 10⁻¹⁰ residual under the original decimals and zero residual with exact thirds. The [separate schedule argument](unseen/verify.py) establishes the lower bound and explains why literal decimal equality is inconsistent. This is a numerical optimum under the solver tolerance.
+The baseline solved one of the three directly compared ns1208400 layouts. The revision solved three of three. Neither HiGHS nor SCIP supplied a point on those three runs within two seconds. The extended Kortral test reached objective 2 in **15/15 layouts** at a median 60.4 ms. These include eight new permutation seeds. Each solution replayed with a 10⁻¹⁰ residual under the original decimals and zero residual with exact thirds. The [separate schedule argument](unseen/verify.py) establishes the lower bound and explains why literal decimal equality is inconsistent. This is a numerical optimum under the solver tolerance.
 
 The recognizer still expects two divisions and specific types of windows. It is a model-family improvement. The reusable design principle is to infer roles from graph structure and validate them separately, as in [SCIP's discussion of formulation symmetry](https://www.scipopt.org/doc/html/SYMMETRY.php).
 
 ### General MILP transfer
 
-| Final run at two seconds, seed zero | Baseline | EdgeSolver | HiGHS | SCIP |
+| Final run at two seconds, seed zero | Baseline | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|---:|
 | Checked plans on 12 feasible cases | 7 | 7 | 8 | 8 |
 | Correctly classified on 2 infeasible cases | 0 | 1 | 1 | 1 |
 
-EdgeSolver won, tied and lost 2/1/4 shared primal comparisons against HiGHS and 3/1/3 against SCIP. Each peer alone had one extra point. The dual comparisons were 1/5/6 and 2/5/4 with one SCIP bound unavailable. Relative to baseline the final run scored 1/6/0 on common objectives and 1/11/0 on bounds. The small timed changes on bppc4-08 and irp cannot be attributed to the new deductions. The five missing plans persist. All 46 returned assignments across the 100 final calls passed replay. [Earlier measurements](measure68/intermediate/results.csv) are separate. Local tests overlapped some runs.
+Kortral won, tied and lost 2/1/4 shared primal comparisons against HiGHS and 3/1/3 against SCIP. Each peer alone had one extra point. The dual comparisons were 1/5/6 and 2/5/4 with one SCIP bound unavailable. Relative to baseline the final run scored 1/6/0 on common objectives and 1/11/0 on bounds. The small timed changes on bppc4-08 and irp cannot be attributed to the new deductions. The five missing plans persist. All 46 returned assignments across the 100 final calls passed replay. [Earlier measurements](measure68/intermediate/results.csv) are separate. Local tests overlapped some runs.
 
 ## 3. Hardware and numerical accuracy
 

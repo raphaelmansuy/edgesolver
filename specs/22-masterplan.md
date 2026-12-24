@@ -1,8 +1,8 @@
-# 22 · First-principles master plan: transforming ZZ Solver into a 100× next-generation universal optimizer
+# 22 · First-principles master plan: transforming Kortral into a 100× next-generation universal optimizer
 
 **19 December 2026** · [Design record](README.md) · [Engine invariants](03-engine.md) · [15.0 gap analysis](07-gap-analysis.md) · [Frontier comparison](15-frontier.md) · [Relaxations](21-relaxation.md)
 
-**Scope.** This document is a research and architecture specification, not a report of completed code. It formalizes a first-principles engineering blueprint to evolve ZZ Solver from a 13.5k-line Rust specialist (v0.2) into a unified, open-source, hardware-native mathematical optimizer designed to outperform Hexaly by **10×–100×** in time-to-target, scale ceiling, and primal–dual convergence across broad optimization families—while preserving ZZ’s core invariants of inspectability, determinism, independent verification, and scientific honesty.
+**Scope.** This document is a research and architecture specification, not a report of completed code. It formalizes a first-principles engineering blueprint to evolve Kortral from a 13.5k-line Rust specialist (v0.2) into a unified, open-source, hardware-native mathematical optimizer designed to outperform Hexaly by **10×–100×** in time-to-target, scale ceiling, and primal–dual convergence across broad optimization families—while preserving Kortral’s core invariants of inspectability, determinism, independent verification, and scientific honesty.
 
 ---
 
@@ -28,7 +28,7 @@ Therefore, **"100× better than Hexaly"** must be formalized as a **multi-metric
 
 ### Why v0.2 cannot get there incrementally: the "Cliff of Specialization"
 
-An audit of ZZ Solver v0.2 (`13,576` lines of Rust in `src/`) exposes its exact structural bottleneck:
+An audit of Kortral v0.2 (`13,576` lines of Rust in `src/`) exposes its exact structural bottleneck:
 
 * **46% (`6,250` LOC — `src/search/shop*`):** World-class classical fixed-machine, fixed-duration Job-Shop Scheduling (already beating published Hexaly 16.0 10-minute makespans on 1,000 × 1,000 million-operation instances in ~10 s on M4 Max).
 * **26% (`3,526` LOC — `src/hxm/`):** Partial `.hxm` parser/interpreter/dense-lowering frontend (15 tested templates; fails before search on `flexible_jobshop.hxm`).
@@ -48,7 +48,7 @@ Hexaly (evolved over ~15 years from CPU-centric LocalSolver 2010–2014 into an 
 
 ---
 
-## 1 · Target Architecture: The Ten Pillars of ZZ-Next
+## 1 · Target Architecture: The Ten Pillars of Kortral-Next
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -92,7 +92,7 @@ Hexaly (evolved over ~15 years from CPU-centric LocalSolver 2010–2014 into an 
 
 **Goal:** Eliminate the Cliff of Specialization forever. Never expand regular structure eagerly into $O(N^2)$ scalar nodes, and never discard the whole model because of one extra constraint.
 
-### 1.1 Lifted Typed IR (`zz-ir`)
+### 1.1 Lifted Typed IR (`kortral-ir`)
 Replace the flat scalar-only `Model { nodes: Vec<Node> }` with a **two-level IR**:
 * **Lifted Symbolic Layer:** First-class symbolic primitives retained without scalar unrolling:
   * **Scalar variables:** `Bool`, `Int(lo, hi)` (exact `i64`), `Real(lo, hi)` (`f64` + exact rational/interval metadata for certificates).
@@ -124,7 +124,7 @@ Given an arbitrary mixed model, compute its **variable–constraint hypergraph**
 
 ## M2 · $O(1)$ Monoid-Calculus CBLS & JIT-Compiled Native Move Kernels
 
-**Goal:** Make ZZ’s *generic* local search 20×–100× faster and strictly stronger than v0.2—eliminating `BinaryHeap`, $O(n)$ sum rescans, and local-minimum traps on *any* model.
+**Goal:** Make Kortral’s *generic* local search 20×–100× faster and strictly stronger than v0.2—eliminating `BinaryHeap`, $O(n)$ sum rescans, and local-minimum traps on *any* model.
 
 ### 2.1 Incremental Invariant Calculus (Zero-Drift, Zero-Heap)
 Grounded in Constraint-Based Local Search theory (Van Hentenryck & Michel; Björdal et al.; **Knutar Lewander, Flener & Pearson, JAIR 2025**):
@@ -160,7 +160,7 @@ Replace v0.2’s pure hill climber with a principled, parameter-adaptive general
 
 **Goal:** Deliver the biggest raw **10×–100× wall-clock advantage over CPU-bound solvers** on large-scale LP, QP, supply-chain network design, and MIP dual relaxations, while supporting exact MIP proofs on MIPLIB.
 
-### 3.1 Matrix-Free GPU First-Order LP/QP Solver (`zz-pdlp`)
+### 3.1 Matrix-Free GPU First-Order LP/QP Solver (`kortral-pdlp`)
 Building on **PDLP / cuPDLP / cuPDLPx (Applegate et al. 2021–2024; Lu & Yang 2023–2025)**, **HPR-LP (Chen et al. 2024–2025)**, and **NVIDIA cuOpt (2025)**:
 * Formulate the LP/QP relaxation in saddle-point form:
   $$\min_{x \in X} \max_{y \in Y} \; \tfrac{1}{2} x^T Q x + c^T x - y^T (Ax - b)$$
@@ -171,18 +171,18 @@ Building on **PDLP / cuPDLP / cuPDLPx (Applegate et al. 2021–2024; Lu & Yang 2
   * **Hardware Advantage:** SpMV ($Ax, A^T y$) saturates 1–3 TB/s GPU memory bandwidth with zero factorization fill-in—solving 10M–100M nonzero LPs in seconds where CPU Simplex/Barrier runs out of RAM or takes hours.
 * **Certified Dual Bounds at Every Iteration:** Even before reaching $10^{-8}$ tolerance, project the dual iterate $y$ to strict dual feasibility using **Neumaier–Shcherbina safe bounding** (bound-variable reduced-cost correction in directed rounding) to publish a **100% mathematically sound global lower bound** to the Blackboard (`M7`) within milliseconds!
 
-### 3.2 Hybrid Exact LP & Industrial Branch-and-Cut MIP (`zz-mip`)
+### 3.2 Hybrid Exact LP & Industrial Branch-and-Cut MIP (`kortral-mip`)
 Because First-Order LP is weak at warm-starting deep branch-and-bound trees with tiny cut additions (where Dual Simplex shines), combine **three LP engines seamlessly**:
-1. **GPU rPDHG (`zz-pdlp`):** Root relaxation for large LPs ($>10^5$ nonzeros), massive network/supply-chain problems, and parallel batched subproblem relaxations.
-2. **CPU Dual/Primal Simplex (`zz-simplex`, HiGHS-inspired):** Crisp Markowitz / Forrest-Tomlin / PFI LU updates, Devex/Steepest-Edge pricing, bound flipping ratio test (BFRT), hyper-sparse FTRAN/BTRAN — used for small/medium LPs, exact crossover from rPDHG when a basic vertex is needed, and fast re-optimization inside Branch-and-Cut nodes.
-3. **Sparse Cholesky Barrier IPM (`zz-ipm`):** For ill-conditioned LPs and convex QPs/SOCPs where first-order convergence slows down.
+1. **GPU rPDHG (`kortral-pdlp`):** Root relaxation for large LPs ($>10^5$ nonzeros), massive network/supply-chain problems, and parallel batched subproblem relaxations.
+2. **CPU Dual/Primal Simplex (`kortral-simplex`, HiGHS-inspired):** Crisp Markowitz / Forrest-Tomlin / PFI LU updates, Devex/Steepest-Edge pricing, bound flipping ratio test (BFRT), hyper-sparse FTRAN/BTRAN — used for small/medium LPs, exact crossover from rPDHG when a basic vertex is needed, and fast re-optimization inside Branch-and-Cut nodes.
+3. **Sparse Cholesky Barrier IPM (`kortral-ipm`):** For ill-conditioned LPs and convex QPs/SOCPs where first-order convergence slows down.
 
 On top of the LP triad, build a modern **Parallel Branch-and-Cut** engine:
 * **Cutting Plane Separation Engine:** GMI, MIR, Knapsack Cover (lifted), Flow Cover, Implied Bound, Clique / Odd-Hole, Zero-Half, RLT, and Benders cuts, managed by an efficacy + orthogonality + density scoring filter.
 * **Branching & Node Selection:** Reliability Pseudocost Branching (RPB) with hybrid strong-branching initialization, conflict-driven variable scoring, and Plunging + Best-Estimate node selection.
 * **MIP Primal Heuristics:** Feasibility Jump (`M2`), RINS, DINS, Crossover, Local Branching, Feasibility Pump 2.0, Shifting/Rounding, and **Sub-MIP LNS** fed by the Blackboard’s elite pool.
 
-### 3.3 Low-Rank GPU SDP / Conic Relaxations (`zz-conic`)
+### 3.3 Low-Rank GPU SDP / Conic Relaxations (`kortral-conic`)
 For QAP, Max-Cut, graph partitioning, and nonconvex quadratic models (where LP relaxations are notoriously weak):
 * Implement **Burer–Monteiro / Spectral Bundle / LoRADS** low-rank SDP relaxations on GPU, delivering tight semidefinite lower bounds at $n = 1{,}000\text{–}50{,}000$ without $O(n^3)$ interior-point blowup.
 
@@ -194,9 +194,9 @@ For QAP, Max-Cut, graph partitioning, and nonconvex quadratic models (where LP r
 
 ## M4 · Unified Lazy Clause Generation (LCG) / CP-SAT Engine
 
-**Goal:** Generalize ZZ v0.2’s proven job-shop conflict learner (`src/search/shop/learn.rs`) into a **universal exact scheduling & constraint programming engine** that competes head-to-head with OptalCP and OR-Tools CP-SAT—and eliminates ZZ’s Flexible Job-Shop and RCPSP blind spots.
+**Goal:** Generalize Kortral v0.2’s proven job-shop conflict learner (`src/search/shop/learn.rs`) into a **universal exact scheduling & constraint programming engine** that competes head-to-head with OptalCP and OR-Tools CP-SAT—and eliminates Kortral’s Flexible Job-Shop and RCPSP blind spots.
 
-### 4.1 Core CDCL + Lazy Integer Explanations (`zz-lcg`)
+### 4.1 Core CDCL + Lazy Integer Explanations (`kortral-lcg`)
 Drawing from **Chuffed**, **OR-Tools CP-SAT**, **Pumpkin (Rust LCG)**, **Tempo**, and **OptalCP**:
 * **Unified Literal Representation:** Boolean literals and lazy integer-bound literals `[x >= v]`, `[x <= v]` created on demand (exactly extending the `cuts` structure already proven in `src/search/shop/learn.rs`).
 * **1-UIP Conflict Analysis & Clause Management:** Minimal lazy explanation generation from every propagator, recursive clause minimization, LBD-based tiering, clause vivification, chronological backtracking, target-phase saving, and adaptive Glucose/Luby restarts.
@@ -213,14 +213,14 @@ Every global propagator supports **optional intervals** (`present: BoolLit`) and
 * **Combinatorial Globals:** `AllDifferent` (Regin / Tarjan SCC with Hall-set explanations), `Circuit` / `SubCircuit` (with MST/1-tree lower bounds), `Table` (Compact-Table bitwise `u64` word propagation — Demeulenaere et al. 2016), `Element`, `Automaton` / `Regular` (shift rostering & car sequencing).
 
 ### 4.3 Million-Operation Scheduling Scaling (Extending `dense/wave.rs`)
-Extend ZZ v0.2’s breakthrough dependency-aware topological wave engine (`src/search/shop/dense/wave.rs`) from fixed-machine JSSP to **general flexible & cumulative industrial shops**:
+Extend Kortral v0.2’s breakthrough dependency-aware topological wave engine (`src/search/shop/dense/wave.rs`) from fixed-machine JSSP to **general flexible & cumulative industrial shops**:
 * Support **machine reassignment + wave exchange** (moving an operation to an alternate machine *during* the topological pass while updating ready counts and earliest/latest labels in $O(1)$ amortized work).
 * Support **sequence-dependent setup matrices** and **calendar/unavailable intervals** natively inside the 32–48 byte cache-packed vertex struct.
 * Support **GPU-batched parallel critical-path & LNS window repair** across thousands of independent time-window subgraphs simultaneously.
 
 **Falsifiable Gate M4:**
 * Pass and solve Hexaly’s `flexible_jobshop.hxm` (Brandimarte `Mk01–Mk10`, Hurink, Fattahi) and PSPLIB RCPSP (`j30–j120`) with mean gaps matching or beating Hexaly 15/16 and OptalCP.
-* Retain and improve ZZ’s million-operation JSSP advantage while scaling **Flexible JSSP** to 1,000,000 operations in $< 30\text{ s}$.
+* Retain and improve Kortral’s million-operation JSSP advantage while scaling **Flexible JSSP** to 1,000,000 operations in $< 30\text{ s}$.
 
 ---
 
@@ -239,7 +239,7 @@ Building on **Vidal (2022) HGS-CVRP**, **PyVRP (Wouda et al. 2024)**, and **NVID
 * **Biased Fitness Population & Adaptive Time-Warp/Load Penalties:** Allow temporary controlled infeasibility (linear capacity excess + linear time-warp penalties, Nagata et al. 2010), auto-tuned online to keep 20–30% feasible population diversity, paired with **SREX / OX / Optimal-Split** crossovers and **Ruins-and-Recreate (Slack Induction by String Removals — Christiaens & Vanden Berghe 2020)** which dominates very large and time-windowed VRPs!
 * **GPU-Parallel Population & Large-Scale Sweep Engine:** For $n > 1{,}000$ stops, run batched string-removal LNS and granular neighborhood evaluations across GPU warps, syncing elite routes to the CPU Blackboard every 50–100 ms.
 
-### 5.3 Exact Dual Routing Engine: Asynchronous Branch-Cut-and-Price (`zz-bcp`)
+### 5.3 Exact Dual Routing Engine: Asynchronous Branch-Cut-and-Price (`kortral-bcp`)
 Inspired by **VRPSolver (Pessoa et al. 2020)** and **Pecin et al.**:
 * Runs asynchronously alongside HGS on a dedicated CPU core/threadpool (sharing the same `M3` LP/PDHG master):
   * **Pricing Subproblem:** Bidirectional labeling with **ng-route** / **DSSR** relaxations, bucket graphs, completion bounds, and heuristic-first pricing (seeded directly from HGS’s route pool!).
@@ -253,19 +253,19 @@ Inspired by **VRPSolver (Pessoa et al. 2020)** and **Pecin et al.**:
 
 ## M6 · Continuous, Nonlinear, Nonconvex Global & Black-Box Optimization
 
-**Goal:** Give ZZ complete mastery over NLP, MINLP, and simulation/ML optimization (closing one of Hexaly’s largest capability leads).
+**Goal:** Give Kortral complete mastery over NLP, MINLP, and simulation/ML optimization (closing one of Hexaly’s largest capability leads).
 
-### 6.1 Native Automatic Differentiation & Sparse Hessians (`zz-ad`)
+### 6.1 Native Automatic Differentiation & Sparse Hessians (`kortral-ad`)
 * Because `M1` owns the symbolic graph, generate exact **reverse-mode gradients** ($\nabla f, J_g$) and **graph-colored sparse exact Hessians** ($\nabla^2_{xx} \mathcal{L}$) with zero external dependencies, compiled into flat tape buffers (or GPU kernels for massive separable/structured NLPs).
 
 ### 6.2 Three-Tier Continuous / Global Engine
-1. **Local Smooth NLP (`zz-nlp`):**
+1. **Local Smooth NLP (`kortral-nlp`):**
    * **Filter Line-Search Primal-Dual Interior-Point Method** (Ipopt / MadNLP architecture) with inertia-free regularization and GPU-batched/condensed KKT solves for large-scale optimal control, blending, and energy-grid problems.
    * **L-BFGS-B & Trust-Region SQP** for fast polishing of continuous coordinates *inside* discrete local search moves (e.g., optimizing continuous cluster centers or facility coordinates instantaneously after a discrete assignment swap!).
-2. **Global Nonconvex MINLP (`zz-minlp`):**
+2. **Global Nonconvex MINLP (`kortral-minlp`):**
    * **Factorable Convex Underestimators:** Automatic McCormick envelopes (bilinear/trilinear), $\alpha$BB / piecewise-linear secants for univariate nonconvex terms ($\sin, \cos, \exp, \log, x^p$), perspective reformulations for semi-continuous variables.
    * **Spatial Branch-and-Bound + OBBT + FBBT + Outer Approximation (OA/ECP):** Feeds tight linear outer-approximations straight into `M3` (MIP/PDHG), delivering **certified global optimality** on nonconvex MINLPs (e.g., pooling, refinery blending, circle packing, nonlinear network design).
-3. **Black-Box, Simulation & Embedded ML (`zz-bbo`):**
+3. **Black-Box, Simulation & Embedded ML (`kortral-bbo`):**
    * Support arbitrary user callbacks (Rust/C/Python) with optional user-supplied or finite-difference gradients.
    * **Derivative-Free & Surrogate Suite:** **TuRBO** (Trust-Region Bayesian Optimization with sparse/local Gaussian Processes), **CMA-ES** (for multimodal continuous black boxes), and **BOBYQA / NEWUOA** (quadratic trust-region models for smooth expensive simulations).
    * **White-Box ML Embedding:** Direct exact encoding of ONNX / PyTorch ReLU networks (tight big-M / OMLT bound-tightened formulations) and GBDT/XGBoost trees into `M3`/`M4` so users can optimize *through* trained ML predictors with global guarantees.
@@ -276,7 +276,7 @@ Inspired by **VRPSolver (Pessoa et al. 2020)** and **Pecin et al.**:
 
 ## M7 · Lock-Free Asynchronous CPU + GPU Blackboard ("Zero-Lock Swarm")
 
-**Goal:** Turn ZZ’s independent engines (`M2`–`M6`) into a **super-linearly synergistic single solver** where every discovery made by one paradigm accelerates all others without contention.
+**Goal:** Turn Kortral’s independent engines (`M2`–`M6`) into a **super-linearly synergistic single solver** where every discovery made by one paradigm accelerates all others without contention.
 
 ### Blackboard Dataflow Invariants
 All worker threads (CPU) and device streams (GPU) communicate solely via **wait-free atomics and epoch-reclaimed immutable snapshots** (never holding a lock inside a move, propagation, or SpMV loop):
@@ -285,7 +285,7 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
 |---|---|---|---|
 | **Diverse Elite Primal Archive** | `M2`, `M4`, `M5`, `M6`, MIP heuristics | `M2` (Path Relinking), `M3` (RINS / Cutoff), `M4` (LNS / Phase target), `M5` (Crossover) | Cuts time-to-first-good-incumbent and tightens upper bound $U$ instantly across all workers |
 | **Global Certified Dual Bound $L$** | `M3` (rPDHG/Simplex/MIP), `M4` (LCG/Relax), `M5` (BCP), `M6` (Spatial B&B) | All workers (early termination when $U \le L + \epsilon$) | Closes optimality proofs as soon as *any* primal engine meets *any* dual engine |
-| **Reduced-Cost & Root Variable Fixings** | `M3` (LP/PDHG duals + $U$), `M4` (root propagation), `M6` (OBBT) | All workers (shrinks active search space dynamically!) | Can eliminate 50%–99% of variables mid-solve (just as ZZ already proved on 100k knapsacks!) |
+| **Reduced-Cost & Root Variable Fixings** | `M3` (LP/PDHG duals + $U$), `M4` (root propagation), `M6` (OBBT) | All workers (shrinks active search space dynamically!) | Can eliminate 50%–99% of variables mid-solve (just as Kortral already proved on 100k knapsacks!) |
 | **Dual Multipliers / Shadow Prices ($\lambda$)** | `M3` (rPDHG / RMP / Lagrangian) | `M2` (constraint weights), `M5` (reduced-cost edge weights / pricing), `M4` (branching priorities) | Guides local search and routing workers away from globally congested resources |
 | **Short Learned Clauses ($\text{LBD} \le 3$) & Cuts** | `M4` (LCG), `M3` (Cut separators) | `M3`, `M4` | Prevents redundant exploration across parallel exact trees |
 
@@ -298,7 +298,7 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
   2. Dual Simplex crossover, Branch-and-Cut, and BCP pricing (`M3`, `M5`).
   3. Fine-grained Monoid CBLS, Ejection Chains, and NLP IPM polishing (`M2`, `M6`).
   4. Independent asynchronous Verifier (`M10`).
-* **Deterministic Mode Invariant:** Provide an explicit `--deterministic` mode using fixed work-quantum barriers (deterministic reduction order, fixed RNG streams per worker, zero wall-clock-dependent exchange timing) for 100% bit-reproducible enterprise audits and scientific debugging—just as ZZ v0.2 maintains today.
+* **Deterministic Mode Invariant:** Provide an explicit `--deterministic` mode using fixed work-quantum barriers (deterministic reduction order, fixed RNG streams per worker, zero wall-clock-dependent exchange timing) for 100% bit-reproducible enterprise audits and scientific debugging—just as Kortral v0.2 maintains today.
 
 ---
 
@@ -306,7 +306,7 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
 
 **Goal:** Capture the real 3×–20× gains proven in modern ML-for-CO literature **without** putting slow neural inference inside microsecond inner loops.
 
-### Strict First-Principles Rule for ML in ZZ-Next
+### Strict First-Principles Rule for ML in Kortral-Next
 > **Never put a neural network where a 10-nanosecond Rust/SIMD rule works.** Restrict ML strictly to **high-leverage, low-frequency control decisions** (invoked every $10^3\text{–}10^5$ search steps, spending $<2\%$ of total wall time), keep the deterministic zero-ML engine world-class on its own, and require every learned component to win **blind out-of-distribution ablations at equal wall-clock time**.
 
 ### Four Proven High-Leverage Targets
@@ -325,7 +325,7 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
 
 ## M9 · Full Language Parity, Industry Formats, and Ecosystem
 
-**Goal:** Eliminate every adoption barrier so ZZ-Next can be dropped directly into real production stacks alongside or in place of Hexaly, Gurobi, and OR-Tools.
+**Goal:** Eliminate every adoption barrier so Kortral-Next can be dropped directly into real production stacks alongside or in place of Hexaly, Gurobi, and OR-Tools.
 
 * **100% Hexaly Modeler (`.hxm`) Language Parity:**
   * Complete dynamic value model: true associative maps (arbitrary keys, reference semantics, `nil` missing-key behavior fixing `flexible_jobshop.hxm`), classes/objects, module imports, full stdlib string/math/collection methods, closures/lambdas, custom `main()`, callbacks, multi-phase limits, warm-start APIs for arbitrary lists/sets/intervals, and `external` black-box functions.
@@ -335,8 +335,8 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
   * **Constraint Programming:** Native **FlatZinc (`.fzn`)** frontend (unlocking the annual MiniZinc Challenge).
   * **Nonlinear:** `.nl` (AMPL) and OSiL readers (unlocking MINLPLib / QPLIB).
 * **First-Class Bindings (Thin Wrappers over One Safe Rust Core + Stable C-ABI):**
-  * **Python (`zz-py` via `pyo3`):** Idiomatic Pythonic modeling API + **zero-copy NumPy / Arrow / Polars array ingestion** (eliminating Python loop bottlenecks that dominate modeling time on million-variable models!).
-  * **Rust (`zz-solver` crate):** Strongly typed builder API + compile-time expression macros.
+  * **Python (`kortral-py` via `pyo3`):** Idiomatic Pythonic modeling API + **zero-copy NumPy / Arrow / Polars array ingestion** (eliminating Python loop bottlenecks that dominate modeling time on million-variable models!).
+  * **Rust (`kortral` crate):** Strongly typed builder API + compile-time expression macros.
   * **Julia (`MathOptInterface.jl` / JuMP)**, **C++**, **C#**, **Java**, and **WebAssembly** (browser-native interactive optimization).
   * **Cloud / Distributed Mode (Optional):** gRPC/Arrow-Flight worker protocol for multi-node parallel branch-and-bound and distributed portfolio search.
 
@@ -344,7 +344,7 @@ All worker threads (CPU) and device streams (GPU) communicate solely via **wait-
 
 ## M10 · Ironclad Soundness, Proof Certificates, and Anti-Overfitting Benchmark Protocol
 
-ZZ v0.2’s greatest cultural strength is its uncompromising intellectual honesty. Every architectural leap above must obey four non-negotiable verification invariants:
+Kortral v0.2’s greatest cultural strength is its uncompromising intellectual honesty. Every architectural leap above must obey four non-negotiable verification invariants:
 
 1. **Never Trust a Heuristic or GPU Directly.** Every primal incumbent produced by GPU sweeps, JIT monoids, HGS, or Neural LNS is independently re-evaluated on the exact reference model (`M1` exact semantics) before publication or cutoff propagation.
 2. **Safe Dual Bounds Everywhere.** Every floating-point LP/rPDHG/IPM dual bound passes through **Neumaier–Shcherbina directed-rounding safe dual verification** before updating the Blackboard’s global lower bound $L$. An unverified floating-point bound can guide heuristics, *never* certify `Status::Optimal`.
@@ -361,7 +361,7 @@ ZZ v0.2’s greatest cultural strength is its uncompromising intellectual honest
      5. **MiniZinc Challenge** (General CP)
      6. **MINLPLib & QPLIB** (Nonlinear / Global MINLP)
      7. **QAPLIB, BPPLIB, Pisinger Hard Knapsacks** (Pure Combinatorial)
-     8. **ZZ-Composite Industrial Suite (New Open Benchmark):** 50 synthetic-industrial multi-paradigm models combining *Facility Location + Heterogeneous VRPTW + Flexible Machine Scheduling + Nonlinear Energy/Fuel Curves* in a single model—specifically designed to expose any solver’s specialization cliff.
+     8. **Kortral-Composite Industrial Suite (New Open Benchmark):** 50 synthetic-industrial multi-paradigm models combining *Facility Location + Heterogeneous VRPTW + Flexible Machine Scheduling + Nonlinear Energy/Fuel Curves* in a single model—specifically designed to expose any solver’s specialization cliff.
 
 ---
 
@@ -384,8 +384,8 @@ ZZ v0.2’s greatest cultural strength is its uncompromising intellectual honest
    * *Mitigation:* Design a graceful degradation ladder—not a cliff: (1) Exact $O(1)$ compiled monoid if algebraic associativity is proven by the e-graph; (2) $O(\log L)$ prefix-suffix incremental rope if partially separable; (3) JIT-compiled SIMD delta loop with static topological bitsets. Even Tier 3 is 15×–30× faster than v0.2’s `BinaryHeap` interpreter.
 3. **Risk: Portfolio Thrashing & Memory Bloat from Running Too Many Engines Simultaneously.**
    * *Mitigation:* Enforce a strict global memory budget (`--mem-limit`) owned by `M7`. Share immutable CSR matrices, graph topologies, and distance tables zero-copy across all CPU workers (`Arc` / mmap). Start small models on 1–2 lightweight workers and lazily spin up GPU rPDHG, BCP, or Spatial B&B only when model size/type and early bandit telemetry justify their setup cost.
-4. **Risk: Complexity Collapse (Losing ZZ’s Clean, Inspectable Rust Craftsmanship).**
-   * *Mitigation:* Organize ZZ-Next as a clean Cargo workspace of decoupled, independently testable crates (`zz-ir`, `zz-cbls`, `zz-pdlp`, `zz-mip`, `zz-lcg`, `zz-routing`, `zz-nlp`, `zz-swarm`, `zz-hxm`, `zz-verify`) with `#![forbid(unsafe_code)]` enforced everywhere except isolated, formally audited SIMD/GPU FFI leaf crates (`zz-gpu-cuda`, `zz-gpu-metal`, `zz-jit`). Every crate maintains its own property-based differential oracle tests.
+4. **Risk: Complexity Collapse (Losing Kortral’s Clean, Inspectable Rust Craftsmanship).**
+   * *Mitigation:* Organize Kortral-Next as a clean Cargo workspace of decoupled, independently testable crates (`kortral-ir`, `kortral-cbls`, `kortral-pdlp`, `kortral-mip`, `kortral-lcg`, `kortral-routing`, `kortral-nlp`, `kortral-swarm`, `kortral-hxm`, `kortral-verify`) with `#![forbid(unsafe_code)]` enforced everywhere except isolated, formally audited SIMD/GPU FFI leaf crates (`kortral-gpu-cuda`, `kortral-gpu-metal`, `kortral-jit`). Every crate maintains its own property-based differential oracle tests.
 
 ---
 

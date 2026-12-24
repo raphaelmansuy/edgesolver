@@ -33,7 +33,7 @@ These commands replace the corresponding outputs in a scratch checkout. Build th
 
 ```sh
 cargo build --release --locked
-rustc --edition 2024 -O "$d/lp.rs" --extern edgesolver=target/release/libedgesolver.rlib -L dependency=target/release/deps -o tmp/86/lp
+rustc --edition 2024 -O "$d/lp.rs" --extern kortral=target/release/libkortral.rlib -L dependency=target/release/deps -o tmp/86/lp
 "$py" "$d/indicators.py" >"$d/indicators.csv"
 "$py" "$d/bench.py" --run >"$d/runs.csv"
 "$py" "$d/bench.py" --pack >"$d/results.txt"
@@ -47,6 +47,6 @@ do
 done
 ```
 
-The [MILP runner](../audit67/run.py) uses four requested peer threads, seed zero, and the Edge CLI default. Native time limits are soft. Edge seconds include CLI launch, input and output. Peer seconds measure the native solve. The separate wall field includes validation and harness work. The 110% wall analysis censors late returns after measurement. No process was killed at that threshold. The result file lists wins, ties, losses, Edge-only, peer-only and neither, in that order. The shared relative and absolute comparison tolerance is 1e-6. HiGHS gap stops above that threshold are retained in raw results and separated from tighter closes in the summary.
+The [MILP runner](../audit67/run.py) uses four requested peer threads, seed zero, and the Kortral CLI default. Native time limits are soft. Kortral seconds include CLI launch, input and output. Peer seconds measure the native solve. The separate wall field includes validation and harness work. The 110% wall analysis censors late returns after measurement. No process was killed at that threshold. The result file lists wins, ties, losses, Kortral-only, peer-only and neither, in that order. The shared relative and absolute comparison tolerance is 1e-6. HiGHS gap stops above that threshold are retained in raw results and separated from tighter closes in the summary.
 
-LP timers begin after parsing and end before solution formatting. The Edge Rust adapter invokes the same solve dispatch and node cap as the CLI. Each repetition starts a fresh Edge process outside the timer and a fresh HiGHS model in a persistent interpreter. HiGHS may reuse a thread pool. The test is not a factorization microbenchmark. For scheduling, both sides request eight workers and one second. CP-SAT elapsed time includes model setup and order extraction. Edge elapsed includes the command invocation. Both orders are scored at their earliest feasible completion.
+LP timers begin after parsing and end before solution formatting. The Kortral Rust adapter invokes the same solve dispatch and node cap as the CLI. Each repetition starts a fresh Kortral process outside the timer and a fresh HiGHS model in a persistent interpreter. HiGHS may reuse a thread pool. The test is not a factorization microbenchmark. For scheduling, both sides request eight workers and one second. CP-SAT elapsed time includes model setup and order extraction. Kortral elapsed includes the command invocation. Both orders are scored at their earliest feasible completion.

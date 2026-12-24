@@ -2,7 +2,7 @@
 
 [Previous report](77-terminal-cuts-and-patterns.md) · [Reproduction and raw data](relax78/README.md) · [Truss proof](relax78/truss.py) · [Facility proof](relax78/median.py)
 
-**EdgeSolver closed both targeted gaps. On eight fresh models it found one incumbent and proved no optima.** The evidence supports two specific structural methods. General MILP performance remains the limiting factor.
+**Kortral closed both targeted gaps. On eight fresh models it found one incumbent and proved no optima.** The evidence supports two specific structural methods. General MILP performance remains the limiting factor.
 
 ## What to change and how to decide
 
@@ -80,9 +80,9 @@ HiGHS found two points in three short truss runs. All other cells had three. Can
 | HiGHS | 18 | 0 | 27 | 5 | 1 |
 | SCIP | 14 | 0 | 23 | 2 | 0 |
 
-On nu25-pr12 HiGHS reported native Optimal at 53905 / 53900. This counts as a point at the reference and a tolerance stop in the matched-optimum comparison. We gave each solver its own two-second allowance before loading and checking overhead. Full calls include harness work and archiving, excluding later proof replay. These counts expose deadline risk. Strict service performance requires reserving overhead prospectively. The two-worker runs used a shared machine, separate batches, four requested peer threads and the default EdgeSolver CLI. There was no CPU pinning or GPU trial.
+On nu25-pr12 HiGHS reported native Optimal at 53905 / 53900. This counts as a point at the reference and a tolerance stop in the matched-optimum comparison. We gave each solver its own two-second allowance before loading and checking overhead. Full calls include harness work and archiving, excluding later proof replay. These counts expose deadline risk. Strict service performance requires reserving overhead prospectively. The two-worker runs used a shared machine, separate batches, four requested peer threads and the default Kortral CLI. There was no CPU pinning or GPU trial.
 
-The 24 earlier models have guided development. The **eight fresh models** are a better warning about transfer. All four builds found a point only on cost266-UUE. EdgeSolver's 30,499,561 was the best returned cost and still about 21% above reference. Across the eight, EdgeSolver had three comparable dual losses to HiGHS and one to SCIP. Missing bounds and joint failures are recorded separately in the [replay](relax78/summary.txt).
+The 24 earlier models have guided development. The **eight fresh models** are a better warning about transfer. All four builds found a point only on cost266-UUE. Kortral's 30,499,561 was the best returned cost and still about 21% above reference. Across the eight, Kortral had three comparable dual losses to HiGHS and one to SCIP. Missing bounds and joint failures are recorded separately in the [replay](relax78/summary.txt).
 
 Compared with the parent, the full panel had one comparable primal win, three losses and seven joint misses. Dual counts were two wins, 26 ties and four losses. The mean clipped relative dual distance fell from 0.3190 to 0.2862. Primal distance worsened from 0.3524 to 0.3555. Four alternating pairs per loss removed five median losses. Two remain under the clock.
 

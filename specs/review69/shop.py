@@ -71,7 +71,7 @@ def solve(label, raw):
         if label == "edge":
             p = subprocess.run(
                 [
-                    "target/release/edgesolver",
+                    "target/release/kortral",
                     "tmp/vendor/jobshop.hxm",
                     f"inFileName={data}",
                     f"outFileName={out}",

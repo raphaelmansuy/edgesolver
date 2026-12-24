@@ -2,7 +2,7 @@
 
 [Analysis](../82-reversible-repair.md) · [Primary comparison](summary.txt) · [Ablation](paired.txt) · [Serial repeats](retests.txt) · [Strict deadlines](strict.txt) · [Independent checks](proofs.txt) · [Column benchmark](sweep.csv)
 
-Use the repository root and the [experiment 81 setup](../transfer81/README.md), including all previous inputs. Measurements used an Apple M4 Max, macOS arm64, Rust 1.95, Python 3.12, highspy 1.16.1, PySCIPOpt 6.3.0 with SCIP 10.0.2 and NumPy 2.5.5. Keep assertions enabled. Solvers used for comparison and verification are external to EdgeSolver.
+Use the repository root and the [experiment 81 setup](../transfer81/README.md), including all previous inputs. Measurements used an Apple M4 Max, macOS arm64, Rust 1.95, Python 3.12, highspy 1.16.1, PySCIPOpt 6.3.0 with SCIP 10.0.2 and NumPy 2.5.5. Keep assertions enabled. Solvers used for comparison and verification are external to Kortral.
 
 ## Sample selection
 
@@ -44,7 +44,7 @@ done
 
 [Main replay](verify82.py) checks call order, hashes, permutation signatures, reported optima and every saved solution using [independent original-space checks](../assessment71/replay.py). The recorded parent subprocess timeout counts as a miss. HiGHS gap-limit stops with a remaining gap are marked separately. Bounds checked against known primal values are consistency checks. [Exact replay](proof82.py) additionally checks rounded integer vectors using Python integer row sums and exact objective arithmetic on three models. It fixes all discrete choices to exact integers and reoptimizes continuous recourse on five others. Small numeric differences across versions are possible. The proof for decomp2 uses its original box lower bound.
 
-The summary compares only seed zero in the original layout. The six fields give wins, ties, losses, Edge only, peer only and neither. Relative and absolute comparison tolerances are 1e−6. Mean clipped error averages min(1, |value − reference| / max(1, |reference|)), charging one for missing values.
+The summary compares only seed zero in the original layout. The six fields give wins, ties, losses, Kortral only, peer only and neither. Relative and absolute comparison tolerances are 1e−6. Mean clipped error averages min(1, |value − reference| / max(1, |reference|)), charging one for missing values.
 
 ## Rebuild and measure
 
@@ -58,10 +58,10 @@ do
   cargo build --release --locked --manifest-path "tmp/82/$rev/Cargo.toml" --target-dir "tmp/82/$rev/target"
 done
 cargo build --release --locked
-base=tmp/82/d6d7f01/target/release/edgesolver
-trail=tmp/82/90f8d93/target/release/edgesolver
-face=tmp/82/43c1602/target/release/edgesolver
-edge=target/release/edgesolver
+base=tmp/82/d6d7f01/target/release/kortral
+trail=tmp/82/90f8d93/target/release/kortral
+face=tmp/82/43c1602/target/release/kortral
+edge=target/release/kortral
 "$py" "$d/run82.py" "$base" base highs scip >"$d/peers.csv"
 "$py" "$d/run82.py" "$edge" edge >"$d/edge.csv"
 "$py" "$d/verify82.py" --pack

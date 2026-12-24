@@ -21,7 +21,7 @@ d=specs/transfer72
 
 [trial.py](trial.py) regenerates two single-axis permutations and 20 joint permutations per model. The latter use layout names joint72-0 through joint72-19 as deterministic salts. The [shared generator](../assessment71/order.py) shuffles constraint declarations and intact column blocks within marker runs. The [replay](verify.py) verifies the file hashes and mathematically identical named matrices, senses, offsets, domains, costs and sides. Each layout has one call per solver. The verifier checks the sparse assignments on the original files with SCIP and separate NumPy arithmetic on the HiGHS matrix. It checks all reported finite bounds against the best available witness and reference. This is a contradiction screen. The final two commands independently establish lower bounds for the two structured instances and five other models, including trento1.
 
-The four complete solver labels are base (v17), edge (candidate), highs and scip. Pair scores mean candidate wins / ties / losses / candidate only / peer only / neither. [Full scoring definitions](../assessment71/README.md) include tolerances and treatment of missing results. A cutoff or other peer solution is never sent to a solver. The timing budget covers the EdgeSolver CLI and each peer's optimization call after reading. Two processes run at a time, with solver groups in separate batches. Thread use, startup and background load are unmatched. Some development runs overlapped builds and tests. Each number is a single observation.
+The four complete solver labels are base (v17), edge (candidate), highs and scip. Pair scores mean candidate wins / ties / losses / candidate only / peer only / neither. [Full scoring definitions](../assessment71/README.md) include tolerances and treatment of missing results. A cutoff or other peer solution is never sent to a solver. The timing budget covers the Kortral CLI and each peer's optimization call after reading. Two processes run at a time, with solver groups in separate batches. Thread use, startup and background load are unmatched. Some development runs overlapped builds and tests. Each number is a single observation.
 
 ## Repeat the solves
 
@@ -35,7 +35,7 @@ cargo build --locked --release
 mkdir -p tmp/72 tmp/audit67
 for solver in base highs scip edge
 do
-  binary=target/release/edgesolver
+  binary=target/release/kortral
   if [ "$solver" = base ]; then binary=tmp/70/v17; fi
   "$py" "$d/trial.py" "$solver" > "tmp/72/$solver.csv"
   "$py" "$d/panel.py" "$solver" "$binary" 2,10 > "tmp/72/panel-$solver.csv"

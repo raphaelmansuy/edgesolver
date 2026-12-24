@@ -37,7 +37,7 @@ def compile_probe():
             "-O",
             rust,
             "--extern",
-            "edgesolver=target/release/libedgesolver.rlib",
+            "kortral=target/release/libkortral.rlib",
             "-L",
             "dependency=target/release/deps",
             "-o",

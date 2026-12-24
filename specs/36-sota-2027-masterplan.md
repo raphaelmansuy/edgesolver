@@ -11,7 +11,7 @@ As of **December 2026**, the optimization market is fractured across seven incom
 - **Global Nonconvex MINLP:** BARON 24, Gurobi 12/13 Global, SCIP 10.
 - **Vehicle Routing:** HGS-CVRP (`0.11%` CVRPLIB X), AILS-II (`0.08%–0.19%` XL), PyVRP 0.14 (`0.31%` CVRP / `0.65%` VRPTW / `0.45%` PDPTW), Hexaly 16.0 (`0.5–0.7%` X, 9 new XTW World BKS Dec 2026, `2.7%` on 30k-stop AGS), VRPSolver (exact BPC).
 
-**ZZ Solver's unfair structural advantage** is that it is ONE `#![forbid(unsafe_code)]`, zero-dependency safe Rust core (~51k LOC) that ALREADY beats 4-thread HiGHS on 3/12 blind MIPLIB 2017 instances and 5.6×–7.3× on structured MILPs, sweeps 4-thread CP-SAT 8–0 on classic JSPLIB, beats PyVRP 0.14 (`+0.20%` vs `+0.42%`) on real CVRPLIB X-instances while proving `A-n32-k5` and `A-n37-k5` to exact `0.00%` optimality, solves 100,000-var AC-OPF in `7.36 s`, and already beats Hexaly 16.0 by `~2.0%` on 1,000,000-operation `LTA81–90` JSSP (`specs/20-exchanges.md`).
+**Kortral's unfair structural advantage** is that it is ONE `#![forbid(unsafe_code)]`, zero-dependency safe Rust core (~51k LOC) that ALREADY beats 4-thread HiGHS on 3/12 blind MIPLIB 2017 instances and 5.6×–7.3× on structured MILPs, sweeps 4-thread CP-SAT 8–0 on classic JSPLIB, beats PyVRP 0.14 (`+0.20%` vs `+0.42%`) on real CVRPLIB X-instances while proving `A-n32-k5` and `A-n37-k5` to exact `0.00%` optimality, solves 100,000-var AC-OPF in `7.36 s`, and already beats Hexaly 16.0 by `~2.0%` on 1,000,000-operation `LTA81–90` JSSP (`specs/20-exchanges.md`).
 
 To move from **strong challenger / specialist leader** to **indisputable market SOTA across every single benchmark above**, we must execute **seven First-Principles breakthroughs** — each attacking a fundamental mathematical, algorithmic, or hardware law rather than tuning heuristics.
 
@@ -57,8 +57,8 @@ To move from **strong challenger / specialist leader** to **indisputable market 
   1. **Upgrade `accelerators/metal/src/rpdhg.metal` to Fused HPR-LP + `f64`/`f32`-Mixed-Precision Iterative Refinement:**
      - Run fused 40-step command-buffer batches of **Halpern Peaceman–Rachford** in `f32` (4× memory bandwidth on Apple Silicon Metal & NVIDIA Tensor/FP32 units!) with **exact `f64` residual computation & iterative refinement** to reach `1e-8` barrier-class accuracy!
      - Add **Farkas Infimal-Displacement Infeasibility Certificate** ($v_k = z_k - z_{k-1}$) directly on GPU so infeasible/unbounded LPs certify immediately without stalling.
-  2. **Seamless `Accelerator` Trait inside `zz-solver` (`src/search/gpu.rs`):**
-     - Auto-detect Apple Silicon Metal (`libzz_metal` / dynamic bridge) AND add a portable **WGPU / CUDA backend** (`accelerators/gpu/`) for Linux NVIDIA H100/B200 servers.
+  2. **Seamless `Accelerator` Trait inside `kortral` (`src/search/gpu.rs`):**
+     - Auto-detect Apple Silicon Metal (`libkortral_metal` / dynamic bridge) AND add a portable **WGPU / CUDA backend** (`accelerators/gpu/`) for Linux NVIDIA H100/B200 servers.
      - **Automatic Hybrid Dispatch Policy:**
        - `m <= 6,000`: CPU Forrest–Tomlin Dual/Primal Simplex.
        - `6,000 < m <= 80,000` (sparse banded/AMD): CPU Supernodal $LDL^T$ Mehrotra IPM + Crossover.
@@ -73,7 +73,7 @@ To move from **strong challenger / specialist leader** to **indisputable market 
 ### 3.1 Honesty Baseline & Why We Can Push Far Past Hexaly 16.0
 On the 10 public **1,000 × 1,000 (1,000,000-operation)** Da Col–Teppan JSSP benchmarks (`tai_j1000_m1000_1..10`, i.e., `LTA81–LTA90`):
 - **Hexaly 16.0 (10 minutes):** `875,021 – 878,270` (CP Optimizer takes 6 hours for `955k–964k`; OR-Tools, Gurobi, CPLEX fail to find any feasible schedule).
-- **ZZ Solver today (`specs/20-exchanges.md`, 10 seconds):** `856,913 – 859,601` (already **2.0% shorter than Hexaly 16.0 in 1/60th the time** via `wave.rs` dependency-aware adjacent swaps!).
+- **Kortral today (`specs/20-exchanges.md`, 10 seconds):** `856,913 – 859,601` (already **2.0% shorter than Hexaly 16.0 in 1/60th the time** via `wave.rs` dependency-aware adjacent swaps!).
 - **Why both Hexaly 16 AND our current `wave.rs` still leave 3%–6% makespan on the table (and why Hexaly 16 still wins on 100k–1M-op *Flexible* & *Setup-Time* factories):**
   1. `wave.rs` only tests **distance-1 adjacent swaps `(x, y)`**; an urgent operation buried 5 positions behind non-critical tasks cannot leap forward in a single pass and gets trapped in adjacent-swap local minima.
   2. There is no **macroscopic corridor reorganization** (re-optimizing an entire congested time slice `[t_0, t_0 + W]` across all 1,000 machines simultaneously).

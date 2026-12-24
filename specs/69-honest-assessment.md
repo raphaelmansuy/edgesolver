@@ -1,10 +1,10 @@
-# How far is EdgeSolver from world leadership?
+# How far is Kortral from world leadership?
 
 **21 December 2026 · Apple M4 Max · local release from [iteration 68](68-measured-plan.md) · [reproduction guide](review69/README.md)**
 
 **Investment decision.** Fund a supervised pilot for short-deadline fixed-route job shops. Keep general MILP in comparative trials with an independent fallback. Block unattended acceptance of arbitrary LP text. A reproducible case returns an infeasible answer marked optimal, with a certificate that passes an external checker for the changed model. That takes priority over every speed improvement.
 
-**Scientific judgment.** EdgeSolver has a plausible route to leadership in a specific scheduling workload. General MILP trails both open-source peers on the new sample. There is insufficient evidence to rank most other engines internationally. A single overall score would hide the most important finding. A user can obtain an excellent schedule from one part of the product and a wrong definitive answer from another.
+**Scientific judgment.** Kortral has a plausible route to leadership in a specific scheduling workload. General MILP trails both open-source peers on the new sample. There is insufficient evidence to rank most other engines internationally. A single overall score would hide the most important finding. A user can obtain an excellent schedule from one part of the product and a wrong definitive answer from another.
 
 ## 1. The first requirement is solving the submitted problem
 
@@ -12,7 +12,7 @@ For minimization, a verified feasible point gives U and a valid lower bound give
 
 I reran the four [earlier MPS probes](measure68/probes.csv). The fixes still hold. I then isolated three separate LP text patterns using one variable. The intended maximum is 2 in every case. X = 2 is allowed and X > 2 violates a row or variable bound. HiGHS and SCIP read all five as intended.
 
-| [Input](review69/probes) | EdgeSolver result | What changed |
+| [Input](review69/probes) | Kortral result | What changed |
 |---|---:|---|
 | [Control](review69/probes/control.lp) | Optimal 2 | Ordinary line breaks |
 | [First row](review69/probes/row.lp) | Optimal 7 | The cap follows Subject To on the same line |
@@ -36,25 +36,25 @@ I selected [12 further models](review69/panel.csv) before solving from the [240-
 
 | Horizon and solver | Feasible / 12 | Within 1% of reference | Reported optimal | Finite bound | Bound within 1% | Capped primal / dual distance |
 |---|---:|---:|---:|---:|---:|---:|
-| 2 s EdgeSolver | 5 | 1 | 0 | 12 | 2 | 0.747 / 0.579 |
+| 2 s Kortral | 5 | 1 | 0 | 12 | 2 | 0.747 / 0.579 |
 | 2 s HiGHS | 7 | 1 | 1 | 10 | 2 | 0.639 / 0.460 |
 | 2 s SCIP | 6 | 1 | 0 | 10 | 2 | 0.761 / 0.521 |
-| 10 s EdgeSolver | 5 | 1 | 0 | 12 | 2 | 0.747 / 0.438 |
+| 10 s Kortral | 5 | 1 | 0 | 12 | 2 | 0.747 / 0.438 |
 | 10 s HiGHS | 9 | 3 | 1 | 11 | 3 | 0.460 / 0.298 |
 | 10 s SCIP | 8 | 2 | 2 | 12 | 3 | 0.543 / 0.321 |
 
 Distance is the mean of min(1, |value − reference| / max(1, |reference|)), with one for absence. Lower is better. It penalizes missing values but truncates very poor ones. It is an endpoint diagnostic and sensitive to objective offsets. Raw [objectives and bounds](review69/results.csv) remain primary. Optimal is a solver status under each solver's tolerances. HiGHS reports optimal on nu25-pr12 at 53,905 with a lower bound of 53,900. Matching an objective and proving exact equality are different achievements.
 
-| Ten-second comparison | Edge better | Tie | Peer better | Edge only | Peer only | Neither |
+| Ten-second comparison | Kortral better | Tie | Peer better | Kortral only | Peer only | Neither |
 |---|---:|---:|---:|---:|---:|---:|
 | Primal vs HiGHS | 0 | 1 | 3 | 1 | 5 | 2 |
 | Primal vs SCIP | 1 | 1 | 2 | 1 | 4 | 3 |
 | Dual vs HiGHS | 1 | 1 | 9 | 1 | 0 | 0 |
 | Dual vs SCIP | 1 | 0 | 11 | 0 | 0 | 0 |
 
-The positive result is bound availability. EdgeSolver reported a finite lower bound every time. The negative result is the quality of those bounds and the lack of usable plans. EdgeSolver found feasible points on the same five models at both horizons. Four objectives were unchanged. The fifth improved from 44,556 to 44,554 against a reference of 17,566. These were separate runs, so the data cannot reveal the search trajectory between deadlines.
+The positive result is bound availability. Kortral reported a finite lower bound every time. The negative result is the quality of those bounds and the lack of usable plans. Kortral found feasible points on the same five models at both horizons. Four objectives were unchanged. The fifth improved from 44,556 to 44,554 against a reference of 17,566. These were separate runs, so the data cannot reveal the search trajectory between deadlines.
 
-**Protocol and confidence.** Seed zero, HiGHS 1.16.1 and SCIP 10.0.2, nominal two and ten seconds, three concurrent processes with rotating solver order. The peer thread limits were four. EdgeSolver's [parallel tree](../src/search/mip.rs#L4477) caps workers at four. Actual core use, concurrent pressure and stopping rules differ. EdgeSolver elapsed includes CLI startup, parsing and output. Peer elapsed measures the solve in process. No reference or warm start was supplied. A [serial two-second repeat](review69/serial.csv) reproduced the feasibility counts and pairwise counts. This reduces one concern about contention. It leaves single-seed, machine, interface and ten-second sensitivity open.
+**Protocol and confidence.** Seed zero, HiGHS 1.16.1 and SCIP 10.0.2, nominal two and ten seconds, three concurrent processes with rotating solver order. The peer thread limits were four. Kortral's [parallel tree](../src/search/mip.rs#L4477) caps workers at four. Actual core use, concurrent pressure and stopping rules differ. Kortral elapsed includes CLI startup, parsing and output. Peer elapsed measures the solve in process. No reference or warm start was supplied. A [serial two-second repeat](review69/serial.csv) reproduced the feasibility counts and pairwise counts. This reduces one concern about contention. It leaves single-seed, machine, interface and ten-second sensitivity open.
 
 Across 108 calls, all 58 returned solutions passed an original-matrix NumPy check with the HiGHS reader and [replay](review69/replay.py) with SCIP, including objective reconstruction. The absolute row, domain and integrality screen was 10⁻⁶. Objective tolerances were 10⁻⁶ absolute and 10⁻⁸ relative. Finite bounds did not contradict the references or accepted points at comparison tolerance. This is weaker than checking a dual or tree certificate. The experiments are locally reproducible and have no independent third-party replication.
 
@@ -62,7 +62,7 @@ Across 108 calls, all 58 returned solutions passed an original-matrix NumPy chec
 
 For each original minimization model I relaxed only integrality and solved the continuous LP in a separate one-thread HiGHS run. All twelve [relaxations](review69/relax.csv) received numerical optimal status with recomputed primal violations below 10⁻⁶. Let R be this LP objective and z the reference. Then z − L = (z − R) + (R − L). The first term measures the weakness of the original formulation. A positive second term measures how far the reported bound falls short of even that continuous comparison. A negative second term indicates progress beyond it. This is a useful diagnostic, with numerical LP values in place of formal optima.
 
-| Model | Reference | Plain LP R | Edge L at 10 s | Edge feasible objective | Main signal |
+| Model | Reference | Plain LP R | Kortral L at 10 s | Kortral feasible objective | Main signal |
 |---|---:|---:|---:|---:|---|
 | cvs16r128-89 | −97 | −128 | −128 | −72 | Plain LP plateau |
 | nu25-pr12 | 53,905 | 52,757.5 | 53,590 | 53,905 | Right answer, proof remains |
@@ -90,16 +90,16 @@ In this problem, an order on each machine plus job precedences determines a dire
 
 I generated four shapes from 10×10 through 30×15, using the same base job-machine times across three variants per shape. Random routes were uniform permutations. Similar routes swapped one pair per job from a common order. Bottleneck cases reused the random routes and multiplied machine one's times by six. Seed zero, one worker, one nominal second, serial alternating order. OR-Tools CP-SAT 9.15.6755 used intervals and no-overlap. I [reconstructed](../scripts/shop-check.py) all 24 schedules from [machine orders](review69/orders.json) and compared earliest makespans. This removes avoidable idle time for either solver. Two CP-SAT schedules shortened by one and two units.
 
-| [New jobs](review69/shop.csv) | Edge wins / ties / losses | Mean per-instance reduction vs CP-SAT |
+| [New jobs](review69/shop.csv) | Kortral wins / ties / losses | Mean per-instance reduction vs CP-SAT |
 |---|---:|---:|
 | Random | 3 / 1 / 0 | 7.34% |
 | Similar routes | 4 / 0 / 0 | 11.70% |
 | Dominant bottleneck | 0 / 4 / 0 | 0% |
 | All | 7 / 5 / 0 | 6.35% |
 
-Both engines reported optimality on the same five ties. All reported lower bounds were consistent with both reconstructed schedules. Median elapsed was 0.381 s for the EdgeSolver CLI and 1.001 s for CP-SAT setup plus solve. The sample has four underlying generated job sets. The mean depends on the chosen mix. The bottleneck ties are informative. A dominant machine can leave little room for search quality to matter.
+Both engines reported optimality on the same five ties. All reported lower bounds were consistent with both reconstructed schedules. Median elapsed was 0.381 s for the Kortral CLI and 1.001 s for CP-SAT setup plus solve. The sample has four underlying generated job sets. The mean depends on the chosen mix. The bottleneck ties are informative. A dominant machine can leave little room for search quality to matter.
 
-The earlier [242-case campaign](roadmap/shop.csv) scored 216/26/0 against one-worker CP-SAT. The [million-operation comparison](assessment/large.csv) is encouraging but used published targets on different hardware. The new evidence supports a short-horizon advantage against this CP-SAT model. It does not establish general CP leadership or long-horizon proof speed. The [2026 MiniZinc results](https://www.minizinc.org/challenge/2026/results/) cover multiple categories of constraint programming. A [332-instance job-shop study](https://www.mdpi.com/2227-7390/14/12/2179) reports 191 optima for OptalCP and 144 for OR-Tools, with Hexaly strong at industrial scale. Those results motivate the next opponents and give no direct ranking for EdgeSolver.
+The earlier [242-case campaign](roadmap/shop.csv) scored 216/26/0 against one-worker CP-SAT. The [million-operation comparison](assessment/large.csv) is encouraging but used published targets on different hardware. The new evidence supports a short-horizon advantage against this CP-SAT model. It does not establish general CP leadership or long-horizon proof speed. The [2026 MiniZinc results](https://www.minizinc.org/challenge/2026/results/) cover multiple categories of constraint programming. A [332-instance job-shop study](https://www.mdpi.com/2227-7390/14/12/2179) reports 191 optima for OptalCP and 144 for OR-Tools, with Hexaly strong at industrial scale. Those results motivate the next opponents and give no direct ranking for Kortral.
 
 **First public claim to attempt.** Best verified schedule quality by one second on a declared fixed-route workload and resource budget. Include a second, independently modeled CP-SAT entry, OptalCP, IBM CP Optimizer and Hexaly. Compare one and multiple workers separately, then rerun at 10, 60 and 600 seconds. Include time to first plan, gap to best known, proof count, peak memory and failures. Test calendars, optional machines and sequence-dependent setups as separate workloads before extending the claim.
 
@@ -133,4 +133,4 @@ An arbitrary black-box objective can agree with every evaluation so far and stil
 
 Allocate the next cycle roughly 35% to model integrity and verification, 35% to general LP/MILP, 20% to the external scheduling trial and 10% to routing reliability. This allocation reflects my judgment about risk and expected value. Keep other engines under correctness maintenance until a customer workload or external benchmark justifies more work. Retire these 12 models and generated shops from blind evaluation now that they have informed the plan.
 
-**Bottom line.** A customer asking for a good fixed-route schedule in a second has a reason to test EdgeSolver today. A customer importing arbitrary LP text has a reason to wait. The most valuable engineering milestone is a solver whose source interpretation, returned decisions and certificates agree, followed by a reproducible win on one demanding workload.
+**Bottom line.** A customer asking for a good fixed-route schedule in a second has a reason to test Kortral today. A customer importing arbitrary LP text has a reason to wait. The most valuable engineering milestone is a solver whose source interpretation, returned decisions and certificates agree, followed by a reproducible win on one demanding workload.

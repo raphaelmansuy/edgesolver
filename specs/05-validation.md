@@ -29,7 +29,7 @@ scripts/bench.sh
 
 Omit --fetch when using cached archives. Use --archives DIRECTORY for a separate cache of the named ZIP files. The fetch URL is https://www.hexaly.com/examples/last/ followed by the stem and .zip. [Manifest](vendor-manifest.json) entries cover the individual source and instance members. Refuse changed contents before execution. Review differences and revalidate results before updating pins. The [public catalog](https://www.hexaly.com/templates) provides example descriptions. The output directory must be new. Omitting --solutions uses temporary files. Quality checking requires each case to meet or improve its recorded objective in its original sense, allowing small floating discrepancies. The larger cases may need longer budgets on slower systems.
 
-The timing script always runs the six same-binary ablations. To add the three historical pairs, supply `--baseline /path/to/0.1/zz-solver` pointing to a separate release build. It is available locally at `tmp/v01/zz-solver` in the development workspace. A fresh package excludes that machine-specific binary. The [timing report](08-evidence.md) describes the design. Compare the multiseed output tmp/results.csv with [the 0.2 snapshot](results-v02.csv).
+The timing script always runs the six same-binary ablations. To add the three historical pairs, supply `--baseline /path/to/0.1/kortral` pointing to a separate release build. It is available locally at `tmp/v01/kortral` in the development workspace. A fresh package excludes that machine-specific binary. The [timing report](08-evidence.md) describes the design. Compare the multiseed output tmp/results.csv with [the 0.2 snapshot](results-v02.csv).
 
 | Additional regression | Failure being caught |
 |---|---|

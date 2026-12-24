@@ -1,5 +1,5 @@
 // Measure the default MILP dispatch after input parsing, before solution formatting.
-use edgesolver::{mip, mps};
+use kortral::{mip, mps};
 use std::{
     env, fs,
     time::{Duration, Instant},

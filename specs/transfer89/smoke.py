@@ -6,7 +6,7 @@ from bench89 import WATCH, HERE, bench, source
 
 
 def smoke():
-    binary = Path("target/release/edgesolver")
+    binary = Path("target/release/kortral")
     print("release", bench.digest(binary))
     rows = list(csv.DictReader((HERE / "runs.csv").open()))
     for n, v in WATCH.items():

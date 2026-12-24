@@ -4,9 +4,9 @@ set -eu
 dir=tmp/general
 for stage in base final
 do
-    lib=target/release/libedgesolver.rlib
+    lib=target/release/libkortral.rlib
     if [ "$stage" = base ]; then lib="$dir/libpre.rlib"; fi
-    rustc --edition 2024 -O specs/roadmap/sparse.rs -L dependency=target/release/deps --extern "edgesolver=$lib" -o "$dir/sparse-$stage"
+    rustc --edition 2024 -O specs/roadmap/sparse.rs -L dependency=target/release/deps --extern "kortral=$lib" -o "$dir/sparse-$stage"
 done
 echo 'solver,pair,n,repeat,seconds,iterations,objective,lower_bound,violation'
 for pair in 0 1 2 3 4 5

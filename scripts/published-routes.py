@@ -1,4 +1,4 @@
-"""Extract published checkpoints and run the distance-only ZZ model, seed 1."""
+"""Extract published checkpoints and run the distance-only Kortral model, seed 1."""
 
 import csv
 from pathlib import Path

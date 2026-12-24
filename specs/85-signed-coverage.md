@@ -1,6 +1,6 @@
 # Experiment 85 · What generalizes when a MILP is much smaller than it looks?
 
-**EdgeSolver proved three additional optima. They account for the entire increase in solved count.** All three encode a binary coverage problem. The mechanism transfers across sizes, coefficient multiplicities, aliases and permutations in that class. The evidence for broader progress is in input processing. Across 87 MILPs the median parser speedup was 1.67×. On the other 84 models the number solved was unchanged and incumbent coverage fell by one in the primary comparison.
+**Kortral proved three additional optima. They account for the entire increase in solved count.** All three encode a binary coverage problem. The mechanism transfers across sizes, coefficient multiplicities, aliases and permutations in that class. The evidence for broader progress is in input processing. Across 87 MILPs the median parser speedup was 1.67×. On the other 84 models the number solved was unchanged and incumbent coverage fell by one in the primary comparison.
 
 [Starting report](84-priced-columns.md) · [Reproduction and artifacts](transfer85/README.md) · [Final scores](transfer85/proved.txt) · [Exclude the three gains](transfer85/effects.txt) · [Independent proof](transfer85/proof.txt)
 
@@ -13,24 +13,24 @@ The initial five were fresh for the first stage. They became development cases w
 | Nominal two-second comparison | Feasible assignments | Reported optimal | Finite bounds | Calls above 2.2 s |
 |---|---:|---:|---:|---:|
 | Parent f013cf9 on 87 | 61 | 16 | 86 | 33 |
-| Final Edge on 87 | 63 | 19 | 86 | 28 |
+| Final Kortral on 87 | 63 | 19 | 86 | 28 |
 | Parent on the other 84 | 61 | 16 | 83 | 31 |
-| Final Edge on the other 84 | 60 | 16 | 83 | 28 |
+| Final Kortral on the other 84 | 60 | 16 | 83 | 28 |
 
 For each side of the gap separately, score the absolute distance from the catalog objective divided by max(1, absolute reference), capped at one, with missing results scored one. Mean primal and dual errors improved from 0.5271 and 0.3874 to 0.4930 and 0.3736. Excluding the three gains, they moved from 0.5102 and 0.3856 to 0.5106 and 0.3869. An average alone hides the concentration of the gains. The [serial AB/BA reruns](transfer85/losses.txt) did not reproduce the losses on nursesched-sprint02, graphdraw-domain or toll-like. Keep the original losses in the accounting. Two retests cannot establish absence of regressions.
 
 | Common cohort | Build | Feasible | Reported optimal | Finite bounds |
 |---|---|---:|---:|---:|
-| 23 large models, 2 s | Edge | 11 | 4 | 22 |
+| 23 large models, 2 s | Kortral | 11 | 4 | 22 |
 | | HiGHS 1.16.1 | 3 | 0 | 3 |
 | | SCIP 10.0.2 | 4 | 0 | 4 |
-| 11 selected models, 10 s | Edge | 6 | 4 | 11 |
+| 11 selected models, 10 s | Kortral | 6 | 4 | 11 |
 | | HiGHS | 5 | 1 | 6 |
 | | SCIP | 4 | 1 | 7 |
 
 [Long results](transfer85/long.txt) · [Raw peer calls](transfer85/peers.csv) · [Final short calls](transfer85/proved.csv) · [Final long calls](transfer85/long.csv)
 
-The comparison describes these runs. Edge CLI time includes input and output. Peer native times start after input loading. Peers had four threads, while Edge can use eight for sparse products. Paired Edge builds shared the host and some calls overlapped compilation, checks or other runs. Peer results were reused across ablations. The two-second setting was soft and 19 of the 23 large Edge calls exceeded 2.2 seconds. Finite bounds include weak box bounds. These data support neither an equal-resource speed ranking nor a general SOTA claim.
+The comparison describes these runs. Kortral CLI time includes input and output. Peer native times start after input loading. Peers had four threads, while Kortral can use eight for sparse products. Paired Kortral builds shared the host and some calls overlapped compilation, checks or other runs. Peer results were reused across ablations. The two-second setting was soft and 19 of the 23 large Kortral calls exceeded 2.2 seconds. Finite bounds include weak box bounds. These data support neither an equal-resource speed ranking nor a general SOTA claim.
 
 ## Derivation from first principles
 
@@ -44,7 +44,7 @@ This separates three operations that otherwise get conflated.
 2. **Prove.** Independently read the necessary implications. At a search node, let L be outputs whose masks have not been hit by a selected choice and R the union of all still available masks. A lower bound is the sum of negative costs in L plus positive costs in L outside R. The first sum grants every possible reward. The second charges only penalties that no remaining move can remove. Discarding other constraints enlarges the attainable set, which preserves the direction of this bound. A move unable to remove any remaining penalty can only lose rewards, so its inclusion branch is dominated in this relaxation. Prune when the bound reaches the checked incumbent. Only a complete exclusion of all cheaper patterns exports a finite proof bound.
 3. **Verify by another route.** The [Python verifier](transfer85/proof.py) loads the original MPS with HiGHS and makes no optimization calls. It checks integer activities and objectives on the six layout witnesses and three additional witnesses per model. It enumerates **sets of retained rewards**, merging all paths to the same set. For each set it gives away every penalty removable without losing a retained reward. This upper-bounds achievable net benefit for exactly that set. Exhaustion proves the claimed minimum. This differs from the Rust include/exclude tree and its suffix bound.
 
-| Model | Priced outputs | Choices in independent proof | Objective | Edge nodes | Independent reward sets | CLI seconds |
+| Model | Priced outputs | Choices in independent proof | Objective | Kortral nodes | Independent reward sets | CLI seconds |
 |---|---:|---:|---:|---:|---:|---:|
 | k1mushroom | 8,123 | 86 | −3,288 | 347 | 404 | 0.284 |
 | splice1k1 | 3,003 | 248 | −394 | 44,357 | 27,629 | 0.381 |
@@ -80,17 +80,17 @@ The rejected [clock experiment](transfer85/paired.txt) improved median time on a
 
 ## Why established solvers still win
 
-**An incumbent, a useful bound and a proof are three different products.** On highschool1-aigio, Edge already had a lower bound of zero and no assignment. HiGHS found 14,928. On savsched1 it found 44,016.1 while Edge had a stronger bound of 219.40 versus 58.80. Improving an LP tolerance cannot by itself make a fractional schedule integral. A solver needs a mechanism to make coordinated commitments, infer their consequences, recover from contradictions and retain feasible assignments. [Kempke and Koch, 2026](https://link.springer.com/article/10.1007/s12532-026-00312-7) show how low-accuracy first-order solutions can guide fix-and-propagate. Their evidence concerns primal guidance. It gives no permission to prune using unverified LP objectives.
+**An incumbent, a useful bound and a proof are three different products.** On highschool1-aigio, Kortral already had a lower bound of zero and no assignment. HiGHS found 14,928. On savsched1 it found 44,016.1 while Kortral had a stronger bound of 219.40 versus 58.80. Improving an LP tolerance cannot by itself make a fractional schedule integral. A solver needs a mechanism to make coordinated commitments, infer their consequences, recover from contradictions and retain feasible assignments. [Kempke and Koch, 2026](https://link.springer.com/article/10.1007/s12532-026-00312-7) show how low-accuracy first-order solutions can guide fix-and-propagate. Their evidence concerns primal guidance. It gives no permission to prune using unverified LP objectives.
 
-**The ability to reuse a relaxation compounds.** On physiciansched6-2, HiGHS proved 49,324 in its reported 6.98 seconds. SCIP reached 46,624 as a bound. Edge had 13,070.5 and no point. The [HiGHS separation loop](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/mip/HighsSeparation.cpp) interleaves changes to domains, separation and reoptimization. [SCIP 10](https://scipopt.org/doc/html/RN10.php) can learn linear constraints by generalized resolution. The [earlier controlled experiment](transfer83/controls.csv) on lotsize moved SCIP’s root bound from 352,485 with separation disabled to 1,139,455 under defaults. That establishes leverage on lotsize. Attributing the physiciansched difference to a particular cut would require another control. Edge already has warm starts, branching, propagation and cuts. Its sequential dispatch can still spend the available time before these components exchange useful information.
+**The ability to reuse a relaxation compounds.** On physiciansched6-2, HiGHS proved 49,324 in its reported 6.98 seconds. SCIP reached 46,624 as a bound. Kortral had 13,070.5 and no point. The [HiGHS separation loop](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/mip/HighsSeparation.cpp) interleaves changes to domains, separation and reoptimization. [SCIP 10](https://scipopt.org/doc/html/RN10.php) can learn linear constraints by generalized resolution. The [earlier controlled experiment](transfer83/controls.csv) on lotsize moved SCIP’s root bound from 352,485 with separation disabled to 1,139,455 under defaults. That establishes leverage on lotsize. Attributing the physiciansched difference to a particular cut would require another control. Kortral already has warm starts, branching, propagation and cuts. Its sequential dispatch can still spend the available time before these components exchange useful information.
 
-**A matching structure changes the economics.** Closure in [constraint-based pattern mining](https://ojs.aaai.org/index.php/AAAI/article/download/7707/7568) has a long history. The useful contribution here is recognizing and checking signed implications in an ordinary MPS, including mixed multiplicities and reformulations. On these three models the projected search replaces thousands of dependent decisions. On co-100 Edge still had no point and a bound of 913,577 against a reference near 2.64 million at ten seconds. Another recognizer would risk repeating the concentration seen here.
+**A matching structure changes the economics.** Closure in [constraint-based pattern mining](https://ojs.aaai.org/index.php/AAAI/article/download/7707/7568) has a long history. The useful contribution here is recognizing and checking signed implications in an ordinary MPS, including mixed multiplicities and reformulations. On these three models the projected search replaces thousands of dependent decisions. On co-100 Kortral still had no point and a bound of 913,577 against a reference near 2.64 million at ten seconds. Another recognizer would risk repeating the concentration seen here.
 
 **Budget allocation needs its own experiment.** A [2026 HiGHS research implementation](https://arxiv.org/abs/2609.22938) compares several primal heuristics under explicit budgets and patience limits. It is a separate research build. Its reported gain on untuned instances is smaller than the overall gain. The [MIPfeas benchmark](https://gams.com/blog/2026/03/expanding-the-focus-introducing-the-mipfeas-benchmark/) also motivates measuring incumbent quality throughout a run. A final score omits how long users waited for their first useful point.
 
 ## Decision and next experiments
 
-1. Retain the parser, guarded norm shortcut and independently checked coverage method. The [audit](transfer85/audit.txt) spans 973 recorded calls and 629 saved assignments. SCIP checks original-space feasibility and a separate NumPy calculation checks the HiGHS-parsed matrix and objective. The independent checker proves the three new optima and repeats the earlier nw04 proof. Other general dual checks are consistency tests. The historical istanbul-no-cutoff reference differs by 0.00004223. The [repeated exact calculation](transfer85/istanbul.txt) supports Edge’s result. Keep the frozen reference for comparisons.
+1. Retain the parser, guarded norm shortcut and independently checked coverage method. The [audit](transfer85/audit.txt) spans 973 recorded calls and 629 saved assignments. SCIP checks original-space feasibility and a separate NumPy calculation checks the HiGHS-parsed matrix and objective. The independent checker proves the three new optima and repeats the earlier nw04 proof. Other general dual checks are consistency tests. The historical istanbul-no-cutoff reference differs by 0.00004223. The [repeated exact calculation](transfer85/istanbul.txt) supports Kortral’s result. Keep the frozen reference for comparisons.
 2. Next measure time to first feasible point and primal integral on untouched scheduling and network families. Compare low-precision fixing with propagation and reversible repair against the existing schedule, holding CPU resources and wall time fixed. Use 2, 10 and 60 seconds and multiple seeds. Report every family and repeat after removing the largest contributor.
 3. For proof progress, log bound gain per reoptimization and per second, propagation fixings, useful cuts, basis reuse and time to first verified LP bound. On physiciansched-like models toggle one component at a time. For cancellation, reserve time for validation and output and checkpoint the best iterate before switching phases. Require improved deadline delivery without lower witness coverage or weaker aggregate bounds in repeated isolated runs.
 4. Freeze the next screen by structural signatures before inspection. Group variants under permutations, row scaling and auxiliary-variable insertion. Use grouped holdouts and equal family weights. Keep separate unseen families until the scheduling policy is frozen. A credible broad claim requires gains after removing the strongest family and under matched external limits.

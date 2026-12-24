@@ -76,7 +76,7 @@ def bench_large_vrptw(fp, td: pathlib.Path) -> list[dict]:
             ],
             timeout=60.0,
         )
-        assert res is not None, f"ZZ failed on n={n}: {err}"
+        assert res is not None, f"Kortral failed on n={n}: {err}"
         late, trucks, dist = fp.verify_solomon_solution(inst, sol)
         assert late <= 1e-4, f"nonzero lateness on n={n}: {late}"
 

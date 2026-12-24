@@ -1,4 +1,4 @@
-# Spec 99 · Wave 7 — Deep SOTA Technique Comparison (Dec 2026), Reduced-Cost Kernel RINS, Soft-RENS & Lean 4 Formal Presolve Kernel (`formal/edgecert/EdgeCert/Presolve.lean`)
+# Spec 99 · Wave 7 — Deep SOTA Technique Comparison (Dec 2026), Reduced-Cost Kernel RINS, Soft-RENS & Lean 4 Formal Presolve Kernel (`formal/kortralcert/KortralCert/Presolve.lean`)
 
 Completed a comprehensive first-principles + TRIZ comparison against every known December 2026 SOTA solver technique (Gurobi 14.0, COPT 9, Optverse, FICO Xpress 9, CPLEX 22.12, HiGHS 1.16.1, SCIP 10.0/10.1 + Exact-SCIP, NVIDIA cuOpt / cuPDLPx, OR-Tools CP-SAT, OptalCP, VRPSolver / PyVRP, BARON / Ipopt), and implemented & verified **Wave 7** under `#![forbid(unsafe_code)]` with zero new external Cargo dependencies (**416 / 416 tests PASS**).
 
@@ -7,7 +7,7 @@ Completed a comprehensive first-principles + TRIZ comparison against every known
 ## 1. Implemented Wave 7 Universal Breakthroughs
 
 1. **Presolved Reduced-Cost Kernel RINS (`src/search/mip.rs::rins_submip_heuristic`, Danna–Rothberg–Le Pape 2005 ∪ Angelelli et al. 2010):**
-   * Previously, EdgeSolver had no root RINS at all, and its B&B RINS ran only at `node % 96 == 0` for `35 ms` **without presolve** and **without `cutoff_ub`**.
+   * Previously, Kortral had no root RINS at all, and its B&B RINS ran only at `node % 96 == 0` for `35 ms` **without presolve** and **without `cutoff_ub`**.
    * Wave 7 introduces unified presolved **Reduced-Cost Kernel RINS** running **both** at the root (up to 2 adaptive rounds BEFORE `reduced_cost_fix` to unlock the Primal-to-Dual Restart Cascade!) **and** periodically inside cooperative parallel B&C (`node == 24 || node % 64 == 0`, `90 ms` budget):
      * Fixes integer variables where `lp_x` and verified incumbent `inc_x` agree (`<= 1e-4`).
      * Adaptively trims over-wide neighborhoods (`free > 600`) by closest agreement to `inc_x` (preserving 100% guaranteed feasibility!).
@@ -17,8 +17,8 @@ Completed a comprehensive first-principles + TRIZ comparison against every known
 2. **Reduced-Cost Guided Soft-RENS (`src/search/mip.rs::soft_rens_feasibility_heuristic`):**
    * When no feasible incumbent exists yet at the root, fixes only the top `40%` highest-`|rc|` integral root variables (keeping degenerate `rc == 0` integers free), presolves, and solves a compact 180 ms feasibility sub-MIP.
 
-3. **Zero-`sorry` Lean 4 Formal Presolve & Cut Verification Module (`formal/edgecert/EdgeCert/Presolve.lean`):**
-   * Extends `formal/edgecert/` from 4 to **11 zero-`sorry`, zero-Mathlib Lean 4 theorems**, formally proving soundness of:
+3. **Zero-`sorry` Lean 4 Formal Presolve & Cut Verification Module (`formal/kortralcert/KortralCert/Presolve.lean`):**
+   * Extends `formal/kortralcert/` from 4 to **11 zero-`sorry`, zero-Mathlib Lean 4 theorems**, formally proving soundness of:
      * `ge_bigm_pos_tighten_sound` & `ge_bigm_neg_tighten_sound`
      * `sos1_clique_fix_zero_sound` & `sos1_clique_coeff_tighten_sound`
      * `probing_dichotomy_intersection_sound`

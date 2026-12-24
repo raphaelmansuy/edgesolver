@@ -38,8 +38,8 @@ mkdir -p tmp/80/parent
 git archive 9143df0 Cargo.toml Cargo.lock src | tar -x -C tmp/80/parent
 cargo build --release --locked --manifest-path tmp/80/parent/Cargo.toml --target-dir tmp/80/base
 cargo build --release --locked
-parent=tmp/80/base/release/edgesolver
-edge=target/release/edgesolver
+parent=tmp/80/base/release/kortral
+edge=target/release/kortral
 "$edge" --help || true
 "$py" "$d/run80.py" "$parent" base highs scip >"$d/peers.csv"
 "$py" "$d/run80.py" "$edge" edge >"$d/edge.csv"

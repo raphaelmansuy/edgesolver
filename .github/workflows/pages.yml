@@ -1,0 +1,71 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "src/**"
+      - "bindings/wasm/**"
+      - "docs/**"
+      - "skills/**"
+      - "examples/agents/**"
+      - "*.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and test Kortral Town
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Kortral for the browser
+        run: cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
+      - name: Build Kortral for the command line
+        run: cargo build --locked --release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check every game against an exact method
+        run: node --test site/test/games.test.mjs
+      - name: Check the documents, their examples and the tool reference
+        run: node --test site/test/docs.test.mjs
+      - name: Build the site and check the generated guide is up to date
+        run: |
+          node site/build.mjs --docs
+          git diff --exit-code docs/business-problems.md
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,7 +2,7 @@
 
 **20 December 2026** · [Beyond-Hexaly Blueprint](28-beyond-hexaly-blueprint.md) · [Phase 5](27-phase5-results.md) · [Raw Phases 6–8 JSON](phase678/results.json) · [Benchmark harness](../scripts/phase678-bench.py)
 
-This record verifies the full implementation and paired empirical measurements of **Phases 6, 7, and 8** from [Spec 28](28-beyond-hexaly-blueprint.md), bringing ZZ Solver to complete multidisciplinary maturity across Optimization, Mathematics, Physics, and Systems/GPU Engineering.
+This record verifies the full implementation and paired empirical measurements of **Phases 6, 7, and 8** from [Spec 28](28-beyond-hexaly-blueprint.md), bringing Kortral to complete multidisciplinary maturity across Optimization, Mathematics, Physics, and Systems/GPU Engineering.
 
 ---
 
@@ -12,9 +12,9 @@ This record verifies the full implementation and paired empirical measurements o
 |---|---|---|
 | **6.1 · Zero-String 1-Byte `OpCode` DAG Engine** | `src/model.rs`, `src/search/nlp.rs`, `src/hxm/` | Replaced heap-allocated `Op::Call(String)` with a `#[repr(u8)]` Copy `OpCode` enum with direct jump-table dispatch in `Node::eval`, `Model::score`, `constraint_violation`, and `reverse_ad_into`, plus exact Reverse-Mode AD for hyperbolic & inverse-trig functions (`asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `log10`, `log2`, `cbrt`, `hypot`). |
 | **6.2 · Full Hexaly Modeler (`.hxm`) Language Completeness** | `src/hxm/{parser.rs, mod.rs, expressions.rs, runtime.rs}`, `src/model.rs` | Added first-class `Val::Map` dictionaries & `{ k: v }` map literals + dot-property read/write (`obj.field = v`), first-class lambdas (`x => e`, `(a, b) => e`), higher-order array methods (`sort`, `sort(cmp)`, `map`, `filter`, `add`, `push`, `remove`, `reverse`, `contains`, `indexOf`, `first`, `last`), `switch/case/default`, `try/catch`, `++`/`--`, `in` membership, `use math/json/string/csv`, full `math.*` & `json.parse`/`json.stringify` modules, full `string` methods, `output()` solution metadata (`hxSolutionStatus`, `hxSolutionViolation`, `hxObjectiveBound`), native `distinct(...)` (`Op::AllDifferent`), and native `disjoint(...)` / `cover(...)` on `list` variables (`Op::ListDisjoint` / `Op::ListCover`). |
-| **6.3 · Native C-ABI Shared Library + In-Process Python SDK** | `bindings/c-abi/`, `python/zz_solver.py` | Isolated `cdylib` (`target/release/libzz_capi.dylib`) keeping root crate 100% `#![forbid(unsafe_code)]`; auto-loaded by `python/zz_solver.py` via `ctypes` for zero-subprocess in-process optimization. |
+| **6.3 · Native C-ABI Shared Library + In-Process Python SDK** | `bindings/c-abi/`, `python/kortral_sdk.py` | Isolated `cdylib` (`target/release/libkortral_capi.dylib`) keeping root crate 100% `#![forbid(unsafe_code)]`; auto-loaded by `python/kortral_sdk.py` via `ctypes` for zero-subprocess in-process optimization. |
 | **7.1 · Exact Rounded Capacity Cuts (RCCs) + $ng$-Route Cut-and-Price** | `src/search/vrp_cg.rs` | Separated Lysgaard–Letchford–Eglese fractional-cluster Rounded Capacity Cuts $\sum_{(u,v) \in \delta(S)} x_{uv} \ge 2 \lceil D(S)/Q \rceil$ inside $ng$-route Column Generation with **zero extra DP state** (boundary arc dual subtraction) and exact Dinkelbach–Farley certification. |
-| **7.2 · Burer–Monteiro Oblique-Manifold Riemannian SDP + Exact Cholesky Spectral Bounds** | `accelerators/metal/src/sdp.rs`, `src/search/cut.rs` | Low-rank Riemannian Barzilai–Borwein SDP on $\mathcal{OB}(n, r)$ + Goemans–Williamson hyperplane rounding (integrated into BOTH `zz-metal maxcut` and CPU `src/search/cut.rs`!) + **exact Cholesky PSD certification** of $\sigma I - (L - 2 \operatorname{diag}(u)) \succ 0$ giving 100% mathematically sound global Max-Cut upper bounds. |
+| **7.2 · Burer–Monteiro Oblique-Manifold Riemannian SDP + Exact Cholesky Spectral Bounds** | `accelerators/metal/src/sdp.rs`, `src/search/cut.rs` | Low-rank Riemannian Barzilai–Borwein SDP on $\mathcal{OB}(n, r)$ + Goemans–Williamson hyperplane rounding (integrated into BOTH `kortral-metal maxcut` and CPU `src/search/cut.rs`!) + **exact Cholesky PSD certification** of $\sigma I - (L - 2 \operatorname{diag}(u)) \succ 0$ giving 100% mathematically sound global Max-Cut upper bounds. |
 | **7.3 · Physics GPU Houdayer Isoenergetic Cluster Moves (ICM)** | `accelerators/metal/src/ising.rs` | Paired dual-ladder $(A, B)$ Parallel Tempering on Apple Silicon Metal GPU performing macroscopic BFS percolation-cluster swaps between matched-temperature replicas ($\Delta H_{\text{total}} \equiv 0 \implies P_{\text{accept}} = 1.0$, exact detailed balance!). |
 | **8.1 · 1-WL Symmetry Breaking & Padberg–Van Roy–Wolsey Flow-Cover Cuts** | `src/search/presolve.rs`, `src/search/cuts.rs`, `src/search/mip.rs` | Exact column-twin + 1-WL Weisfeiler–Leman block-automorphism verification emitting mathematically sound single-orbit symmetry-breaking chains $y_0 \ge y_1 \ge \dots \ge y_{K-1}$; generalized variable-upper-bound Flow-Cover cut separation for fixed-charge network MILPs. |
 | **8.2 · Pure Safe Rust Mehrotra Predictor–Corrector Interior-Point Barrier Solver** | `src/search/ipm.rs`, `src/search/mip.rs` | Ruiz-equilibrated primal-dual Mehrotra Predictor–Corrector IPM with regularized normal-equations Cholesky, cubic centering $(\mu_{\text{aff}}/\mu)^3$, and exact Neumaier–Shcherbina safe dual certification (converges in 12–25 iterations to $10^{-8}$). |
@@ -35,7 +35,7 @@ This record verifies the full implementation and paired empirical measurements o
 
 ### 2.2 Exact Rounded Capacity Cuts (RCCs) + $ng$-Route Cut-and-Price Certified CVRP Dual Bounds (450 ms)
 
-| Instance | BKS | ZZ UB (4t) | Phase 3 Held–Karp Gap | Phase 5 $ng$-Route Gap | **Phase 7 RCC + $ng$-Route LB (Gap)** |
+| Instance | BKS | Kortral UB (4t) | Phase 3 Held–Karp Gap | Phase 5 $ng$-Route Gap | **Phase 7 RCC + $ng$-Route LB (Gap)** |
 |---|---:|---:|---:|---:|---:|
 | `A-n45-k6` | 944 | **944** (`0.00%`) | 25.53% | 2.65% | **`935` (`0.95%` — sub-1%!)** |
 | `A-n32-k5` | 784 | **784** (`0.00%`) | 21.68% | 3.70% | **`776` (`1.02%`)** |
@@ -48,7 +48,7 @@ This record verifies the full implementation and paired empirical measurements o
 * **Fixed-Charge 16-Supplier Flow-Cover MILP:** **`Optimal -100.90 == -100.90` in `22.4 ms` (3 nodes)** (matches HiGHS `-100.90`).
 * **20D Multimodal Rastrigin Trigonometric NLP ($\approx 10^{19}$ local minima):** Symplectic Velocity-Verlet Hamiltonian + L-BFGS hits **exact global optimum `0.00000000`** (`violation = 0.0`) in **`5.9 ms`**.
 * **Haverly Nonconvex Bilinear Pooling MINLP (with Root OBBT):** **`Status::Optimal`, `profit = 500.0000`, `violation = 0.0` in `6.3 ms`**.
-* **Native C-ABI In-Process Python SDK (`libzz_capi.dylib`):** **`0.06–0.24 ms/call`** vs. `3.5–4.2 ms/call` CLI subprocess (**17×–61× lower call latency**).
+* **Native C-ABI In-Process Python SDK (`libkortral_capi.dylib`):** **`0.06–0.24 ms/call`** vs. `3.5–4.2 ms/call` CLI subprocess (**17×–61× lower call latency**).
 
 ---
 

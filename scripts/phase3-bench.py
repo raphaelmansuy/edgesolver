@@ -134,7 +134,7 @@ def bench_rcpsp(fp, td: pathlib.Path) -> list[dict]:
             UPGRADED,
             [str(RCPSP_HXM), f"inFileName={fpath}", f"outFileName={sol_file}", "hxTimeLimit=1", "hxSeed=1"],
         )
-        assert res is not None, f"ZZ RCPSP failed on {name}: {err}"
+        assert res is not None, f"Kortral RCPSP failed on {name}: {err}"
         chk = verify_rcpsp_sol(n, r, caps, durs, reqs, succs, sol_file)
         assert chk == int(res["objectives"][0])
         cp_ub, cp_lb, cp_st = solve_rcpsp_cpsat(n, r, caps, durs, reqs, succs, 1.0, 4)

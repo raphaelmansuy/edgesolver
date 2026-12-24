@@ -13,7 +13,7 @@ We compared the merged build at `adfe038`, the revised solver, HiGHS 1.16.1 and 
 | 0 | 7/17/4 | 8/7/13 | 23 | 11.88% | 10.81% | 4.00% | 19.90% |
 | 1 | 4/16/8 | 8/7/13 | 24 | 10.12% | 9.18% | 5.04% | 16.68% |
 
-Higher bounds win. We compare finite pairs with absolute and relative tie tolerances of 10⁻⁶. The merged build scored 7/7/14 against HiGHS on each seed. Both EdgeSolver builds returned feasible incumbents on 26 and 27 general cases respectively across seeds. HiGHS returned 23 and 24, SCIP 25 and 25. Gap medians use only cases with finite objectives and bounds from all four builds.
+Higher bounds win. We compare finite pairs with absolute and relative tie tolerances of 10⁻⁶. The merged build scored 7/7/14 against HiGHS on each seed. Both Kortral builds returned feasible incumbents on 26 and 27 general cases respectively across seeds. HiGHS returned 23 and 24, SCIP 25 and 25. Gap medians use only cases with finite objectives and bounds from all four builds.
 
 For minimization, U is a feasible objective, L is a lower bound and R is the [benchmark reference objective](assessment/reference.csv). We use the following percentages.
 
@@ -91,4 +91,4 @@ Every paired campaign recomputed objective, integrality, column and row errors o
 
 All 264 release tests passed, followed by three normally ignored campaigns, strict Clippy, C ABI and Python smoke checks and 37 vendor quality cases. An earlier run with concurrent builds lost a doctest artifact and a concurrent timed campaign missed its routing threshold. The full rerun passed separately. An out-of-bounds access on a short warm-start vector found during the longer routing run was fixed and tested. The [external VIPR result](dual/proof.json) proves the exact objective 1,201,500 for `flugpl`.
 
-On [120 independently enumerated small MILPs](dual/exact.csv), both EdgeSolver builds matched all exact optima in both objective and bound within 10⁻⁶. The same check flagged HiGHS on cases 38, 52 and 62. Their objective discrepancies were approximately 10⁻⁶ with feasibility residuals below 10⁻⁶. The raw comparisons preserve these tolerance effects.
+On [120 independently enumerated small MILPs](dual/exact.csv), both Kortral builds matched all exact optima in both objective and bound within 10⁻⁶. The same check flagged HiGHS on cases 38, 52 and 62. Their objective discrepancies were approximately 10⁻⁶ with feasibility residuals below 10⁻⁶. The raw comparisons preserve these tolerance effects.

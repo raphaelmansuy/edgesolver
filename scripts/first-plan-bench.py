@@ -2,12 +2,12 @@
 """Paired, independently verified benchmark suite for specs/23-first-plan-results.md.
 
 Measures:
-  1. Incremental DAG throughput (ZZ baseline vs upgraded, --generic)
-  2. Smooth & constrained NLP (ZZ baseline vs upgraded)
-  3. Multi-constraint MILP & native .mps LP (ZZ baseline vs upgraded vs HiGHS vs CP-SAT)
-  4. CVRPLIB X distance-only CVRP (ZZ baseline vs upgraded vs PyVRP)
-  5. Unmodified Hexaly cvrptw.hxm on Solomon 25/50/100 (ZZ upgraded vs PyVRP, independently checked)
-  6. Unmodified Hexaly flexible_jobshop.hxm on Brandimarte Mk01-Mk10 (ZZ upgraded vs CP-SAT 9.15, independently checked)
+  1. Incremental DAG throughput (Kortral baseline vs upgraded, --generic)
+  2. Smooth & constrained NLP (Kortral baseline vs upgraded)
+  3. Multi-constraint MILP & native .mps LP (Kortral baseline vs upgraded vs HiGHS vs CP-SAT)
+  4. CVRPLIB X distance-only CVRP (Kortral baseline vs upgraded vs PyVRP)
+  5. Unmodified Hexaly cvrptw.hxm on Solomon 25/50/100 (Kortral upgraded vs PyVRP, independently checked)
+  6. Unmodified Hexaly flexible_jobshop.hxm on Brandimarte Mk01-Mk10 (Kortral upgraded vs CP-SAT 9.15, independently checked)
   7. Composite multi-paradigm cliff-breaking model (partitioned lists + binary decisions)
 """
 
@@ -235,11 +235,11 @@ function model() {{
         mp = td / f"{label}.mps"
         write_mps_mkp(mp, n, m, weights, caps, vals, is_lp=False)
 
-        # Baseline ZZ (falls off cliff into descent)
+        # Baseline Kortral (falls off cliff into descent)
         tb, rb, _ = run_zz(BASELINE, [str(hp), "--exact-limit", "0", "hxTimeLimit=1", "hxSeed=1"])
-        # Upgraded ZZ via HXM
+        # Upgraded Kortral via HXM
         tu, ru, _ = run_zz(UPGRADED, [str(hp), "--exact-limit", "0", "hxTimeLimit=1", "hxSeed=1"])
-        # Upgraded ZZ via native .mps (also exposes exact safe dual bound!)
+        # Upgraded Kortral via native .mps (also exposes exact safe dual bound!)
         tm, rm, _ = run_zz(UPGRADED, [str(mp), "hxTimeLimit=1", "hxSeed=1"])
 
         # HiGHS exact reference
@@ -502,7 +502,7 @@ def bench_cvrptw(td: Path) -> list[dict]:
                 "hxIterationLimit=50000000",
             ],
         )
-        assert res is not None, f"ZZ failed on {fname}: {err}"
+        assert res is not None, f"Kortral failed on {fname}: {err}"
         chk_late, chk_trucks, chk_dist = verify_solomon_solution(inst, sol_file)
         assert abs(chk_late - res["objectives"][0]) < 1e-4
         assert chk_trucks == int(res["objectives"][1])
@@ -633,7 +633,7 @@ def bench_fjsp(td: Path) -> list[dict]:
                 "hxIterationLimit=5000000",
             ],
         )
-        assert res is not None, f"ZZ failed on {name}: {err}"
+        assert res is not None, f"Kortral failed on {name}: {err}"
         chk = verify_fjsp_solution(nb_mach, jobs, sol_file)
         assert chk == int(res["objectives"][0]), f"mismatch {chk} != {res['objectives'][0]}"
 

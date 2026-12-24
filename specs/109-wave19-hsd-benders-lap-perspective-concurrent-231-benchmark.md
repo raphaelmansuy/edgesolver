@@ -13,13 +13,13 @@ Implemented, formally verified (**449 / 449 tests PASS**, zero Clippy warnings o
 5. **`ConcurrentMIP` Portfolio (`src/search/mip.rs::solve_mip_concurrent_portfolio`, Item #26) + Endgame Polishing Mode (`MIPFocus=1`, Item #27):** Races 2–4 diverse seeded full-MIP workers with sound max-dual / best-primal reduction, and launches an endgame Local-Branching polish burst in the final 15% of medium/long solves.
 6. **Automatic Block-Angular Benders Decomposition (`src/search/benders.rs`, Item #28, Benders 1962):** $O(\text{nnz})$ BFS bipartite decomposition into master integers + $K$ independent continuous recourse blocks (`detect_block_angular`), with self-certifying Benders Optimality & sign-agnostic Farkas Feasibility cut separation (`separate_benders_block`).
 7. **Exact Günlük–Linderoth Perspective Cuts (`src/search/minlp.rs::separate_perspective_cut`, Item #29, Günlük & Linderoth 2010):** Exact perspective cuts $t \ge (2\bar{x}/\bar{y}) x - (\bar{x}/\bar{y})^2 y$ for indicator-linked convex quadratics $t \ge x^2 / y$.
-8. **Lean 4 Theorems 30, 31 & 32 (`formal/edgecert/EdgeCert/Presolve.lean`):** `balas_disjunctive_cut_sound`, `perspective_cut_sound`, and `benders_opt_cut_sound` (**32 zero-`sorry`, zero-Mathlib Lean 4 core soundness theorems** total!).
+8. **Lean 4 Theorems 30, 31 & 32 (`formal/kortralcert/KortralCert/Presolve.lean`):** `balas_disjunctive_cut_sound`, `perspective_cut_sound`, and `benders_opt_cut_sound` (**32 zero-`sorry`, zero-Mathlib Lean 4 core soundness theorems** total!).
 
 ---
 
 ## 2. Complete 231-Model Frozen Real MIPLIB 2017 Benchmark (`scripts/frozen_sota_bench.py --expanded --all231`, Binary SHA-256 `a54f54e73bb30b26...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 19 (`449/449` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 19 (`449/449` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (`12` held-out)** | `5.0 s` | **`9/12` feas, `2` Opt, `0` overruns (`sgm=3.46 s`, `max=4.93 s`), `0` unsound** | `10/12` feas, `2` Opt, `5` overruns (`sgm=3.70 s`) | Primal `3W/4T/5L` · Dual `2W/3T/5L` (**`1.07×` faster SGM**) |
 | **`tmp86_coll_ind` (`12` coll.+ind.)** | `2.0 s` | **`7/12` feas, `2` Opt, `0` overruns (`max=2.02 s`), `0` unsound** | `6/12` feas, `2` Opt, `2` overruns, `4` `READ_ERR` | Primal `3W/6T/3L` · Dual `2W/3T/3L` |
@@ -39,4 +39,4 @@ Implemented, formally verified (**449 / 449 tests PASS**, zero Clippy warnings o
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **449 / 449 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **32 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **32 zero-`sorry` Lean 4 core theorems**

@@ -146,7 +146,7 @@ const BUILTINS: &[BuiltinDoc] = &[
     },
 ];
 
-/// Parse ZZ error format `"line:col: message"` (1-based) into 0-based `(line, col, msg)`.
+/// Parse Kortral error format `"line:col: message"` (1-based) into 0-based `(line, col, msg)`.
 fn parse_error_location(err: &str) -> (u32, u32, String) {
     let mut parts = err.splitn(3, ':');
     if let (Some(l), Some(c), Some(rest)) = (parts.next(), parts.next(), parts.next())
@@ -188,7 +188,7 @@ fn word_at(text: &str, line: u32, character: u32) -> Option<String> {
     Some(row[start..end].to_string())
 }
 
-/// Compute LSP diagnostics for an `.hxm` document using ZZ's real parser & compiler!
+/// Compute LSP diagnostics for an `.hxm` document using Kortral's real parser & compiler!
 pub fn diagnose_hxm(text: &str) -> Vec<Value> {
     // 1. Always check syntax via `hxm::Template::parse` (zero I/O!).
     let prog = match hxm::Template::parse(text) {

@@ -10,7 +10,7 @@ Derived directly from forensic autopsy of the hardest unseen losses on `specs/94
    * Extracts exact binary cliques ($\sum_{j \in C} y_j \le 1$, including weighted knapsack cliques where $a_{\min,1} + a_{\min,2} > u_i$) in $O(\text{nnz})$.
    * Partitions rows with $\ge 2$ co-clique binaries into disjoint clique groups $G_1, G_2, \dots$ to compute strictly tighter clique-grouped activity bounds $[m_G, M_G]$.
    * Fixes any binary $y_k = 0$ whose activation violates row bounds when $G \setminus \{k\} = 0$, shrinks surplus clique Big-M coefficients soundly to zero when inactive, and tightens ungrouped continuous/integer bounds via clique-aware FBBT.
-   * **On `drayage-25-27.mps`:** Immediately fixes **`3,183` infeasible binary arcs** in Pass 0, lifting EdgeSolver's **zero-cut root LP from `27,233.54` → `95,207.144899`** (matching HiGHS 1.16.1's `95,207.144904` to **8 significant digits** in `17.4 ms` total parse+presolve!) and cutting Cut Round 0 time **21× (`484 ms → 22.7 ms`)**.
+   * **On `drayage-25-27.mps`:** Immediately fixes **`3,183` infeasible binary arcs** in Pass 0, lifting Kortral's **zero-cut root LP from `27,233.54` → `95,207.144899`** (matching HiGHS 1.16.1's `95,207.144904` to **8 significant digits** in `17.4 ms` total parse+presolve!) and cutting Cut Round 0 time **21× (`484 ms → 22.7 ms`)**.
 
 2. **Exact One-Sided `>=` (`G`) Binary Big-M Coefficient Tightening (`strengthen.rs::tighten_ge_bigm_row`, §3.2):**
    * Previously, `presolve.rs` ONLY tightened one-sided `<=` (`L`) rows — silently skipping all `>=` (`G`) Big-M rows (`4,290` in `drayage-25-27`, `20,121` in `ci-s4`, `164,400` in `map14860-20`).

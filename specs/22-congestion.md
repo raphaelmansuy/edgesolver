@@ -125,7 +125,7 @@ cargo fmt --check
 cargo clippy --offline --locked --all-targets -- -D warnings
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --release --offline --locked --example industrial --example certify --bin zz-solver
+cargo build --release --offline --locked --example industrial --example certify --bin kortral
 python3 -B scripts/vendor.py --check-quality
 python3 -B scripts/congestion.py specs/congestion
 python3 -B scripts/congestion.py specs/congestion --certify target/release/examples/certify
@@ -150,7 +150,7 @@ cargo build --offline --release --locked --example industrial \
     --manifest-path "$run/old/Cargo.toml" --target-dir "$run/old/target"
 cargo build --offline --release --locked --example certify \
     --manifest-path "$run/diag/Cargo.toml" --target-dir "$run/diag/target"
-ZZ_EXAMPLES_DIR="$PWD/$run/bin" python3 -B scripts/exchanges.py "$run/results" --run
+KORTRAL_EXAMPLES_DIR="$PWD/$run/bin" python3 -B scripts/exchanges.py "$run/results" --run
 python3 -B scripts/congestion.py "$run/results" --stages "$run/diag/target/release/examples/certify"
 python3 -B scripts/congestion.py "$run/results" --certify "$run/bin/certify"
 python3 -B scripts/congestion.py "$run/results" --focus "$run/old/target/release/examples/industrial" "$run/bin/industrial"

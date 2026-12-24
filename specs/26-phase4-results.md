@@ -2,7 +2,7 @@
 
 **19 December 2026** · [Master plan](22-masterplan.md) · [Phase 3](25-phase3-results.md) · [Raw Phase 4 JSON](phase4/results.json) · [Benchmark harness](../scripts/phase4-bench.py)
 
-This record documents Phase 4 of [Spec 22](22-masterplan.md), tackling the final architectural walls separating ZZ Solver from commercial general-purpose optimizers on large-scale routing compilation, routing optimality gaps, parallel MILP Branch-and-Cut, and GPU statistical-physics combinatorial search.
+This record documents Phase 4 of [Spec 22](22-masterplan.md), tackling the final architectural walls separating Kortral from commercial general-purpose optimizers on large-scale routing compilation, routing optimality gaps, parallel MILP Branch-and-Cut, and GPU statistical-physics combinatorial search.
 
 ---
 
@@ -23,15 +23,15 @@ This record documents Phase 4 of [Spec 22](22-masterplan.md), tackling the final
 
 Every returned route file written by unmodified `cvrptw.hxm` was independently verified in Python for exact customer coverage, truck capacity, every customer’s ready/due window, service duration, depot horizon, and exact Euclidean distance.
 
-| Customers $n$ | Budget | ZZ Wall (Compile + Solve + Output) | ZZ Lateness | ZZ Trucks / Dist (4t) | PyVRP 0.14 (1t) Trucks / Dist | Comparison |
+| Customers $n$ | Budget | Kortral Wall (Compile + Solve + Output) | Kortral Lateness | Kortral Trucks / Dist (4t) | PyVRP 0.14 (1t) Trucks / Dist | Comparison |
 |---:|---:|---:|---:|---:|---:|---|
-| 200 | 2 s | **2.06 s** (~60 ms setup) | 0.0 | **20 / 5,912.20** | 20 / 5,994.05 (2.12 s) | **ZZ wins (−81.85 distance, −1.37%)** |
+| 200 | 2 s | **2.06 s** (~60 ms setup) | 0.0 | **20 / 5,912.20** | 20 / 5,994.05 (2.12 s) | **Kortral wins (−81.85 distance, −1.37%)** |
 | 400 | 3 s | **3.24 s** (~240 ms setup) | 0.0 | **40 / 10,472.16** | **40 / 10,437.49** (3.13 s) | Within **0.33%** of PyVRP |
 | **1,000** | 5 s | **6.65 s** (120 trucks, 1M-arc matrix) | **0.0** | **100 / 24,163.63** | — | **Previously crashed (3.75M nodes); now solves cleanly in 6.65 s** |
 
 ### 2.2 Dantzig–Wolfe Column Generation Certified CVRP Lower Bounds vs. Phase 3 Held–Karp
 
-| Instance | BKS | ZZ UB (4t, 1 s) | Phase 3 Held–Karp LB (Gap) | **Phase 4 Column Gen LB (Certified Gap)** | Gap Reduction |
+| Instance | BKS | Kortral UB (4t, 1 s) | Phase 3 Held–Karp LB (Gap) | **Phase 4 Column Gen LB (Certified Gap)** | Gap Reduction |
 |---|---:|---:|---:|---:|---:|
 | `A-n32-k5` | 784 | **784** (0.00%) | 614 (21.68%) | **729 (`7.02%`)** | **3.1× tighter** |
 | `A-n45-k6` | 944 | **944** (0.00%) | 703 (25.53%) | **895 (`5.19%`)** | **4.9× tighter** |
@@ -42,15 +42,15 @@ Every returned route file written by unmodified `cvrptw.hxm` was independently v
 
 ### 2.3 Strong Branching + Probing + 4-Thread Dual-Simplex B&C vs. HiGHS 1.16 (4 Threads)
 
-| Case | Budget | **ZZ Phase 4 (4t)** | **HiGHS 1.16 (4t)** | Result |
+| Case | Budget | **Kortral Phase 4 (4t)** | **HiGHS 1.16 (4t)** | Result |
 |---|---:|---|---|---|
-| `mkp_30x5` | 2 s | **`Optimal` (`461`) in 32.7 ms** (45 nodes) | `Optimal` (`461`) in 69.9 ms | **ZZ 2.14× faster** |
-| `mkp_60x8` | 2 s | **`Optimal` (`989`) in 70.1 ms** (169 nodes) | `Optimal` (`989`) in 241.8 ms | **ZZ 3.45× faster** |
-| `mkp_100x10` | 5 s | **`1584.0` / dual `1585.0` (0.06% gap, 26k nodes)** *(and closed `Optimal 1584` in 4.66 s on paired run)* | `Time limit` (`1581.0` / dual `1590.0`, 0.57% gap) | **ZZ beats HiGHS on both UB (+3) & dual (+5), 9× tighter gap** |
+| `mkp_30x5` | 2 s | **`Optimal` (`461`) in 32.7 ms** (45 nodes) | `Optimal` (`461`) in 69.9 ms | **Kortral 2.14× faster** |
+| `mkp_60x8` | 2 s | **`Optimal` (`989`) in 70.1 ms** (169 nodes) | `Optimal` (`989`) in 241.8 ms | **Kortral 3.45× faster** |
+| `mkp_100x10` | 5 s | **`1584.0` / dual `1585.0` (0.06% gap, 26k nodes)** *(and closed `Optimal 1584` in 4.66 s on paired run)* | `Time limit` (`1581.0` / dual `1590.0`, 0.57% gap) | **Kortral beats HiGHS on both UB (+3) & dual (+5), 9× tighter gap** |
 
 ### 2.4 Statistical Physics Apple Silicon Metal GPU Parallel Tempering (512 Replicas, 1 s) vs. CPU Tabu
 
-| Instance | Vertices / Edges | **ZZ Metal GPU PT (512 replicas, 1 s)** | GPU Throughput | **ZZ CPU Tabu (`cut-flip`, 1 s)** | Outcome |
+| Instance | Vertices / Edges | **Kortral Metal GPU PT (512 replicas, 1 s)** | GPU Throughput | **Kortral CPU Tabu (`cut-flip`, 1 s)** | Outcome |
 |---|---:|---:|---:|---:|---|
 | `t3g7_5555` (3D Spin Glass) | 343 / 1,029 | **`28,272,175`** (3,265 swaps) | **495.5M proposals/s (188× CPU)** | `28,205,224` | **GPU wins by +66,951** |
 | `g05_100.0` | 100 / 2,475 | **`1,430`** (3,426 swaps) | **76.2M proposals/s (18.4× CPU)** | `1,430` | **Exact optimum tie** |

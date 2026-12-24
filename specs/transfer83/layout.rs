@@ -1,5 +1,5 @@
 // Compiled by probe.py alongside temporary instrumented copies of the solver.
-use edgesolver::{lp::LinearProgram, mps::parse};
+use kortral::{lp::LinearProgram, mps::parse};
 use std::time::Instant;
 mod expose;
 #[path = "../../src/search/mip/service.rs"]
