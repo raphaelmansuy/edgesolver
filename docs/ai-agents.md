@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Tool inputs and outputs](../skills/kortral/references/schemas.md) · [Agent skill](../skills/kortral/SKILL.md)
 
-An AI assistant is good at reading a messy email and bad at finding the best of a billion plans. Kortral is the opposite. Connect the two, and the assistant writes the model while Kortral does the arithmetic.
+An AI assistant is good at reading a messy email. Whether its plan is the best one, or even a correct one, you cannot see. Kortral finds the best plan and proves it. Connect the two, and the assistant writes the model while Kortral does the arithmetic.
 
 ![You ask in plain words, the assistant writes a model, Kortral solves it, and the assistant explains the answer](images/ai-loop.png)
 
@@ -61,6 +61,20 @@ claude mcp add kortral -- /path/to/kortral/target/release/kortral --mcp
 command = "/path/to/kortral/target/release/kortral"
 args = ["--mcp"]
 ```
+
+**Pi** (0.99 or newer)
+
+```bash
+pi mcp add kortral -- /path/to/kortral/target/release/kortral --mcp
+```
+
+**Grok in the terminal**
+
+```bash
+grok mcp add kortral -- /path/to/kortral/target/release/kortral --mcp
+```
+
+**ChatGPT, Grok Bot and Claude on the web** cannot see a program on your computer. Page 10 of the [PDF guide](kortral-ai-agent-guide.pdf) explains the tunnel for ChatGPT and the shared server for the others.
 
 **OpenCode** (`opencode.json`)
 
@@ -250,6 +264,7 @@ Hard models can take minutes. If the assistant supports MCP tasks, a solve with 
 
 ## Read more
 
+- [From messy emails to the best plan](kortral-ai-agent-guide.pdf), an illustrated PDF guide with one business case and a test of AI models with and without Kortral
 - [Five days with an AI agent and Kortral](ai-agent-scenarios.md), realistic requests with models and results
 - [AI agents that calculate instead of guess](articles/neuro-symbolic-ai-agents-with-kortral.md), an article on why this works
 - [HXM and FlatZinc guide](../skills/kortral/references/hxm-guide.md), for schedules and curves

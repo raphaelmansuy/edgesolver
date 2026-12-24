@@ -1,0 +1,37 @@
+{
+  "variables": [
+    {"name": "chain_city", "type": "integer", "lb": 0, "ub": 1800},
+    {"name": "chain_trekking", "type": "integer", "lb": 0, "ub": 900},
+    {"name": "bikeshare_city", "type": "integer", "lb": 0, "ub": 1600},
+    {"name": "post_cargo", "type": "integer", "lb": 0, "ub": 700},
+    {"name": "dealers_city", "type": "integer", "lb": 0, "ub": 900},
+    {"name": "dealers_trekking", "type": "integer", "lb": 0, "ub": 1100},
+    {"name": "webshop_city", "type": "integer", "lb": 0, "ub": 500},
+    {"name": "webshop_trekking", "type": "integer", "lb": 0, "ub": 700},
+    {"name": "webshop_cargo", "type": "integer", "lb": 0, "ub": 150},
+    {"name": "nordic_trekking", "type": "integer", "lb": 0, "ub": 800},
+    {"name": "keep_chain", "type": "binary", "lb": 0},
+    {"name": "keep_bikeshare", "type": "binary", "lb": 0},
+    {"name": "keep_post", "type": "binary", "lb": 0},
+    {"name": "keep_nordic", "type": "binary", "lb": 0},
+    {"name": "use_second_source", "type": "binary", "lb": 0, "ub": 1},
+    {"name": "second_source_packs", "type": "integer", "lb": 0, "ub": 1500},
+    {"name": "use_second_shift", "type": "binary", "lb": 0, "ub": 1},
+    {"name": "extra_hours", "type": "continuous", "lb": 0, "ub": 4000}
+  ],
+  "constraints": [
+    {"name": "battery_packs", "terms": {"chain_city": 1, "chain_trekking": 1, "bikeshare_city": 1, "post_cargo": 2, "dealers_city": 1, "dealers_trekking": 1, "webshop_city": 1, "webshop_trekking": 1, "webshop_cargo": 2, "nordic_trekking": 1, "second_source_packs": -1}, "sense": "<=", "rhs": 6000},
+    {"name": "factory_hours", "terms": {"chain_city": 2.2, "chain_trekking": 3.0, "bikeshare_city": 2.2, "post_cargo": 5.5, "dealers_city": 2.2, "dealers_trekking": 3.0, "webshop_city": 2.2, "webshop_trekking": 3.0, "webshop_cargo": 5.5, "nordic_trekking": 3.0, "extra_hours": -1}, "sense": "<=", "rhs": 15000},
+    {"name": "second_source_at_least_600", "terms": {"second_source_packs": 1, "use_second_source": -600}, "sense": ">=", "rhs": 0},
+    {"name": "second_source_at_most_1500", "terms": {"second_source_packs": 1, "use_second_source": -1500}, "sense": "<=", "rhs": 0},
+    {"name": "extra_hours_need_second_shift", "terms": {"extra_hours": 1, "use_second_shift": -4000}, "sense": "<=", "rhs": 0},
+    {"name": "chain_80_percent_city", "terms": {"chain_city": 1, "keep_chain": -1440}, "sense": ">=", "rhs": 0},
+    {"name": "chain_80_percent_trekking", "terms": {"chain_trekking": 1, "keep_chain": -720}, "sense": ">=", "rhs": 0},
+    {"name": "bikeshare_all_or_nothing", "terms": {"bikeshare_city": 1, "keep_bikeshare": -1600}, "sense": "=", "rhs": 0},
+    {"name": "post_90_percent", "terms": {"post_cargo": 1, "keep_post": -630}, "sense": ">=", "rhs": 0},
+    {"name": "nordic_at_least_500", "terms": {"nordic_trekking": 1, "keep_nordic": -500}, "sense": ">=", "rhs": 0},
+    {"name": "nordic_at_most_800", "terms": {"nordic_trekking": 1, "keep_nordic": -800}, "sense": "<=", "rhs": 0},
+    {"name": "dealers_at_least_30_percent", "terms": {"dealers_city": 1, "dealers_trekking": 1}, "sense": ">=", "rhs": 600.0}
+  ],
+  "objective": {"sense": "max", "terms": {"chain_city": 310, "chain_trekking": 420, "bikeshare_city": 265, "post_cargo": 890, "dealers_city": 345, "dealers_trekking": 455, "webshop_city": 420, "webshop_trekking": 540, "webshop_cargo": 1150, "nordic_trekking": 470, "keep_chain": 320000, "keep_bikeshare": 240000, "keep_post": 280000, "keep_nordic": 60000, "use_second_source": -45000, "second_source_packs": -85, "use_second_shift": -60000, "extra_hours": -14}, "offset": -900000}
+}

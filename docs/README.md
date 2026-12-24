@@ -12,6 +12,7 @@ New here? [Play a game](https://raphaelmansuy.github.io/kortral/) first. It is t
 
 - [Studio](https://raphaelmansuy.github.io/kortral/studio/): write a model and solve it in your browser.
 - [AI agents](ai-agents.md): connect Claude, Cursor, VS Code, Codex or your own agent.
+- [From messy emails to the best plan (PDF)](kortral-ai-agent-guide.pdf): an illustrated guide for managers and builders, with a test of AI models with and without Kortral.
 - [Five days with an AI agent and Kortral](ai-agent-scenarios.md): realistic business requests, from the first email to the final reply.
 - [Tutorials](tutorials.md): the command line, Python, routing, scheduling, curves, graphics cards, Rust and C.
 - [WebAssembly guide](../bindings/wasm/README.md): put Kortral in a web page.

@@ -48,6 +48,8 @@ fs.cpSync(path.join(here, "src/js"), path.join(dist, "assets/js"), { recursive: 
 for (const f of fs.readdirSync(path.join(here, "src/games"))) if (f !== "content.js") fs.cpSync(path.join(here, "src/games", f), path.join(dist, "assets/games", f));
 fs.cpSync(path.join(here, "src/styles/site.css"), path.join(dist, "assets/site.css"));
 fs.cpSync(path.join(here, "../bindings/wasm/kortral.js"), path.join(dist, "assets/js/kortral.js"));
+fs.cpSync(path.join(here, "../docs/kortral-ai-agent-guide.pdf"), path.join(dist, "assets/kortral-ai-agent-guide.pdf"));
+fs.cpSync(path.join(here, "../docs/images/kortral-guide-cover.png"), path.join(dist, "assets/kortral-guide-cover.png"));
 const packed = gzipSync(wasm, { level: 9 });
 write("assets/kortral_wasm.wasm.gz", packed);
 const size = `${(packed.length / 1e6).toFixed(1)} MB`;
@@ -81,7 +83,7 @@ if (process.argv.includes("--docs")) fs.writeFileSync(path.join(here, "../docs/b
 
 if (process.argv.includes("--serve")) {
   const port = Number(process.argv[process.argv.indexOf("--serve") + 1]) || 4173;
-  const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".xml": "application/xml", ".gz": "application/gzip" };
+  const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".pdf": "application/pdf", ".woff2": "font/woff2", ".xml": "application/xml", ".gz": "application/gzip" };
   http.createServer((req, res) => {
     let file = path.join(dist, decodeURIComponent(new URL(req.url, "http://x").pathname).replace(/^\/kortral/, ""));
     if (file.startsWith(dist) && fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
