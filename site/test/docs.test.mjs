@@ -53,7 +53,7 @@ test("only the current product name is used", () => {
   const old = /edge[-_ ]?solver|\b(lib)?zz(?![a-z])/i;
   const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).stdout.split("\n").filter(Boolean);
   // Raw records keep the name of their time. Some scripts match labels inside those records.
-  const record = /^specs\/.*\.(patch|csv|txt|json|jsonl|gz)$|^scripts\/|^site\/test\/docs\.test\.mjs$|\.(png|jpg|woff2)$/;
+  const record = /^specs\/.*\.(patch|csv|txt|json|jsonl|gz)$|^scripts\/|^site\/test\/docs\.test\.mjs$|\.(png|jpg|woff2|pdf)$/;
   const hits = [...new Set([...tracked, ...DOCS])].filter((f) => !record.test(f) && fs.existsSync(path.join(root, f)) && old.test(read(f)));
   assert.deepEqual(hits, []);
 });
