@@ -10,6 +10,7 @@
 //! # Ok::<(), String>(())
 //! ```
 #![forbid(unsafe_code)]
+pub mod agent;
 pub mod cert;
 pub mod cluster;
 pub mod fzn_fmt;
@@ -17,6 +18,7 @@ pub mod hxm;
 pub mod ir;
 pub mod lp_fmt;
 pub mod lsp;
+pub mod mcp;
 pub mod median;
 mod model;
 pub mod mps;

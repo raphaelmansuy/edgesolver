@@ -1,7 +1,7 @@
 //! Zero-Dependency Language Server Protocol (LSP 3.17) server for Hexaly Modeler (`.hxm`).
 //!
 //! Launches via `kortral --lsp` over standard `Content-Length` JSON-RPC 2.0 stdio,
-//! reusing ZZ Solver's exact `.hxm` parser & compiler (`crate::hxm`) as the Single Source
+//! reusing Kortral's exact `.hxm` parser & compiler (`crate::hxm`) as the Single Source
 //! of Truth for live diagnostics, hover documentation, autocompletion, and document symbols!
 use crate::hxm;
 use serde_json::{Value, json};

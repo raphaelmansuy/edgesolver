@@ -30,7 +30,7 @@ cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings
 
-# 3. Run the full release test suite (453 unit, integration, and doc tests)
+# 3. Run the full release test suite (457 unit, integration, MCP, and doc tests)
 cargo test --locked --release
 
 # 4. Build WebAssembly & run real V8 WebAssembly tests

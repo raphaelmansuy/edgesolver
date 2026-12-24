@@ -9,6 +9,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
 [![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
 [![WebAssembly](https://img.shields.io/badge/WASM-wasm32--unknown--unknown%20(2.24%20MB%20gz)-654FF0.svg)](bindings/wasm/README.md)
+[![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28%20Built--In%20Server-10B981.svg)](skills/kortral/SKILL.md)
 [![Lean 4 Proofs](https://img.shields.io/badge/Lean%204%20KortralCert-33%20theorems%20%C2%B7%200%20sorry-informational.svg)](formal/kortralcert/)
 
 See the latest verified [**231-Model Frozen MIPLIB 2017 & 15 s Generalization Report (Wave 20 · Spec 110)**](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md), the [**Full WebAssembly & V8 Verification Report (Wave 21 · Spec 111)**](specs/111-wave21-full-wasm32-web-solver-app.md), and earlier baseline assessments ([Spec 67](specs/67-edgesolver-assessment.md), [Spec 70](specs/70-integrity-and-bounds.md)) for full methodology, reproducible comparisons, and limitations.
@@ -83,7 +84,7 @@ cd kortral
 # Build the pure safe Rust release binary
 cargo build --locked --release
 
-# Run the full verification suite (453 unit, integration, and doc tests)
+# Run the full verification suite (457 unit, integration, and doc tests)
 cargo test --locked --release
 
 # Solve your first model (.hxm)
@@ -112,6 +113,10 @@ kortral MODEL.mps [hxTimeLimit=S] [hxSeed=N] [--proof OUT.vipr] [--iis]
 kortral MODEL.lp  [hxTimeLimit=S] [hxSeed=N]
 kortral MODEL.nl  [hxTimeLimit=S] [hxSeed=N]
 kortral MODEL.fzn [hxTimeLimit=S]
+kortral --solve-json [FILE|-] [--iis] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]
+kortral --check-hxm  [FILE|-]
+kortral --mcp
+kortral --capabilities
 kortral pmedian GRAPH [--seed N] [--starts N]
 kortral kmeans  CSV K [--seed N] [--starts N]
 kortral --lsp
@@ -496,6 +501,47 @@ In Rust, [`kortral::cert::tape::ProofTape`](src/cert/tape.rs) records auditable 
 
 ---
 
+### Tutorial 11: AI Agents — Built-In MCP Server (`2026-07-28`), `SKILL.md` & JSON Stdin CLI
+
+Kortral is built from first principles to be used directly by AI Agents (**OpenCode**, **Claude Code**, **Claude Desktop**, **Codex**, **Cursor**, **LangGraph**) with **zero external runtime dependencies**:
+
+- **Native Built-In MCP Server (`kortral --mcp`):** Implements the **December 2026 MCP `2026-07-28` specification** (stateless per-request `_meta`, mandatory `server/discover`, `resultType: "complete"`, `ttlMs`/`cacheScope`, JSON Schema 2020-12 `inputSchema` + `outputSchema`, `structuredContent`, `-32022` version errors) **and** legacy `initialize` (`2025-11-25`..`2024-11-05`) simultaneously.
+- **7 Read-Only Agent Tools:** `kortral_solve_model` (named JSON LP/MILP + optional shadow prices & Lean 4 `KortralCert`), `kortral_diagnose_iis` (named Minimal IIS), `kortral_pareto_sweep` (2-objective frontier), `kortral_solve_vrp` (CVRP routing), `kortral_solve_text` (`.hxm`/`.lp`/`.mps`/`.nl`/`.fzn`), `kortral_check_hxm` (syntax validator), and `kortral_capabilities`, plus 4 on-demand modeling resources and 3 workflow prompts.
+- **Agent Skill & Discoverability Pack:** [`skills/kortral/SKILL.md`](skills/kortral/SKILL.md) (progressive-disclosure skill with decision tree & verification protocol), [`AGENTS.md`](AGENTS.md), and [`llms.txt`](llms.txt).
+
+#### Register in OpenCode (`opencode.json`) or Claude / Cursor (`mcpServers`)
+
+```json
+{
+  "mcpServers": {
+    "kortral": {
+      "command": "/path/to/kortral/target/release/kortral",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+#### Direct Agent CLI Pipe (Zero Temp Files)
+
+```bash
+./target/release/kortral --solve-json - --duals << 'EOF'
+{
+  "variables": [
+    { "name": "tables", "type": "continuous", "lb": 0, "ub": 40 },
+    { "name": "chairs", "type": "continuous", "lb": 0, "ub": 80 }
+  ],
+  "constraints": [
+    { "name": "labor", "terms": { "tables": 2, "chairs": 1 }, "sense": "<=", "rhs": 100 },
+    { "name": "wood",  "terms": { "tables": 1, "chairs": 1 }, "sense": "<=", "rhs": 80 }
+  ],
+  "objective": { "sense": "max", "terms": { "tables": 40, "chairs": 30 } }
+}
+EOF
+```
+
+---
+
 ## Benchmark Evidence · December 2026
 
 ### 1. Frozen 231-Model MIPLIB 2017 Benchmark vs. 4-Thread HiGHS 1.16.1 (Wave 20 · [Spec 110](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md))
@@ -543,6 +589,7 @@ kortral/
 │   ├── hxm/                     # .hxm lexer, parser, compiler, template cache
 │   ├── mps.rs, lp_fmt.rs, nl_fmt.rs, fzn_fmt.rs  # Standard file-format parsers
 │   ├── lsp.rs                   # JSON-RPC 2.0 Language Server (`kortral --lsp`)
+│   ├── agent.rs, mcp.rs         # AI-Agent JSON core & built-in MCP 2026-07-28 server (`kortral --mcp`)
 │   ├── cert/tape.rs             # Auditable ProofTape & Lean 4 KortralCert certificate emitter
 │   └── search/                  # Modular optimization engines:
 │       ├── mip.rs, mip/async_bc.rs     # Async work-stealing B&C, live ALNS, Symmetry, VIPR, Callbacks
@@ -565,10 +612,12 @@ kortral/
 │   ├── wgpu/                    # Cross-platform Vulkan/Metal/DX12 WebGPU HPR-LP + Batched SpMM
 │   ├── metal/                   # Native Apple Silicon Metal shaders & runner
 │   └── cuda/                    # Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM
+├── skills/kortral/              # Open Agent Skill (`SKILL.md` + progressive-disclosure references)
+├── AGENTS.md, llms.txt          # AI-agent repository guide & LLM documentation index
 ├── editors/vscode-hxm/          # VS Code syntax highlighting & LSP client extension
 ├── docs/articles/               # Deep-dive technical articles (Neuro-Symbolic AI & Lean 4 Verification)
 ├── examples/                    # Runnable .hxm and Rust examples
-├── tests/                       # 453 unit, integration, soundness, and regression tests
+├── tests/                       # 457 unit, integration, soundness, MCP, and regression tests
 ├── scripts/                     # Frozen 231-model benchmark harness, vendor quality gate, VIPR checker
 └── specs/                       # Full architecture blueprints & verified wave-by-wave results
 ```
@@ -592,7 +641,7 @@ cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings
 
-# Full release test suite (453 tests) & reference quality gate
+# Full release test suite (457 tests) & reference quality gate
 cargo test --locked --release
 cargo build --locked --release
 python3 scripts/vendor.py --check-quality

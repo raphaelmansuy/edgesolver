@@ -1,0 +1,19 @@
+# Kortral
+
+> Pure safe Rust (`#![forbid(unsafe_code)]`) multi-paradigm mathematical optimization engine (LP, MILP, CVRP, CP-SAT/FlatZinc, NLP, Global MINLP) running natively on CPUs, in web browsers via WebAssembly (`wasm32-unknown-unknown`), and optionally on GPUs, with a built-in MCP `2026-07-28` server (`kortral --mcp`) and 33 zero-`sorry` Lean 4 formal soundness theorems (`KortralCert`).
+
+## AI Agent Integration
+- [Agent Skill (`SKILL.md`)](skills/kortral/SKILL.md): Decision tree, closed-loop verification protocol, MCP `2026-07-28` setup, and CLI pipe recipes.
+- [Agent JSON Schemas](skills/kortral/references/schemas.md): Complete schemas for `kortral_solve_model`, `kortral_diagnose_iis`, `kortral_pareto_sweep`, `kortral_solve_vrp`, and `kortral_solve_text`.
+- [HXM & FlatZinc Reference](skills/kortral/references/hxm-guide.md): Templates for nonlinear/MINLP `.hxm` and CP-SAT `.fzn` models.
+- [Repository Agent Guide (`AGENTS.md`)](AGENTS.md): Engineering invariants and verification commands.
+
+## Core Documentation
+- [README](README.md): Architecture, quick start, 10 tutorials, and verified Wave 20–21 benchmarks.
+- [WebAssembly Browser SDK & Studio](bindings/wasm/README.md): Zero-backend `wasm32-unknown-unknown` build (`2.24 MB` gzipped), ES Module/TS API, and Web Worker app.
+- [Lean 4 Soundness Kernel (`KortralCert`)](formal/kortralcert/KortralCert.lean): Zero-Mathlib Lean 4 proofs (`Farkas.lean`, `Presolve.lean`, `ProofTape.lean`).
+- [Neuro-Symbolic AI Agents Article](docs/articles/neuro-symbolic-ai-agents-with-kortral.md): Production agentic optimization patterns.
+- [Formally Verified Optimization Article](docs/articles/lean4-formally-verified-optimization-kortral.md): Zero-trust Lean 4 + Kortral architecture.
+- [231-Model Frozen MIPLIB Benchmark (Spec 110)](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md): Verified results vs. 4-thread HiGHS 1.16.1.
+- [Full WASM32 Verification (Spec 111)](specs/111-wave21-full-wasm32-web-solver-app.md): Real V8 WebAssembly MIPLIB & multi-paradigm test report.
+- [Dual Licensing](LICENSING.md): GNU AGPL-3.0-or-later and Commercial License.
