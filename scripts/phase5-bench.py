@@ -23,8 +23,8 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ZZ_BIN = ROOT / "target" / "release" / "edgesolver"
-ZZ_METAL = ROOT / "target" / "release" / "edgesolver-metal"
+ZZ_BIN = ROOT / "target" / "release" / "kortral"
+ZZ_METAL = ROOT / "target" / "release" / "kortral-metal"
 VENDOR = ROOT / "tmp" / "vendor"
 PDPTW_HXM = ROOT / "tmp" / "pdptw_vendor" / "pdptw" / "pdptw.hxm"
 PDPTW_DIR = ROOT / "tmp" / "pdptw_vendor" / "pdptw" / "instances"

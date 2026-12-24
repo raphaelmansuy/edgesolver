@@ -1,4 +1,4 @@
-use edgesolver::{Status, hxm, solve, vrp_cg::cvrp_bpc_exact_bound};
+use kortral::{Status, hxm, solve, vrp_cg::cvrp_bpc_exact_bound};
 use std::{collections::BTreeMap, time::Duration};
 
 #[test]
@@ -186,7 +186,7 @@ fn marchand_wolsey_aggregated_vub_cmir_closes_lot_sizing_root_gap() {
     // Classic multi-period fixed-charge lot-sizing MILP (`s_{t-1} + x_t - s_t == d_t`, `x_t <= M * y_t`):
     // Naive LP relaxation has huge gap (~15% of optimal); Marchand–Wolsey VUB bound-substitution +
     // multi-row aggregation c-MIR cuts close >85% of the root gap & prove exact optimality in < 20 nodes!
-    use edgesolver::{lp::LinearProgram, mip::solve_mip};
+    use kortral::{lp::LinearProgram, mip::solve_mip};
     let t = 8usize;
     let d = [12.0, 15.0, 10.0, 18.0, 14.0, 11.0, 16.0, 13.0];
     let big_m = 60.0;

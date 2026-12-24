@@ -1,10 +1,10 @@
 //! Cross-Platform Vulkan (Linux NVIDIA/AMD) / Metal (macOS) / DX12 (Windows) WGPU Compute Runner
-//! (`edgesolver-wgpu lp-bin`) executing our vendor-neutral `hpr_lp.wgsl` HPR-LP 2.0 shader!
+//! (`kortral-wgpu lp-bin`) executing our vendor-neutral `hpr_lp.wgsl` HPR-LP 2.0 shader!
 //!
-//! Speaks the exact same binary stdin/stdout IPC protocol as `edgesolver-metal lp-bin`, auto-discovered
-//! by `edgesolver`'s `#![forbid(unsafe_code)]` GPU bridge (`src/search/gpu.rs`).
+//! Speaks the exact same binary stdin/stdout IPC protocol as `kortral-metal lp-bin`, auto-discovered
+//! by `kortral`'s `#![forbid(unsafe_code)]` GPU bridge (`src/search/gpu.rs`).
 use bytemuck::{Pod, Zeroable};
-use edgesolver::lp::{LinearProgram, LpStatus};
+use kortral::lp::{LinearProgram, LpStatus};
 use std::{
     io::{self, Read, Write},
     time::Instant,
@@ -68,7 +68,7 @@ fn run_wgpu_hpr(lp: &LinearProgram, tol: f64, max_iters: usize) -> Result<WgpuHp
     .ok_or_else(|| "no WGPU compute adapter available".to_owned())?;
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
-            label: Some("edgesolver-wgpu"),
+            label: Some("kortral-wgpu"),
             required_features: wgpu::Features::empty(),
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -371,7 +371,7 @@ fn run_wgpu_hpr(lp: &LinearProgram, tol: f64, max_iters: usize) -> Result<WgpuHp
     ))
 }
 
-/// Live Batched Multi-Probe GPU `SpMM` Benchmark (`edgesolver-wgpu spmm-batch-bench <m> <n> <batch> <iters>`):
+/// Live Batched Multi-Probe GPU `SpMM` Benchmark (`kortral-wgpu spmm-batch-bench <m> <n> <batch> <iters>`):
 /// Runs `batch` simultaneous MILP Strong-Branching / MINLP OBBT LPs sharing ONE sparse matrix `A`
 /// (`A * X` with `B = 64` columns) in ONE WebGPU/Metal/Vulkan compute loop!
 fn run_wgpu_spmm_batch_bench(m: usize, n: usize, batch: usize, iters: usize) -> Result<(), String> {
@@ -384,7 +384,7 @@ fn run_wgpu_spmm_batch_bench(m: usize, n: usize, batch: usize, iters: usize) -> 
     .ok_or_else(|| "no WGPU adapter".to_owned())?;
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
-            label: Some("edgesolver-wgpu-spmm"),
+            label: Some("kortral-wgpu-spmm"),
             required_features: wgpu::Features::empty(),
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -650,7 +650,7 @@ fn run_wgpu_spmm_batch_bench(m: usize, n: usize, batch: usize, iters: usize) -> 
     Ok(())
 }
 
-/// Production Binary IPC Runner for Live Batched GPU `SpMM` (`edgesolver-wgpu spmm-batch-bin`):
+/// Production Binary IPC Runner for Live Batched GPU `SpMM` (`kortral-wgpu spmm-batch-bin`):
 /// Streams ONE shared sparse matrix `A` + `batch` probe objectives/bounds from stdin, runs
 /// `hpr_spmm_primal_batch` & `hpr_spmm_dual_batch` in parallel GPU workgroups, and streams back
 /// `batch * m` dual vectors (`f64`) for exact CPU Neumaier–Shcherbina safe dual certification!
@@ -728,7 +728,7 @@ fn run_wgpu_spmm_batch_bin() -> Result<(), String> {
     .ok_or_else(|| "no WGPU adapter".to_owned())?;
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
-            label: Some("edgesolver-wgpu-spmm-bin"),
+            label: Some("kortral-wgpu-spmm-bin"),
             required_features: wgpu::Features::empty(),
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -985,7 +985,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("spmm-batch-bin") {
         run_wgpu_spmm_batch_bin().unwrap_or_else(|e| {
-            eprintln!("edgesolver-wgpu spmm-batch-bin error: {e}");
+            eprintln!("kortral-wgpu spmm-batch-bin error: {e}");
             std::process::exit(2);
         });
         return;
@@ -996,14 +996,14 @@ fn main() {
         let batch: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(64);
         let iters: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(100);
         run_wgpu_spmm_batch_bench(m, n, batch, iters).unwrap_or_else(|e| {
-            eprintln!("edgesolver-wgpu spmm error: {e}");
+            eprintln!("kortral-wgpu spmm error: {e}");
             std::process::exit(2);
         });
         return;
     }
     if args.get(1).map(String::as_str) != Some("lp-bin") {
         eprintln!(
-            "Usage: edgesolver-wgpu lp-bin <tol> <secs> | spmm-batch-bench <m> <n> <batch> <iters>"
+            "Usage: kortral-wgpu lp-bin <tol> <secs> | spmm-batch-bench <m> <n> <batch> <iters>"
         );
         std::process::exit(1);
     }
@@ -1054,7 +1054,7 @@ fn main() {
     );
     let _t0 = Instant::now();
     let (status, x, y, _safe_dual, iters) = run_wgpu_hpr(&lp, tol, 800).unwrap_or_else(|e| {
-        eprintln!("edgesolver-wgpu error: {e}");
+        eprintln!("kortral-wgpu error: {e}");
         std::process::exit(2);
     });
 

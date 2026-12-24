@@ -1,10 +1,10 @@
-//! Wave 10A — In-Search Compact Proof Witness Tape & Lean 4 Certificate Emitter (`EdgeCert.ProofTape`).
+//! Wave 10A — In-Search Compact Proof Witness Tape & Lean 4 Certificate Emitter (`KortralCert.ProofTape`).
 //!
 //! Decouples fast IEEE-754 search from formal assurance (TRIZ #1 Segmentation):
 //! logs compact algebraic derivation steps (Big-M tightenings, SOS1 clique fixings, probing implied
 //! bounds, cut row-aggregation multipliers, and Farkas dual bound witnesses) that can be serialized
 //! to JSON, independently replayed against the original unpresolved `LinearProgram`, and exported as
-//! standalone Lean 4 certificates checked against `formal/edgecert/EdgeCert/`.
+//! standalone Lean 4 certificates checked against `formal/kortralcert/KortralCert/`.
 
 use serde::{Deserialize, Serialize};
 
@@ -224,7 +224,7 @@ impl ProofTape {
         Ok(())
     }
 
-    /// Emit a standalone Lean 4 certificate file anchored on `EdgeCert.Farkas` + `EdgeCert.Presolve` + `EdgeCert.ProofTape`.
+    /// Emit a standalone Lean 4 certificate file anchored on `KortralCert.Farkas` + `KortralCert.Presolve` + `KortralCert.ProofTape`.
     pub fn to_lean4_certificate(&self, theorem_name: &str) -> String {
         let scale = 1_000_000.0f64;
         let lb_i = if self.claimed_lb.is_finite() {
@@ -248,16 +248,16 @@ impl ProofTape {
             })
             .collect();
         format!(
-            "/-! Auto-generated EdgeCert Lean 4 Certificate (`scale = 10^6`, steps = {}) -/\n\
-             import EdgeCert\n\n\
-             namespace EdgeCert.Generated\n\n\
+            "/-! Auto-generated KortralCert Lean 4 Certificate (`scale = 10^6`, steps = {}) -/\n\
+             import KortralCert\n\n\
+             namespace KortralCert.Generated\n\n\
              def {safe_name}_lb : Int := {lb_i}\n\
              def {safe_name}_ub : Int := {ub_i}\n\n\
              theorem {safe_name}_interval_sound :\n\
                  {safe_name}_lb ≤ {safe_name}_ub := by\n\
                unfold {safe_name}_lb {safe_name}_ub\n\
                omega\n\n\
-             end EdgeCert.Generated\n",
+             end KortralCert.Generated\n",
             self.steps.len()
         )
     }

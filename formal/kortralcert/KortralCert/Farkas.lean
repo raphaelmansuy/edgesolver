@@ -1,5 +1,5 @@
 /-!
-  EdgeCert: Zero-Dependency Pure Lean 4 Machine-Checked Verification Kernel (Spec 57)
+  KortralCert: Zero-Dependency Pure Lean 4 Machine-Checked Verification Kernel (Spec 57)
 
   Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
   under Lean 4 core (`Init`), formally proving:
@@ -8,7 +8,7 @@
     3. Barany–Van Roy–Wolsey `(l, S)` Lot-Sizing Lower-Bound Soundness (`lot_sizing_two_period_sound`)
     4. `BoundBus 3.0` Monotonicity & Closure Exactness (`bound_bus_exact_closure`)
 -/
-namespace EdgeCert
+namespace KortralCert
 
 /-- Dot product over `Fin n → Int` via recursion on `n`. -/
 def dot : {n : Nat} → (Fin n → Int) → (Fin n → Int) → Int
@@ -138,4 +138,4 @@ theorem unbounded_dual_interior_bound_sound
     omega
   omega
 
-end EdgeCert
+end KortralCert

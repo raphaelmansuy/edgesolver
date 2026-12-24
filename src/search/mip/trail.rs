@@ -441,7 +441,7 @@ pub(super) fn cancel(p: &LinearProgram, guide: &[f64]) -> Option<Vec<f64>> {
         return None;
     }
     let (viol, cost) = eval_primal(p, &x);
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!("mip cancellation pairs={pairs} viol={viol} cost={cost}");
     }
     (viol <= 1e-7).then_some(x)

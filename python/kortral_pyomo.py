@@ -1,11 +1,11 @@
 """
-Drop-In Pyomo-Compatible Python Interface for EdgeSolver (`python/edgesolver_pyomo.py`).
+Drop-In Pyomo-Compatible Python Interface for Kortral (`python/kortral_pyomo.py`).
 
 Allows any Python or Pyomo user to solve `.lp`, `.mps`, `.nl`, or `.fzn` models via
-EdgeSolver with zero external Python dependencies (plus optional VIPR proof export):
+Kortral with zero external Python dependencies (plus optional VIPR proof export):
 
-    from python.edgesolver_pyomo import EdgeSolverInterface
-    solver = EdgeSolverInterface()
+    from python.kortral_pyomo import KortralInterface
+    solver = KortralInterface()
     res = solver.solve_file("model.lp", time_limit=5.0, proof_path="out.vipr")
     # Or directly on a Pyomo ConcreteModel:
     # res = solver.solve_pyomo(pyomo_model, time_limit=5.0)
@@ -18,8 +18,8 @@ import tempfile
 from typing import Any, Dict, Optional
 
 
-class EdgeSolverInterface:
-    """Zero-dependency Python & Pyomo drop-in wrapper around `edgesolver`."""
+class KortralInterface:
+    """Zero-dependency Python & Pyomo drop-in wrapper around `kortral`."""
 
     def __init__(self, executable: Optional[str] = None):
         if executable:
@@ -29,9 +29,9 @@ class EdgeSolverInterface:
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                 "target",
                 "release",
-                "edgesolver",
+                "kortral",
             )
-            self.exe = local if os.path.isfile(local) else (shutil.which("edgesolver") or "edgesolver")
+            self.exe = local if os.path.isfile(local) else (shutil.which("kortral") or "kortral")
 
     def solve_file(
         self,
@@ -55,7 +55,7 @@ class EdgeSolverInterface:
         seed: int = 0,
         fmt: str = "nl",
     ) -> Dict[str, Any]:
-        """Export a Pyomo `ConcreteModel` to `.nl` or `.lp`, solve with EdgeSolver, and load primal values back."""
+        """Export a Pyomo `ConcreteModel` to `.nl` or `.lp`, solve with Kortral, and load primal values back."""
         suffix = ".nl" if fmt == "nl" else ".lp"
         with tempfile.TemporaryDirectory() as td:
             fpath = os.path.join(td, f"pyomo_model{suffix}")

@@ -1,4 +1,4 @@
-"""Zero-dependency Enterprise Python Modeling SDK for EdgeSolver (CPU + Apple Silicon Metal GPU).
+"""Zero-dependency Enterprise Python Modeling SDK for Kortral (CPU + Apple Silicon Metal GPU).
 
 Provides:
   1. `EdgeModel` & `Expr`: Full Hexaly-equivalent Pythonic expression-DAG modeling API
@@ -13,7 +13,7 @@ Provides:
      Studio report (KPI cards, SVG route maps for VRP/PDPTW, SVG Gantt charts for scheduling).
 
 Example:
-    from python.edgesolver_sdk import EdgeModel
+    from python.kortral_sdk import EdgeModel
     m = EdgeModel()
     y = m.bool_var("y")
     x = m.float_var(0.0, 10.0, "x")
@@ -36,10 +36,10 @@ import tempfile
 from typing import Any, Iterable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_BIN = ROOT / "target" / "release" / "edgesolver"
-DEFAULT_METAL_BIN = ROOT / "target" / "release" / "edgesolver-metal"
+DEFAULT_BIN = ROOT / "target" / "release" / "kortral"
+DEFAULT_METAL_BIN = ROOT / "target" / "release" / "kortral-metal"
 _LIB_EXT = ".dylib" if sys.platform == "darwin" else (".dll" if sys.platform == "win32" else ".so")
-DEFAULT_CAPI_LIB = ROOT / "target" / "release" / f"libedgesolver_capi{_LIB_EXT}"
+DEFAULT_CAPI_LIB = ROOT / "target" / "release" / f"libkortral_capi{_LIB_EXT}"
 _CAPI: ctypes.CDLL | None = None
 _CAPI_CHECKED = False
 
@@ -53,18 +53,18 @@ def _load_capi() -> ctypes.CDLL | None:
         return None
     try:
         lib = ctypes.CDLL(str(DEFAULT_CAPI_LIB))
-        lib.edgesolver_version.restype = ctypes.c_char_p
-        lib.edgesolver_free_string.argtypes = [ctypes.c_void_p]
-        lib.edgesolver_solve_hxm_json.argtypes = [
+        lib.kortral_version.restype = ctypes.c_char_p
+        lib.kortral_free_string.argtypes = [ctypes.c_void_p]
+        lib.kortral_solve_hxm_json.argtypes = [
             ctypes.c_char_p,
             ctypes.c_char_p,
             ctypes.c_int64,
             ctypes.c_int32,
             ctypes.c_uint64,
         ]
-        lib.edgesolver_solve_hxm_json.restype = ctypes.c_void_p
-        lib.edgesolver_solve_mps_json.argtypes = [ctypes.c_char_p, ctypes.c_int64, ctypes.c_uint64]
-        lib.edgesolver_solve_mps_json.restype = ctypes.c_void_p
+        lib.kortral_solve_hxm_json.restype = ctypes.c_void_p
+        lib.kortral_solve_mps_json.argtypes = [ctypes.c_char_p, ctypes.c_int64, ctypes.c_uint64]
+        lib.kortral_solve_mps_json.restype = ctypes.c_void_p
         _CAPI = lib
     except OSError:
         _CAPI = None
@@ -75,10 +75,10 @@ def _consume_c_json(lib: ctypes.CDLL, ptr: int) -> dict[str, Any]:
     try:
         raw = ctypes.cast(ptr, ctypes.c_char_p).value.decode("utf-8")
     finally:
-        lib.edgesolver_free_string(ptr)
+        lib.kortral_free_string(ptr)
     parsed = json.loads(raw)
     if "error" in parsed:
-        raise RuntimeError(f"edgesolver C-ABI error: {parsed['error']}")
+        raise RuntimeError(f"kortral C-ABI error: {parsed['error']}")
     return parsed
 
 
@@ -93,7 +93,7 @@ def solve_hxm(
     in_process: bool = True,
     binary: pathlib.Path = DEFAULT_BIN,
 ) -> dict[str, Any]:
-    """Run EdgeSolver on an HXM source string or file path (in-process C-ABI when available, else CLI)."""
+    """Run Kortral on an HXM source string or file path (in-process C-ABI when available, else CLI)."""
     p = pathlib.Path(source_or_path)
     is_file = len(str(source_or_path)) < 512 and p.exists() and p.is_file()
     if in_process and not params and binary == DEFAULT_BIN:
@@ -102,7 +102,7 @@ def solve_hxm(
             src_text = p.read_text() if is_file else str(source_or_path)
             in_bytes = pathlib.Path(input_file).read_bytes() if input_file is not None else None
             tl_ms = int(time_limit * 1000) if time_limit is not None else -1
-            ptr = lib.edgesolver_solve_hxm_json(
+            ptr = lib.kortral_solve_hxm_json(
                 src_text.encode("utf-8"),
                 in_bytes,
                 tl_ms,
@@ -128,7 +128,7 @@ def solve_hxm(
                 cmd.append(f"{k}={v}")
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            raise RuntimeError(f"edgesolver failed: {proc.stderr.strip()}")
+            raise RuntimeError(f"kortral failed: {proc.stderr.strip()}")
         return json.loads(proc.stdout)
 
 
@@ -148,7 +148,7 @@ def solve_mps(
         lib = _load_capi()
         if lib is not None:
             tl_ms = int(time_limit * 1000) if time_limit is not None else -1
-            ptr = lib.edgesolver_solve_mps_json(
+            ptr = lib.kortral_solve_mps_json(
                 pathlib.Path(mps_path).read_bytes(),
                 tl_ms,
                 int(seed or 0),
@@ -164,7 +164,7 @@ def solve_mps(
             cmd.append(f"hxSeed={int(seed)}")
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
-        raise RuntimeError(f"edgesolver failed: {proc.stderr.strip()}")
+        raise RuntimeError(f"kortral failed: {proc.stderr.strip()}")
     return json.loads(proc.stdout)
 
 
@@ -187,7 +187,7 @@ def solve_maxcut_gpu(
         cmd = [str(metal_binary), "maxcut", str(gp), str(time_limit), str(replicas)]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
-            raise RuntimeError(f"edgesolver-metal maxcut failed: {proc.stderr.strip()}")
+            raise RuntimeError(f"kortral-metal maxcut failed: {proc.stderr.strip()}")
         return json.loads(proc.stdout)
 
 
@@ -471,7 +471,7 @@ def export_report_html(
     solution: dict[str, Any],
     out_path: str | pathlib.Path,
     *,
-    title: str = "EdgeSolver Optimization Report",
+    title: str = "Kortral Optimization Report",
     routes: list[list[int]] | None = None,
     coords: dict[int, tuple[float, float]] | None = None,
     depot_coord: tuple[float, float] = (0.0, 0.0),
@@ -479,7 +479,7 @@ def export_report_html(
 ) -> pathlib.Path:
     """Generate a standalone interactive HTML/SVG report (KPIs + Route Map / Gantt Chart)."""
     status = html.escape(str(solution.get("status", "Unknown")))
-    method = html.escape(str(solution.get("method", "edgesolver")))
+    method = html.escape(str(solution.get("method", "kortral")))
     objs = solution.get("objectives", [solution.get("objective")])
     lb = solution.get("lower_bound", solution.get("dual_bound"))
     viol = solution.get("violation", 0.0)
@@ -598,7 +598,7 @@ h1{{margin:0 0 16px;font-size:22px}} h2{{font-size:16px;margin:24px 0 8px;color:
 
 
 class Model:
-    """Ergonomic Pythonic builder for LP / MILP models solved via EdgeSolver's MPS backend."""
+    """Ergonomic Pythonic builder for LP / MILP models solved via Kortral's MPS backend."""
 
     def __init__(self, name: str = "PYMODEL") -> None:
         self.name = name

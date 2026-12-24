@@ -1,6 +1,6 @@
 //! Exercise both representations through public APIs. The scalar variants
 //! deliberately use filtered binders to bypass rectangular specialization.
-use edgesolver::{
+use kortral::{
     Options, Status,
     hxm::{self, Template},
     solve,

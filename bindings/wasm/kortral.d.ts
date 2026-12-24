@@ -23,10 +23,10 @@ export interface JsonVrpInput {
   capacity: number;
 }
 
-export class EdgeSolver {
+export class Kortral {
   static load(
     source: string | URL | Response | BufferSource | WebAssembly.Module
-  ): Promise<EdgeSolver>;
+  ): Promise<Kortral>;
   version(): { name: string; version: string; target: string; formats: string[] };
   solveHxm(source: string, options?: SolveOptions): Record<string, unknown>;
   solveMps(mpsText: string, options?: SolveOptions): Record<string, unknown>;
@@ -38,4 +38,4 @@ export class EdgeSolver {
   solveVrp(vrpInput: JsonVrpInput | string, options?: { timeLimitMs?: number }): Record<string, unknown>;
 }
 
-export default EdgeSolver;
+export default Kortral;

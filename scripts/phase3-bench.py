@@ -13,8 +13,8 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE = ROOT / "tmp" / "edgesolver-baseline"
-UPGRADED = ROOT / "target" / "release" / "edgesolver"
+BASELINE = ROOT / "tmp" / "kortral-baseline"
+UPGRADED = ROOT / "target" / "release" / "kortral"
 RCPSP_HXM = ROOT / "tmp" / "rcpsp_vendor" / "rcpsp" / "rcpsp.hxm"
 RCPSP_DIR = ROOT / "tmp" / "rcpsp_vendor" / "rcpsp" / "instances"
 
@@ -197,7 +197,7 @@ def bench_cvrp_with_bounds(fp, td: pathlib.Path) -> list[dict]:
 
 def bench_python_sdk(td: pathlib.Path) -> dict:
     sys.path.insert(0, str(ROOT))
-    from python.edgesolver import Model, solve_hxm
+    from python.kortral import Model, solve_hxm
 
     r1 = solve_hxm("function model() { x <- int(1, 10); maximize x; }")
     m = Model("SDK_MKP")

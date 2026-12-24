@@ -1,6 +1,6 @@
 //! Zero-Dependency Language Server Protocol (LSP 3.17) server for Hexaly Modeler (`.hxm`).
 //!
-//! Launches via `edgesolver --lsp` over standard `Content-Length` JSON-RPC 2.0 stdio,
+//! Launches via `kortral --lsp` over standard `Content-Length` JSON-RPC 2.0 stdio,
 //! reusing ZZ Solver's exact `.hxm` parser & compiler (`crate::hxm`) as the Single Source
 //! of Truth for live diagnostics, hover documentation, autocompletion, and document symbols!
 use crate::hxm;
@@ -201,7 +201,7 @@ pub fn diagnose_hxm(text: &str) -> Vec<Value> {
                     "end": { "line": line, "character": col + 1 }
                 },
                 "severity": 1,
-                "source": "edgesolver-hxm",
+                "source": "kortral-hxm",
                 "message": msg
             })];
         }
@@ -218,7 +218,7 @@ pub fn diagnose_hxm(text: &str) -> Vec<Value> {
                     "end": { "line": line, "character": col + 1 }
                 },
                 "severity": 1,
-                "source": "edgesolver-hxm",
+                "source": "kortral-hxm",
                 "message": msg
             })];
         }
@@ -289,7 +289,7 @@ impl LspServer {
                                 "documentSymbolProvider": true
                             },
                             "serverInfo": {
-                                "name": "edgesolver-lsp",
+                                "name": "kortral-lsp",
                                 "version": env!("CARGO_PKG_VERSION")
                             }
                         }

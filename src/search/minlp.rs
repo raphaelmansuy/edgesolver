@@ -3398,7 +3398,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
             let obbt_base = rel_lp.with_extra_rows(&[cutoff_row]);
             let obbt_ref = &obbt_base;
             let cand_vars = obbt_candidates(fm.n_orig, &fm.nl_ops, &node.lx, &node.ux);
-            // Live Batched GPU `SpMM` OBBT Accelerator (`EDGESOLVER_GPU=1`):
+            // Live Batched GPU `SpMM` OBBT Accelerator (`KORTRAL_GPU=1`):
             // Solves all `2 * cand_vars.len()` min/max OBBT probes in ONE GPU `SpMM` pass with
             // exact CPU Neumaier–Shcherbina `f64` safe dual certification before CPU refinement!
             if super::gpu::gpu_enabled() && cand_vars.len() >= 4 {

@@ -1,7 +1,7 @@
 //! Regressions for the December 2026 first-principles assessment.
-use edgesolver::{Status, fzn_fmt, lp::LinearProgram, lp_fmt, mip, mps};
+use kortral::{Status, fzn_fmt, lp::LinearProgram, lp_fmt, mip, mps};
 
-fn fzn(s: &str) -> edgesolver::Solution {
+fn fzn(s: &str) -> kortral::Solution {
     fzn_fmt::solve(&fzn_fmt::parse(s).unwrap(), None)
 }
 
@@ -158,7 +158,7 @@ fn vipr_reconstructs_a_complete_tree_and_rejects_incomplete_and_inexact_claims()
         "Minimize\n obj: x\nSubject To\n c: x >= 1.000000001\nBounds\n 0 <= x <= 2\nEnd",
     )
     .unwrap();
-    let bad = edgesolver::cert::ViprCertificate::from_root_dual(&p.lp, Some(vec![1.]), vec![1.]);
+    let bad = kortral::cert::ViprCertificate::from_root_dual(&p.lp, Some(vec![1.]), vec![1.]);
     assert!(bad.to_vipr_string(&p.lp).is_err());
 }
 

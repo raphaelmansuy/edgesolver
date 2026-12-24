@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Wave 10C — Frozen Multi-Suite SOTA Benchmark Harness (EdgeSolver vs. HiGHS 1.16.1).
+"""Wave 10C — Frozen Multi-Suite SOTA Benchmark Harness (Kortral vs. HiGHS 1.16.1).
 
-Reproducibly evaluates a frozen EdgeSolver binary with SHA-256 fingerprint across:
+Reproducibly evaluates a frozen Kortral binary with SHA-256 fingerprint across:
   1. Held-out MIPLIB generalization panel (`specs/94`, 12 models)
   2. MIPLIB collection + MPS INDICATORS panel (`tmp/86`, 12 models)
   3. 31-model MIPLIB 2017 panel
@@ -188,7 +188,7 @@ def eval_panel(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--binary", default="./target/release/edgesolver")
+    ap.add_argument("--binary", default="./target/release/kortral")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument(
         "--expanded",

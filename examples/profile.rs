@@ -1,5 +1,5 @@
 //! Fixed-work benchmark. Run with PROFILE_ALLOC=1 for separate allocation counts.
-use edgesolver::{hxm, solve};
+use kortral::{hxm, solve};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     env, fs,

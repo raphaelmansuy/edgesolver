@@ -95,7 +95,7 @@ pub(super) fn construct(p: &LinearProgram, end: Option<Instant>) -> Option<Vec<f
             }
         }
     }
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!(
             "mip primal closure edges={visits}/{limit} candidate={:?}",
             super::eval_primal(p, &x)

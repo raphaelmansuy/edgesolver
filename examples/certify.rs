@@ -1,4 +1,4 @@
-use edgesolver::{certify_job_shop, hxm};
+use kortral::{certify_job_shop, hxm};
 use std::{env, fs, time::Duration};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<_> = env::args().collect();

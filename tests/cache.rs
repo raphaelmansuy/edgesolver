@@ -1,5 +1,5 @@
 //! Additional acceptance tests for cache-aware kernels.
-use edgesolver::{Status, hxm, median::Graph, solve};
+use kortral::{Status, hxm, median::Graph, solve};
 
 const SHOP: &str = r#"function model(){
   duration={{3,2},{4,1}};
@@ -176,7 +176,7 @@ fn certificate_requires_completed_search_and_survives_reduction() {
 
 #[test]
 fn verify_order_before_trying_to_certify() {
-    use edgesolver::certify_job_shop;
+    use kortral::certify_job_shop;
     let (m, mut opt) = hxm::compile(SHOP, &Default::default(), None).unwrap();
     let good = [vec![0, 1], vec![1, 0]];
     let cert = certify_job_shop(&m, &good, &opt, 1).unwrap();
@@ -206,7 +206,7 @@ fn verify_order_before_trying_to_certify() {
 
 #[test]
 fn native_wide_shop_solve_and_certify() {
-    use edgesolver::certify_job_shop;
+    use kortral::certify_job_shop;
     for n in [33, 65, 100, 129, 1025] {
         let src = format!(
             r#"function model(){{

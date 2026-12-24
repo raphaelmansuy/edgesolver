@@ -313,7 +313,7 @@ impl Inventory {
             }
             self.polish(lp, result, fine, end);
             result.retain_bound(sr.sol.safe_dual_bound);
-            if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+            if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
                 eprintln!(
                     "inventory {:?} bound={} iters={}",
                     sr.sol.status, sr.sol.safe_dual_bound, sr.sol.iterations

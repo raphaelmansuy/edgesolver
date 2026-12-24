@@ -103,7 +103,7 @@ def build(src, dst, legacy, profile):
     print(dst.name, signature.hexdigest(), flush=True)
     flags = ["--release", "--offline", "--locked", "--target-dir", dst / "target"]
     subprocess.run(
-        ["cargo", "build", *flags, "--bin", "edgesolver"], cwd=dst, check=True
+        ["cargo", "build", *flags, "--bin", "kortral"], cwd=dst, check=True
     )
     if profile:
         shutil.copy2(ROOT / "scripts/frontend.rs", dst / "examples")
@@ -187,7 +187,7 @@ def main():
             for trial in range(args.trials + 1):
                 for version in list(bins) if trial % 2 == 0 else list(reversed(bins)):
                     dest = work / f"{name}-{file}-{cap}-{trial}-{version}.sol"
-                    cmd = [bins[version] / "edgesolver", *options, f"{key}={dest}"]
+                    cmd = [bins[version] / "kortral", *options, f"{key}={dest}"]
                     t = perf_counter_ns()
                     process = subprocess.run(
                         cmd, capture_output=True, timeout=120, check=True

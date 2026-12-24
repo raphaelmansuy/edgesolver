@@ -1,4 +1,4 @@
-# Formally Verified Optimization: Pairing EdgeSolver with Lean 4 for Zero-Trust Certificates, Provably Sound Cuts, and AI-Agent Guardrails
+# Formally Verified Optimization: Pairing Kortral with Lean 4 for Zero-Trust Certificates, Provably Sound Cuts, and AI-Agent Guardrails
 
 *Why the future of high-stakes mathematical optimization isn't rewriting solvers inside theorem provers—it's pairing a pure-safe-Rust CPU+GPU engine with a tiny, formally verified Lean 4 trusted kernel.*
 
@@ -13,7 +13,7 @@ Modern optimization solvers live with an uncomfortable mathematical asymmetry:
 
 Every veteran solver team knows this pain. Even the world's most mature commercial solvers (Gurobi, CPLEX, BARON, SCIP, CP-SAT) have **no machine-checked formal proofs** of their presolve reductions, cut inequalities, nonlinear envelopes, or optimality proofs. They rely exclusively on regression testing—and silent soundness bugs still surface in production releases every year.
 
-We saw these exact failure modes firsthand while engineering EdgeSolver:
+We saw these exact failure modes firsthand while engineering Kortral:
 1. Unbounded variables causing `safe_dual_bound` to fall back or mis-sign `(1 ± s) * y` perturbations on MIPLIB's `gen-ip002` and `gen-ip054`.
 2. Subtle capacitated vs. uncapacitated coefficient distinctions (`min(a_j u_j, D_{k,l})` vs. `D_{k,l}`) when deriving Barany–Van Roy–Wolsey `(l, S)` lot-sizing facets.
 3. Zero-load cycles (`q_floor = 0`) during conservative Pareto bucket-graph collapse on `X-n115-k10`.
@@ -21,13 +21,13 @@ We saw these exact failure modes firsthand while engineering EdgeSolver:
 
 **Lean 4** offers a clean, mathematically decisive exit from this trap—not by replacing Rust, but by establishing a **Bidirectional Zero-Trust Architecture**.
 
-![EdgeSolver + Lean 4: Bidirectional Zero-Trust Architecture](../images/lean4-verified-bridge.jpg)
+![Kortral + Lean 4: Bidirectional Zero-Trust Architecture](../images/lean4-verified-bridge.jpg)
 
 ---
 
 ## 2. The Right Boundary: Never Rewrite the Solver in Lean 4
 
-Before detailing how Lean 4 transforms EdgeSolver, it is essential to draw one strict engineering red line:
+Before detailing how Lean 4 transforms Kortral, it is essential to draw one strict engineering red line:
 
 > **Do NOT rewrite Simplex, IPM, Branch-and-Cut, Bucket-Graph VRP, or GPU kernels in Lean 4.**
 
@@ -35,15 +35,15 @@ High-performance numerical optimization depends on hypersparse Gilbert–Peierls
 
 Instead, Lean 4 operates at the **three exact places where mathematical certainty matters most**—with a Trusted Computing Base (TCB) of only a few hundred lines:
 
-1. **Outbound Verification (`EdgeSolver → Lean 4`):** EdgeSolver emits exact mathematical witnesses (**Farkas duals, VIPR 1.0 B&B trees, DRAT/LRAT conflict proofs, Cholesky $LDL^T$ Sum-of-Squares factors**), and a ~400-line formally verified Lean 4 checker validates them in exact rational arithmetic $\mathbb{Q}$.
+1. **Outbound Verification (`Kortral → Lean 4`):** Kortral emits exact mathematical witnesses (**Farkas duals, VIPR 1.0 B&B trees, DRAT/LRAT conflict proofs, Cholesky $LDL^T$ Sum-of-Squares factors**), and a ~400-line formally verified Lean 4 checker validates them in exact rational arithmetic $\mathbb{Q}$.
 2. **Design-Time Soundness Proofs (`formal/theorems/`):** Every polyhedral cut family, nonlinear convex envelope, presolve reduction, and concurrent `BoundBus` invariant is proved **once** in Lean 4 + Mathlib before (or alongside) its Rust implementation.
-3. **Inbound Certifying Oracle (`Lean 4 → EdgeSolver`):** A lightweight `lean-edgesolver` Lake tactic calls `libedgesolver_capi` via C FFI so Lean 4 users—and AI theorem-proving agents—can solve large LP/MILP/SDP/SAT inequality goals in milliseconds and replay the witness inside Lean 4's trusted kernel with zero `axiom`s.
+3. **Inbound Certifying Oracle (`Lean 4 → Kortral`):** A lightweight `lean-kortral` Lake tactic calls `libkortral_capi` via C FFI so Lean 4 users—and AI theorem-proving agents—can solve large LP/MILP/SDP/SAT inequality goals in milliseconds and replay the witness inside Lean 4's trusted kernel with zero `axiom`s.
 
 ---
 
-## 3. Pillar I — Machine-Checked Optimality Certificates (`EdgeCert-Lean4`)
+## 3. Pillar I — Machine-Checked Optimality Certificates (`KortralCert-Lean4`)
 
-EdgeSolver already exports **VIPR 1.0 Branch-and-Bound certificates** (`edgesolver model.mps --proof out.vipr`) and **DRAT conflict logs** (`src/search/cdcl.rs`). Today, an internal Rust verifier checks those proofs.
+Kortral already exports **VIPR 1.0 Branch-and-Bound certificates** (`kortral model.mps --proof out.vipr`) and **DRAT conflict logs** (`src/search/cdcl.rs`). Today, an internal Rust verifier checks those proofs.
 
 Adding a formally verified **Lean 4 Exact-Rational Checker** eliminates even the verifier from the trust chain:
 
@@ -51,7 +51,7 @@ Adding a formally verified **Lean 4 Exact-Rational Checker** eliminates even the
 import Mathlib.Data.Rat.Defs
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 
-namespace EdgeCert
+namespace KortralCert
 
 /-- Exact rational linear inequality `∑ j, a j * x j ≤ b`. -/
 structure RatRow (n : ℕ) where
@@ -81,14 +81,14 @@ Extending this 30-line Farkas kernel with **Chvátal–Gomory / Split rounding**
 
 ### Why This Changes the Market Conversation
 - **Gurobi 13, COPT 9.0, BARON 24, and OR-Tools CP-SAT** do not emit Lean 4 machine-checked optimality proofs.
-- Even if EdgeSolver ran its root LP relaxation on an **NVIDIA H100 GPU (`edgesolver-cuda`)**, the final rationalized dual witness is verified by Lean 4's kernel—making the entire GPU + Rust stack **zero-trust**.
+- Even if Kortral ran its root LP relaxation on an **NVIDIA H100 GPU (`kortral-cuda`)**, the final rationalized dual witness is verified by Lean 4's kernel—making the entire GPU + Rust stack **zero-trust**.
 - In **fiduciary portfolio rebalancing, power-grid commitment, aviation crew scheduling, and neural-network verification**, customers receive an indisputable mathematical proof object rather than *"trust our solver binary."*
 
 ---
 
-## 4. Pillar II — Proving EdgeSolver's Mathematical Core Before Coding Rust
+## 4. Pillar II — Proving Kortral's Mathematical Core Before Coding Rust
 
-Every cut separator, convex envelope, presolve reduction, and concurrent coordination protocol in EdgeSolver rests on a compact mathematical theorem. Proving those theorems in Lean 4 + Mathlib turns silent soundness risks into compile-time guarantees.
+Every cut separator, convex envelope, presolve reduction, and concurrent coordination protocol in Kortral rests on a compact mathematical theorem. Proving those theorems in Lean 4 + Mathlib turns silent soundness risks into compile-time guarantees.
 
 ### Example 1: Barany–Van Roy–Wolsey `(l, S)` Lot-Sizing Convex-Hull Facet (`src/search/cuts.rs`)
 
@@ -123,7 +123,7 @@ Modeling `BoundBus`'s small state machine in Lean 4 proves across **all thread i
 
 ### High-Priority Soundness Proofs in `formal/theorems/`
 
-| EdgeSolver Module | Mathematical Theorem to Mechanize in Lean 4 | Soundness Risk Eliminated |
+| Kortral Module | Mathematical Theorem to Mechanize in Lean 4 | Soundness Risk Eliminated |
 |---|---|---|
 | `src/search/cuts.rs` | Generalized Flow-Cover (GFC) with shared $y_j$ & shifted $l_j$ | Invalid VUB / sign handling on mixed `==` / `>=` rows |
 | `src/search/cuts.rs` | Barany–Van Roy–Wolsey `(l, S)` Lot-Sizing Chain Facets | Capacitated setup over-tightening |
@@ -135,29 +135,29 @@ Modeling `BoundBus`'s small state machine in Lean 4 proves across **all thread i
 
 ---
 
-## 5. Pillar III — Flipping the Arrow: EdgeSolver *Inside* Lean 4 (`lean-edgesolver`)
+## 5. Pillar III — Flipping the Arrow: Kortral *Inside* Lean 4 (`lean-kortral`)
 
 There is a second direction that is arguably **even higher leverage for open-source adoption and academic impact**.
 
 Inside Lean 4 (`Mathlib`), built-in arithmetic decision procedures (`linarith`, `nlinarith`, `omega`, `grind`) are designed for small proof obligations (5–30 constraints). When formalizing real-world engineering, economics, control theory, neural-network verification, or Olympiad/research inequalities with **100–5,000 linear, integer, or polynomial constraints**, native Lean 4 tactics time out.
 
-Because EdgeSolver already provides a **zero-dependency C-ABI shared library (`bindings/c-abi`, `libedgesolver_capi`)**, building a Lake package **`lean-edgesolver`** is remarkably clean:
+Because Kortral already provides a **zero-dependency C-ABI shared library (`bindings/c-abi`, `libkortral_capi`)**, building a Lake package **`lean-kortral`** is remarkably clean:
 
 ```lean
--- Inside any Lean 4 project using `lean-edgesolver`:
+-- Inside any Lean 4 project using `lean-kortral`:
 example (x y z : ℝ)
     (h1 : 2*x + 3*y - z ≤ 10)
     (h2 : -x + 4*y + 2*z ≤ 5)
     (h3 : x ≥ 0) (h4 : y ≥ 0) (h5 : z ≥ 0) :
     x + 2*y + z ≤ 12 := by
-  edgesolver_linarith   -- Calls `libedgesolver_capi` in <1 ms, gets Farkas witness `y`,
+  kortral_linarith   -- Calls `libkortral_capi` in <1 ms, gets Farkas witness `y`,
                         -- replays exact rational dot-product inside Lean 4's kernel!
 ```
 
 ### How Zero-Trust Replay Works Inside Lean 4
-1. The `edgesolver_linarith` / `edgesolver_mip` / `edgesolver_sos` tactic extracts the goal's hypotheses into contiguous CSR arrays.
-2. It calls `edgesolver_solve_csr_f64` (or an exact Farkas/SOS witness endpoint in `libedgesolver_capi`) via Lean 4's native `@[extern "..."]` C FFI.
-3. EdgeSolver computes the dual multipliers $y \ge 0$ (or Cholesky factor $L D L^T$ for polynomial Sum-of-Squares, or VIPR/DRAT proof) in milliseconds.
+1. The `kortral_linarith` / `kortral_mip` / `kortral_sos` tactic extracts the goal's hypotheses into contiguous CSR arrays.
+2. It calls `kortral_solve_csr_f64` (or an exact Farkas/SOS witness endpoint in `libkortral_capi`) via Lean 4's native `@[extern "..."]` C FFI.
+3. Kortral computes the dual multipliers $y \ge 0$ (or Cholesky factor $L D L^T$ for polynomial Sum-of-Squares, or VIPR/DRAT proof) in milliseconds.
 4. The tactic rationalizes the witness to $\mathbb{Q}$ and asks **Lean 4's own trusted kernel** to verify the algebraic identity (`norm_num` / `ring` / `positivity`).
 5. **Result:** 100% kernel-checked Lean 4 proof, zero extra axioms, 100–1,000× faster than native tactics on large constraint systems—and instant adoption across the entire Lean 4 + AI-for-Math community!
 
@@ -165,7 +165,7 @@ example (x y z : ℝ)
 
 ## 6. Pillar IV — End-to-End Verified Guardrails for Autonomous AI Agents
 
-In our companion article ([*Neuro-Symbolic AI Agents with EdgeSolver*](neuro-symbolic-ai-agents-with-edgesolver.md)), we showed how pairing an LLM with EdgeSolver eliminates mathematical hallucinations.
+In our companion article ([*Neuro-Symbolic AI Agents with Kortral*](neuro-symbolic-ai-agents-with-kortral.md)), we showed how pairing an LLM with Kortral eliminates mathematical hallucinations.
 
 One subtle gap remains in high-stakes autonomy: **what if the LLM mis-translates an enterprise safety law or regulatory rule when writing the optimization model?**
 
@@ -174,7 +174,7 @@ Adding **Lean 4 as Layer 3** closes the loop completely:
 ![The 3-Layer Verified Autonomous Decision Stack](../images/lean4-ai-agent-policy-stack.jpg)
 
 1. **Layer 1 — AI Agent (LLM):** Reads messy emails, PDFs, Slack alerts, and ERP state; proposes a model and negotiates trade-offs.
-2. **Layer 2 — EdgeSolver (CPU + GPU):** Solves the mathematical optimization problem (`LP / MILP / VRP / CP / NLP / MINLP`) and produces candidate plan $x^*$ plus certified dual bounds and `--iis` conflict diagnostics.
+2. **Layer 2 — Kortral (CPU + GPU):** Solves the mathematical optimization problem (`LP / MILP / VRP / CP / NLP / MINLP`) and produces candidate plan $x^*$ plus certified dual bounds and `--iis` conflict diagnostics.
 3. **Layer 3 — Compiled Lean 4 Policy Guardrail:** Immutable, human-audited legal and safety laws (FAA pilot duty limits, SEC wash-sale & concentration caps, hospital nurse ratios, electrical transformer thermal invariants) are compiled once in Lean 4. Before $x^*$ can execute, the Lean 4 checker verifies that $x^*$ satisfies every formal policy theorem—rejecting and feeding back the exact violated theorem to the AI Agent if anything is out of bounds.
 
 Neither an LLM hallucination **nor** a solver bug can ever breach a critical safety or compliance invariant.
@@ -196,7 +196,7 @@ Neither an LLM hallucination **nor** a solver bug can ever breach a critical saf
 
 The complete, milestone-driven technical implementation plan—including exact Lake project layout, C-ABI witness extensions, rational lifting tolerances, and GitHub Actions CI integration—is specified in **[`specs/57-lean4-formal-verification-plan.md`](../../specs/57-lean4-formal-verification-plan.md)**:
 
-- **Phase L1 (`formal/edgecert/`):** Exact-rational ($\mathbb{Q}$) Lean 4 verified checker for EdgeSolver Farkas LP & VIPR 1.0 MILP proofs.
-- **Phase L2 (`formal/theorems/`):** Machine-checked Lean 4 + Mathlib soundness proofs for EdgeSolver's 7 highest-risk dual & concurrency theorems.
-- **Phase L3 (`formal/lean-edgesolver/`):** Open-source Lake tactic package binding `libedgesolver_capi` so Lean 4 users and AI provers can invoke EdgeSolver as a zero-trust certifying oracle.
+- **Phase L1 (`formal/kortralcert/`):** Exact-rational ($\mathbb{Q}$) Lean 4 verified checker for Kortral Farkas LP & VIPR 1.0 MILP proofs.
+- **Phase L2 (`formal/theorems/`):** Machine-checked Lean 4 + Mathlib soundness proofs for Kortral's 7 highest-risk dual & concurrency theorems.
+- **Phase L3 (`formal/lean-kortral/`):** Open-source Lake tactic package binding `libkortral_capi` so Lean 4 users and AI provers can invoke Kortral as a zero-trust certifying oracle.
 - **Phase L4 (`formal/policy-guardrails/`):** Reference compiled Lean 4 policy checkers demonstrating the 3-layer verified AI Agent stack (Logistics SLA + Workforce DFA + Portfolio Compliance).

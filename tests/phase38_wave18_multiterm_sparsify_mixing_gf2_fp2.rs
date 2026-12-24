@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     cuts::{separate_gf2_zero_half_cuts, separate_mixing_set_cuts},
     lp::LinearProgram,
@@ -260,8 +260,9 @@ fn wave18d_mixing_set_facet_and_gf2_zero_half_cuts_are_sound_and_separating() {
 
 #[test]
 fn wave18_lean4_theorems_26_to_29_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     for thm in [
         "theorem multiterm_implied_free_subst_sound",
         "theorem equality_row_sparsify_sound",

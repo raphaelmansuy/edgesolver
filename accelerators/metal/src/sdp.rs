@@ -30,7 +30,9 @@ pub fn solve_burer_monteiro_sdp(g: &MaxCutGraph, max_iters: usize, seed: u64) ->
     let t0 = Instant::now();
     let n = g.n;
     // Rank r = ceil(sqrt(2n)) + 4 guarantees no spurious local optima (Boumal-Voroninski-Bandeira 2016)!
-    let r = (((2.0 * n as f64).sqrt().ceil() as usize) + 4).min(n).clamp(4, 32);
+    let r = (((2.0 * n as f64).sqrt().ceil() as usize) + 4)
+        .min(n)
+        .clamp(4, 32);
 
     // Precompute weighted Laplacian diagonal `diag_l[i] = sum_j w_{ij}`.
     let mut diag_l = vec![0.0f64; n];
@@ -353,7 +355,11 @@ fn is_cholesky_pd(m: &[f64], n: usize, sigma: f64, l: &mut [f64]) -> bool {
     for i in 0..n {
         let row_i = i * n;
         for j in 0..=i {
-            let a_ij = if i == j { sigma - m[row_i + j] } else { -m[row_i + j] };
+            let a_ij = if i == j {
+                sigma - m[row_i + j]
+            } else {
+                -m[row_i + j]
+            };
             let mut sum = a_ij;
             let row_j = j * n;
             for k in 0..j {

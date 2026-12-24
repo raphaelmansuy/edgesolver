@@ -1,6 +1,6 @@
 //! Run a large HXM model and emit its actual output file without a second
 //! copy of all named decisions. Replay the orders independently afterwards.
-use edgesolver::{Result, hxm};
+use kortral::{Result, hxm};
 use std::{
     collections::BTreeMap,
     env, fs,

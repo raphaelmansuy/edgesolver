@@ -1,4 +1,4 @@
-use edgesolver::{Status, certify_nlp_global_bound, hxm, minimize_blackbox, mps, solve};
+use kortral::{Status, certify_nlp_global_bound, hxm, minimize_blackbox, mps, solve};
 use std::{collections::BTreeMap, time::Duration};
 
 #[test]

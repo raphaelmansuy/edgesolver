@@ -465,7 +465,7 @@ impl Cover {
 
         let now = Instant::now();
         let seed = self.project(lp, now + end.saturating_duration_since(now) * 3 / 4);
-        let trace = std::env::var_os("EDGESOLVER_TRACE_MIP").is_some();
+        let trace = std::env::var_os("KORTRAL_TRACE_MIP").is_some();
         for attempt in 0..Plan::new(lp).repairs {
             if Instant::now() >= end {
                 break;
@@ -564,7 +564,7 @@ pub(super) fn build(lp: &LinearProgram, rng: &mut Rng, end: Instant) -> Option<P
     let span = end.saturating_duration_since(now);
     let pricing = (span * 2 / 5).max(span.saturating_sub(std::time::Duration::from_secs(3)));
     let (bound, guide, iters) = model.price(lp, now + pricing);
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!(
             "mip cover price iters={iters} bound={bound} plan={:?}",
             Plan::new(lp)

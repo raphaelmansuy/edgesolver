@@ -2,9 +2,9 @@
 
 Runs on genuine NVIDIA H100 80GB Linux silicon:
   1. Compiles `accelerators/cuda/hpr_lp.cu` natively with `nvcc -O3 -std=c++17 -arch=sm_90`.
-  2. Benchmarks `edgesolver-cuda` FP64 HPR-LP 2.0 on 100k x 200k (1M nnz) & 200k x 400k (2M nnz) sparse LPs.
-  3. Benchmarks `edgesolver-cuda spmm-batch-bin` (64 simultaneous 2k x 4k LP probes in FP64 on H100).
-  4. Benchmarks `edgesolver-cuda lp-bin` end-to-end binary IPC protocol + independent f64 KKT & safe dual check
+  2. Benchmarks `kortral-cuda` FP64 HPR-LP 2.0 on 100k x 200k (1M nnz) & 200k x 400k (2M nnz) sparse LPs.
+  3. Benchmarks `kortral-cuda spmm-batch-bin` (64 simultaneous 2k x 4k LP probes in FP64 on H100).
+  4. Benchmarks `kortral-cuda lp-bin` end-to-end binary IPC protocol + independent f64 KKT & safe dual check
      head-to-head against HiGHS 1.16.1 (and NVIDIA cuOpt if available in container) on the same host!
 """
 import pathlib
@@ -15,7 +15,7 @@ image = (
     .pip_install("highspy>=1.10.0", "numpy>=1.26.0")
 )
 
-app = modal.App("edgesolver-h100-cuda-bench")
+app = modal.App("kortral-h100-cuda-bench")
 
 
 @app.function(gpu="H100", image=image, timeout=300)
@@ -28,7 +28,7 @@ def run_h100_suite(cuda_src: str) -> dict:
     import highspy
 
     src_path = "/tmp/hpr_lp.cu"
-    bin_path = "/tmp/edgesolver-cuda"
+    bin_path = "/tmp/kortral-cuda"
     with open(src_path, "w") as f:
         f.write(cuda_src)
 
@@ -49,7 +49,7 @@ def run_h100_suite(cuda_src: str) -> dict:
     print(f"[H100 200k x 400k] {b200}")
 
     # 3. Head-to-head on exact same 20k x 40k (200k nnz) AND 100k x 200k (1M nnz) LPs:
-    #    edgesolver-cuda (`lp-bin` exact binary IPC + CPU f64 safe dual certification) vs HiGHS (PDLP & Dual Simplex)!
+    #    kortral-cuda (`lp-bin` exact binary IPC + CPU f64 safe dual certification) vs HiGHS (PDLP & Dual Simplex)!
     h2h = {}
     for (m, n) in [(20000, 40000), (100000, 200000)]:
         # Build exact same deterministic 5-nnz/col packing LP in CSR
@@ -146,7 +146,7 @@ def run_h100_suite(cuda_src: str) -> dict:
             "highs_4t_status": highs_status,
             "speedup_vs_highs": round(highs_wall / max(zz_wall, 1e-6), 2),
         }
-        print(f"[H100 H2H {key}] edgesolver-cuda={zz_wall:.3f}s ({iters} it, pobj={pobj:.2f}, dual={dual_lb:.2f}, viol={max_viol:.2e}, gap={rel_gap:.2e}) vs HiGHS-4t={highs_wall:.3f}s (obj={highs_obj:.2f}, {highs_status}) -> {h2h[key]['speedup_vs_highs']}x")
+        print(f"[H100 H2H {key}] kortral-cuda={zz_wall:.3f}s ({iters} it, pobj={pobj:.2f}, dual={dual_lb:.2f}, viol={max_viol:.2e}, gap={rel_gap:.2e}) vs HiGHS-4t={highs_wall:.3f}s (obj={highs_obj:.2f}, {highs_status}) -> {h2h[key]['speedup_vs_highs']}x")
 
     # 4. Batched FP64 SpMM (`spmm-batch-bin`): 64 simultaneous 2k x 4k LPs x 300 iters on H100!
     bm, bn, batch, biters = 2000, 4000, 64, 300

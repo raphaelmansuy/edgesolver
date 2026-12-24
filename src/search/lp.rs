@@ -107,7 +107,7 @@ impl<'a> DualRecord<'a> {
         }
     }
     pub fn retain(&self, terminal: f64) -> f64 {
-        if self.best > terminal && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        if self.best > terminal && std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
             eprintln!("lp checkpoint terminal={terminal} retained={}", self.best);
         }
         self.best.max(terminal)

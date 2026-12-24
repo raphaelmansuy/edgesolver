@@ -1,7 +1,7 @@
 //! Independent finite-domain and direct search, with a small HXM front end.
 //!
 //! ```
-//! use edgesolver::{hxm, solve, Status};
+//! use kortral::{hxm, solve, Status};
 //! let source = "function model() { x <- int(1, 8); maximize x; }";
 //! let (model, options) = hxm::compile(source, &Default::default(), None)?;
 //! let solution = solve(&model, &options)?;

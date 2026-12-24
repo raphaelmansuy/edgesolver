@@ -12,4 +12,4 @@ for i in 1 2 3 4 5; do
 done
 shasum -a 256 -c data/checksums.txt >&2
 tr ',' ' ' < data/iris.csv > tmp/iris.txt
-python3 scripts/check_bench.py "$CARGO_TARGET_DIR/release/edgesolver"
+python3 scripts/check_bench.py "$CARGO_TARGET_DIR/release/kortral"

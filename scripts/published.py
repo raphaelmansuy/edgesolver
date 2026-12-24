@@ -131,7 +131,7 @@ def clusters(work, writer):
             sol = json.loads(
                 subprocess.check_output(
                     [
-                        ROOT / "target/release/edgesolver",
+                        ROOT / "target/release/kortral",
                         work / "kmeans.hxm",
                         f"inFileName={path}",
                         f"solFileName={dest}",

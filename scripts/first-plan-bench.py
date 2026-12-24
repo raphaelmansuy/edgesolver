@@ -26,8 +26,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASELINE = ROOT / "tmp" / "edgesolver-baseline"
-UPGRADED = ROOT / "target" / "release" / "edgesolver"
+BASELINE = ROOT / "tmp" / "kortral-baseline"
+UPGRADED = ROOT / "target" / "release" / "kortral"
 VENDOR = ROOT / "tmp" / "vendor"
 FJSP_HXM = ROOT / "tmp" / "fjsp_vendor" / "flexiblejobshop" / "flexible_jobshop.hxm"
 FJSP_DIR = ROOT / "tmp" / "fjsp_vendor" / "flexiblejobshop" / "instances"

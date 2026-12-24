@@ -21,8 +21,8 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-UPGRADED = ROOT / "target" / "release" / "edgesolver"
-ZZ_METAL = ROOT / "target" / "release" / "edgesolver-metal"
+UPGRADED = ROOT / "target" / "release" / "kortral"
+ZZ_METAL = ROOT / "target" / "release" / "kortral-metal"
 CVRPTW_HXM = ROOT / "tmp" / "cvrptw_vendor" / "cvrptw" / "cvrptw.hxm"
 VENDOR = ROOT / "tmp" / "vendor"
 

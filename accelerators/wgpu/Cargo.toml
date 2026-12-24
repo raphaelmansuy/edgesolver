@@ -1,13 +1,13 @@
 [package]
-name = "edgesolver-wgpu"
+name = "kortral-wgpu"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/raphaelmansuy/edgesolver"
-description = "Cross-Platform Vulkan/Metal/DX12 WebGPU HPR-LP 2.0 + Batched SpMM Accelerator for EdgeSolver"
+repository = "https://github.com/raphaelmansuy/kortral"
+description = "Cross-Platform Vulkan/Metal/DX12 WebGPU HPR-LP 2.0 + Batched SpMM Accelerator for Kortral"
 
 [dependencies]
-edgesolver = { path = "../..", default-features = false }
+kortral = { path = "../..", default-features = false }
 wgpu = "24"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }

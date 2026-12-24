@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     benders::{BendersBlockCut, detect_block_angular, separate_benders_block},
     cuts::{separate_balas_lift_and_project_cuts, separate_multi_row_cmir_cuts},
@@ -293,8 +293,9 @@ fn wave19f_concurrent_mip_portfolio_and_lean4_theorems_30_31_32() {
         );
     }
 
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     for thm in [
         "theorem balas_disjunctive_cut_sound",
         "theorem perspective_cut_sound",

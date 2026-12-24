@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     ipm::solve_ipm,
     lp::{LinearProgram, LpStatus},
 };
@@ -87,8 +87,9 @@ fn wave13_woodbury_schur_complement_solves_sparse_lp_with_dense_hub_columns() {
 
 #[test]
 fn wave13_lean4_theorem18_woodbury_schur_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem woodbury_schur_rank1_identity"));
     for line in presolve.lines() {
         let t = line.trim();

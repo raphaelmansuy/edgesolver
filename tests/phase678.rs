@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Status, hxm,
     ipm::solve_ipm,
     lp::{LinearProgram, LpStatus},

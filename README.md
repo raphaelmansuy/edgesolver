@@ -1,22 +1,22 @@
-# EdgeSolver
+# Kortral
 
-**EdgeSolver is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
+**Kortral is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
 
 See the [December 2026 assessment](specs/67-edgesolver-assessment.md) and [measured implementation plan](specs/68-measured-plan.md) for current limitations, reproducible comparisons and research priorities. The strongest measured use case is fixed-route job-shop scheduling.
 
-[![CI](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/edgesolver/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/raphaelmansuy/edgesolver)](https://github.com/raphaelmansuy/edgesolver/releases)
+[![CI](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/raphaelmansuy/kortral)](https://github.com/raphaelmansuy/kortral/releases)
 [![License: AGPL v3 / Commercial](https://img.shields.io/badge/License-AGPL%20v3%20%7C%20Commercial-blue.svg)](LICENSING.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
 [![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
 
-![EdgeSolver: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
+![Kortral: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
 
 > **Featured Articles:**
-> - [**Neuro-Symbolic AI Agents: Combining LLMs with EdgeSolver for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-edgesolver.md) — MCP servers, self-healing `--iis` loops, shadow-price co-pilots, and 10 high-leverage business verticals.
-> - [**Formally Verified Optimization: Pairing EdgeSolver with Lean 4**](docs/articles/lean4-formally-verified-optimization-edgesolver.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md)) — Zero-trust VIPR/Farkas Lean 4 checkers, machine-checked cut/envelope proofs, `lean-edgesolver` C-ABI oracle tactics, and verified AI-agent policy guardrails.
+> - [**Neuro-Symbolic AI Agents: Combining LLMs with Kortral for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-kortral.md) — MCP servers, self-healing `--iis` loops, shadow-price co-pilots, and 10 high-leverage business verticals.
+> - [**Formally Verified Optimization: Pairing Kortral with Lean 4**](docs/articles/lean4-formally-verified-optimization-kortral.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md)) — Zero-trust VIPR/Farkas Lean 4 checkers, machine-checked cut/envelope proofs, `lean-kortral` C-ABI oracle tactics, and verified AI-agent policy guardrails.
 
-EdgeSolver brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
+Kortral brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
 
 1. **Linear Programming (LP)** — Dense & Hypersparse Gilbert–Peierls Forrest–Tomlin Dual/Primal Simplex with BFRT, Supernodal Sparse $LDL^T$ Mehrotra IPM + Vertex Crossover, and Halpern-Restarted rPDHG.
 2. **Mixed-Integer Linear Programming (MILP)** — Presolve 5.5, Deterministic Work-Epoch Parallel Branch-and-Cut, GMI / Aggregated c-MIR / Generalized Flow-Cover / Barany–Van Roy–Wolsey `(l, S)` Lot-Sizing / RLT-1 / Clique / Odd-Hole cuts, Saucy 1-WL Symmetry & Root Orbitopes, RENS / Crossover / CDCL-Feasibility heuristics, Minimal **IIS** Conflict Refiner (`--iis`), and **VIPR** Branch-and-Bound Proof Certificates (`--proof`).
@@ -24,11 +24,11 @@ EdgeSolver brings **seven optimization worlds** into a single cohesive, cross-fe
 4. **Constraint Programming & Scheduling (CP / FlatZinc / JSSP)** — Lazy-domain CDCL / Lazy Clause Generation (LCG) with Hall-interval `AllDifferent`, Time-Table + Energetic `Cumulative`, `Disjunctive`, `Circuit`, `Diffn`, `Regular` (DFA), `LexLessEq`, `CountEq`, embedded 512-row `LinearLpTheory`, Galloping Core-Guided Lower-Bound Certifier, and `wave_n6` 1M-operation scheduling.
 5. **Continuous Nonlinear Programming (NLP & AC-OPF)** — Reverse-mode & compiled SIMD `TemplateBlock` 1st/2nd-order HVP automatic differentiation, 8-column register-tiled supernodal parallel-subtree $LDL^T$ Newton-KKT barrier solver, and Active-Set SQP crossover (solves 100k-variable AC-OPF in ~6.6 s).
 6. **Global Nonconvex MINLP** — Factorable McCormick, Meyer–Floudas trilinear `x·y·z`, odd-cube `x³`, even-quartic `x⁴/x⁶`, fractional `x/y`, trig `sin/cos`, Shor SDP spectral cuts, perspective cones, Ryoo–Sahinidis zero-cost Marginal Reduced-Cost Range Reduction, Batched GPU `SpMM` OBBT, and deterministic parallel spatial Branch-and-Cut.
-7. **Cross-Vendor GPU Acceleration (Optional)** — Isolated binary IPC accelerators (`edgesolver-cuda`, `edgesolver-wgpu`, `edgesolver-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM` with CPU bound evaluation and optional simplex crossover.
+7. **Cross-Vendor GPU Acceleration (Optional)** — Isolated binary IPC accelerators (`kortral-cuda`, `kortral-wgpu`, `kortral-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM` with CPU bound evaluation and optional simplex crossover.
 
 ---
 
-## Why EdgeSolver?
+## Why Kortral?
 
 Use a single model interface for scheduling, routing and numerical optimization. The engines share model data, search infrastructure and parts of the LP relaxation code. Each has its own conditions for accepting a result.
 
@@ -58,7 +58,7 @@ Use a single model interface for scheduling, routing and numerical optimization.
    └──────┬──────┘     └──────────────┘     └──────────────┘     └──────┬───────┘
           │                                                             │
           └──────────────────────► Optional GPU IPC ◄───────────────────┘
-              edgesolver-cuda (NVIDIA FP64) · edgesolver-wgpu · edgesolver-metal
+              kortral-cuda (NVIDIA FP64) · kortral-wgpu · kortral-metal
               (HPR-LP 2.0 + Batched SpMM OBBT / Strong Branching + CPU f64 Cert)
 ```
 
@@ -73,13 +73,13 @@ The [LP integrity and twelve-model MILP report](specs/70-integrity-and-bounds.md
 
 ### Prerequisites
 - **Rust 1.88+** (edition 2024) — no external C/C++/Fortran libraries required.
-- Optional: **Python 3.10+ & NumPy** for Python bindings, **NVIDIA CUDA Toolkit (`nvcc`)** for `edgesolver-cuda`, or **Vulkan/Metal/DX12** GPU for `edgesolver-wgpu`.
+- Optional: **Python 3.10+ & NumPy** for Python bindings, **NVIDIA CUDA Toolkit (`nvcc`)** for `kortral-cuda`, or **Vulkan/Metal/DX12** GPU for `kortral-wgpu`.
 
 ### Build & Run in 30 Seconds
 
 ```bash
-git clone https://github.com/raphaelmansuy/edgesolver.git
-cd edgesolver
+git clone https://github.com/raphaelmansuy/kortral.git
+cd kortral
 
 # Build the pure safe Rust release binary
 cargo build --locked --release
@@ -88,20 +88,20 @@ cargo build --locked --release
 cargo test --locked --release
 
 # Solve your first model (.hxm)
-./target/release/edgesolver examples/packing.hxm inFileName=data/packing.txt
+./target/release/kortral examples/packing.hxm inFileName=data/packing.txt
 ```
 
 ### Supported Input Formats & CLI Modes
 
 ```bash
-edgesolver MODEL.hxm [inFileName=FILE] [solFileName=FILE] [name=VALUE ...] [hxTimeLimit=S] [hxNbThreads=N] [hxSeed=N]
-edgesolver MODEL.mps [hxTimeLimit=S] [hxSeed=N] [--proof OUT.vipr] [--iis]
-edgesolver MODEL.lp  [hxTimeLimit=S] [hxSeed=N]
-edgesolver MODEL.nl  [hxTimeLimit=S] [hxSeed=N]
-edgesolver MODEL.fzn [hxTimeLimit=S]
-edgesolver pmedian GRAPH [--seed N] [--starts N]
-edgesolver kmeans  CSV K [--seed N] [--starts N]
-edgesolver --lsp
+kortral MODEL.hxm [inFileName=FILE] [solFileName=FILE] [name=VALUE ...] [hxTimeLimit=S] [hxNbThreads=N] [hxSeed=N]
+kortral MODEL.mps [hxTimeLimit=S] [hxSeed=N] [--proof OUT.vipr] [--iis]
+kortral MODEL.lp  [hxTimeLimit=S] [hxSeed=N]
+kortral MODEL.nl  [hxTimeLimit=S] [hxSeed=N]
+kortral MODEL.fzn [hxTimeLimit=S]
+kortral pmedian GRAPH [--seed N] [--starts N]
+kortral kmeans  CSV K [--seed N] [--starts N]
+kortral --lsp
 ```
 
 ---
@@ -110,7 +110,7 @@ edgesolver --lsp
 
 ### Tutorial 1: Modeling with `.hxm` (Expression DAG, Constraints & CLI)
 
-EdgeSolver natively compiles and solves `.hxm` models (a clean expression-based modeling language supporting `bool`, `int`, `float`, `list`, `partition`, `interval`, and `set` decisions).
+Kortral natively compiles and solves `.hxm` models (a clean expression-based modeling language supporting `bool`, `int`, `float`, `list`, `partition`, `interval`, and `set` decisions).
 
 Create `knapsack.hxm`:
 
@@ -129,25 +129,25 @@ function model() {
 Run it from the CLI:
 
 ```bash
-./target/release/edgesolver knapsack.hxm
+./target/release/kortral knapsack.hxm
 ```
 
 You can also try the built-in examples right away:
 
 ```bash
-./target/release/edgesolver examples/tour.hxm hxSeed=7
-./target/release/edgesolver examples/balance.hxm
-./target/release/edgesolver examples/dispatch.hxm solFileName=dispatch.sol
-./target/release/edgesolver examples/cumulative.hxm inFileName=data/packing.txt
-./target/release/edgesolver kmeans data/iris.csv 3 --seed 0 --starts 12
-./target/release/edgesolver pmedian data/graph.txt
+./target/release/kortral examples/tour.hxm hxSeed=7
+./target/release/kortral examples/balance.hxm
+./target/release/kortral examples/dispatch.hxm solFileName=dispatch.sol
+./target/release/kortral examples/cumulative.hxm inFileName=data/packing.txt
+./target/release/kortral kmeans data/iris.csv 3 --seed 0 --starts 12
+./target/release/kortral pmedian data/graph.txt
 ```
 
 ---
 
 ### Tutorial 2: Solving MILPs (`.mps` / `.lp`), Exporting VIPR Proofs & Finding Minimal IIS
 
-EdgeSolver parses standard **MPS** and **CPLEX LP** files directly, outputs JSON with numerical primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
+Kortral parses standard **MPS** and **CPLEX LP** files directly, outputs JSON with numerical primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
 
 #### 1. Solve a `.lp` file
 
@@ -169,13 +169,13 @@ End
 ```
 
 ```bash
-./target/release/edgesolver production.lp hxTimeLimit=5
+./target/release/kortral production.lp hxTimeLimit=5
 ```
 
 #### 2. Export a Certified VIPR Proof (`.mps`)
 
 ```bash
-./target/release/edgesolver my_problem.mps hxTimeLimit=10 --proof certificate.vipr
+./target/release/kortral my_problem.mps hxTimeLimit=10 --proof certificate.vipr
 ```
 
 The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for export. Build with `--no-default-features` to omit these dependencies. The Rust method is now `cert.to_vipr_string(&lp) -> Result<String, String>`. Use `export_vipr(&lp, true)` when the parser negated a maximization objective.
@@ -189,7 +189,7 @@ The linear LP reader accepts an objective, linear rows, one bound per line, gene
 For independent source verification, install highspy and viprchk. The following check compares the original model as read by HiGHS with all original VIPR sides, domains and objective, checks the solution and invokes viprchk. It prints SHA-256 digests of the three artifacts on success. Use it before accepting a proof. It requires both readers to agree under shortest-decimal semantics and rejects reader warnings. It cannot establish equivalence to unsupported file dialects or unrounded MPS numbers.
 
 ```sh
-target/release/edgesolver input.lp --proof result.vipr > result.json
+target/release/kortral input.lp --proof result.vipr > result.json
 python3 scripts/check_vipr.py input.lp result.json result.vipr
 ```
 
@@ -198,14 +198,14 @@ python3 scripts/check_vipr.py input.lp result.json result.vipr
 When a customer model unexpectedly returns `Infeasible`, run `--iis` to look for conflicting rows and bounds. Check the returned conflict before relying on its minimality.
 
 ```bash
-./target/release/edgesolver infeasible_model.mps --iis
+./target/release/kortral infeasible_model.mps --iis
 ```
 
 ---
 
 ### Tutorial 3: Native Python NumPy CSR Binding & Modeling SDK
 
-EdgeSolver ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/edgesolver`) that pass NumPy CSR pointers into Rust, which copies them into owned sparse model storage, alongside a high-level Pythonic modeling SDK (`python/edgesolver_sdk.py`) and Pyomo wrapper (`python/edgesolver_pyomo.py`).
+Kortral ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/kortral`) that pass NumPy CSR pointers into Rust, which copies them into owned sparse model storage, alongside a high-level Pythonic modeling SDK (`python/kortral_sdk.py`) and Pyomo wrapper (`python/kortral_pyomo.py`).
 
 #### Build the Native Shared Library
 
@@ -217,10 +217,10 @@ cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
 
 ```python
 import numpy as np
-import edgesolver  # PYTHONPATH=python or `pip install -e python/`
+import kortral  # PYTHONPATH=python or `pip install -e python/`
 
 # Solve: min -3 x0 - 2 x1  s.t.  x0 + x1 <= 4,  0 <= x0 <= 2,  0 <= x1 <= 3,  x integer
-res = edgesolver.solve_csr(
+res = kortral.solve_csr(
     c=np.array([-3.0, -2.0]),
     lx=np.array([0.0, 0.0]),
     ux=np.array([2.0, 3.0]),
@@ -236,7 +236,7 @@ print(res)
 # {'status': 'Optimal', 'x': array([2., 2.]), 'objective': -10.0, 'dual_bound': -10.0, 'violation': 0.0}
 
 # Diagnose an infeasible CSR system via Minimal IIS:
-iis = edgesolver.compute_iis_csr(
+iis = kortral.compute_iis_csr(
     lx=np.array([0.0, 0.0]),
     ux=np.array([1.0, 1.0]),
     row_ptr=np.array([0, 2, 4], dtype=np.uint32),
@@ -251,7 +251,7 @@ print("Conflicting rows & bounds:", iis)
 #### High-Level Python Modeling SDK
 
 ```python
-from python.edgesolver_sdk import EdgeModel
+from python.kortral_sdk import EdgeModel
 
 m = EdgeModel()
 y = m.bool_var("open_plant")
@@ -267,11 +267,11 @@ print(res["status"], res["objective"], res["decisions"])
 
 ### Tutorial 4: Exact & Heuristic Vehicle Routing (CVRP) in Rust
 
-EdgeSolver provides both ultra-fast **Bandit-SISR / HGS** routing heuristics and an **Exact Branch-Price-and-Cut** engine (`cvrp_bpc_exact_bound` / `cvrp_bpc_with_hgs_triad`) combining Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, and Route Enumeration → Set-Partitioning MILP.
+Kortral provides both ultra-fast **Bandit-SISR / HGS** routing heuristics and an **Exact Branch-Price-and-Cut** engine (`cvrp_bpc_exact_bound` / `cvrp_bpc_with_hgs_triad`) combining Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, and Route Enumeration → Set-Partitioning MILP.
 
 ```rust
 use std::time::Duration;
-use edgesolver::vrp_cg::cvrp_bpc_exact_bound;
+use kortral::vrp_cg::cvrp_bpc_exact_bound;
 
 fn main() {
     // 4 customers + depot (index n = 4), symmetric integer distance matrix (stride = n + 1)
@@ -305,7 +305,7 @@ fn main() {
 
 ### Tutorial 5: Constraint Programming & FlatZinc (`.fzn`)
 
-EdgeSolver solves FlatZinc models directly from the CLI—including `alldifferent`, `cumulative`, `disjunctive`, `circuit`, `diffn`, `regular` (DFA), `lex_lesseq`, `count_eq`, and reified linear constraints—powered by a multi-threaded CDCL/LCG + Galloping Core-Guided LB + CP-LNS portfolio.
+Kortral solves FlatZinc models directly from the CLI—including `alldifferent`, `cumulative`, `disjunctive`, `circuit`, `diffn`, `regular` (DFA), `lex_lesseq`, `count_eq`, and reified linear constraints—powered by a multi-threaded CDCL/LCG + Galloping Core-Guided LB + CP-LNS portfolio.
 
 Create `shifts.fzn` (5-day shift schedule maximizing Night=2 shifts while forbidding consecutive Nights using a `fzn_regular` DFA automaton):
 
@@ -321,15 +321,15 @@ solve maximize total;
 ```
 
 ```bash
-./target/release/edgesolver shifts.fzn hxTimeLimit=3
+./target/release/kortral shifts.fzn hxTimeLimit=3
 # Optimal total = 8  ([2, 1, 2, 1, 2])
 ```
 
-Or construct a `CpModel` directly in Rust (`edgesolver::cdcl::solve_cp_portfolio`):
+Or construct a `CpModel` directly in Rust (`kortral::cdcl::solve_cp_portfolio`):
 
 ```rust
 use std::time::Duration;
-use edgesolver::{
+use kortral::{
     Status,
     cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_portfolio},
 };
@@ -350,13 +350,13 @@ assert_eq!(sol.objective, Some(20)); // x = [1, 2, 3, 4]
 
 ### Tutorial 6: Global Nonconvex MINLP & Smooth Nonlinear Optimization (NLP)
 
-EdgeSolver automatically lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
+Kortral automatically lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
 
 ```rust
 use std::{collections::BTreeMap, time::Duration};
-use edgesolver::{Options, Status, hxm, solve};
+use kortral::{Options, Status, hxm, solve};
 
-fn main() -> edgesolver::Result<()> {
+fn main() -> kortral::Result<()> {
     // Nonconvex bilinear + binary MINLP: exact global minimum = 4 * sqrt(6) ≈ 9.79796
     let src = r#"
         function model() {
@@ -383,14 +383,14 @@ fn main() -> edgesolver::Result<()> {
 For large smooth NLPs (e.g., AMPL `.nl` files or 100k-variable AC-OPF), pass `.nl` directly to the CLI:
 
 ```bash
-./target/release/edgesolver my_nlp.nl hxTimeLimit=10
+./target/release/kortral my_nlp.nl hxTimeLimit=10
 ```
 
 ---
 
 ### Tutorial 7: Cross-Vendor GPU Acceleration (WebGPU / Metal / NVIDIA CUDA) + Vertex Crossover
 
-Root `edgesolver` stays 100% `#![forbid(unsafe_code)]` with zero GPU dependencies. Optional hardware accelerators live under `accelerators/` and connect automatically over raw binary IPC (`< 2 ms` serialization):
+Root `kortral` stays 100% `#![forbid(unsafe_code)]` with zero GPU dependencies. Optional hardware accelerators live under `accelerators/` and connect automatically over raw binary IPC (`< 2 ms` serialization):
 
 #### 1. Build an Accelerator for Your Hardware
 
@@ -409,17 +409,17 @@ make -C accelerators/cuda ARCH=sm_90
 
 ```bash
 # Run HPR-LP 2.0 on GPU + independent CPU f64 Neumaier-Shcherbina certification
-EDGESOLVER_GPU=1 \
-EDGESOLVER_GPU_BIN=./accelerators/wgpu/target/release/edgesolver-wgpu \
-  ./target/release/edgesolver large_lp.mps hxTimeLimit=15
+KORTRAL_GPU=1 \
+KORTRAL_GPU_BIN=./accelerators/wgpu/target/release/kortral-wgpu \
+  ./target/release/kortral large_lp.mps hxTimeLimit=15
 
-# Add EDGESOLVER_GPU_CROSSOVER=1 to request a simplex crossover attempt.
-EDGESOLVER_GPU=1 EDGESOLVER_GPU_CROSSOVER=1 \
-EDGESOLVER_GPU_BIN=./accelerators/wgpu/target/release/edgesolver-wgpu \
-  ./target/release/edgesolver large_lp.mps hxTimeLimit=15
+# Add KORTRAL_GPU_CROSSOVER=1 to request a simplex crossover attempt.
+KORTRAL_GPU=1 KORTRAL_GPU_CROSSOVER=1 \
+KORTRAL_GPU_BIN=./accelerators/wgpu/target/release/kortral-wgpu \
+  ./target/release/kortral large_lp.mps hxTimeLimit=15
 ```
 
-Setting `EDGESOLVER_GPU=1` also activates **Batched GPU `SpMM` Strong Branching** (`mip.rs`) and **Batched GPU `SpMM` Root OBBT** (`minlp.rs`) automatically.
+Setting `KORTRAL_GPU=1` also activates **Batched GPU `SpMM` Strong Branching** (`mip.rs`) and **Batched GPU `SpMM` Root OBBT** (`minlp.rs`) automatically.
 
 ---
 
@@ -429,13 +429,13 @@ Setting `EDGESOLVER_GPU=1` also activates **Batched GPU `SpMM` Strong Branching*
 
 ```toml
 [dependencies]
-edgesolver = { git = "https://github.com/raphaelmansuy/edgesolver.git" }
+kortral = { git = "https://github.com/raphaelmansuy/kortral.git" }
 ```
 
 ```rust
-use edgesolver::{hxm, solve, Status};
+use kortral::{hxm, solve, Status};
 
-fn main() -> edgesolver::Result<()> {
+fn main() -> kortral::Result<()> {
     let source = "function model() { x <- int(1, 8); maximize x; }";
     let (model, options) = hxm::compile(source, &Default::default(), None)?;
     let sol = solve(&model, &options)?;
@@ -445,20 +445,20 @@ fn main() -> edgesolver::Result<()> {
 }
 ```
 
-EdgeSolver also supports **lazy-cut / user-cut callbacks** (`edgesolver::mip::solve_mip_with_callback`), **incremental LP bound/objective updates** (`with_updated_bounds`, `with_updated_objective`), and **template caching** (`hxm::Template::parse`) for batch solving.
+Kortral also supports **lazy-cut / user-cut callbacks** (`kortral::mip::solve_mip_with_callback`), **incremental LP bound/objective updates** (`with_updated_bounds`, `with_updated_objective`), and **template caching** (`hxm::Template::parse`) for batch solving.
 
 #### Native C / C++ ABI (`bindings/c-abi`)
 
-`libedgesolver_capi.{so,dylib,dll}` exports:
-- `edgesolver_version()`
-- `edgesolver_solve_csr_f64(...)` — native CSR LP/MILP solver
-- `edgesolver_compute_iis_csr_json(...)` — native IIS conflict refiner
-- `edgesolver_solve_hxm_json(...)` / `edgesolver_solve_mps_json(...)`
-- `edgesolver_free_string(ptr)`
+`libkortral_capi.{so,dylib,dll}` exports:
+- `kortral_version()`
+- `kortral_solve_csr_f64(...)` — native CSR LP/MILP solver
+- `kortral_compute_iis_csr_json(...)` — native IIS conflict refiner
+- `kortral_solve_hxm_json(...)` / `kortral_solve_mps_json(...)`
+- `kortral_free_string(ptr)`
 
 #### VS Code Language Server (`editors/vscode-hxm`)
 
-EdgeSolver includes a built-in JSON-RPC 2.0 Language Server (`edgesolver --lsp`) providing live diagnostics, hover documentation, autocompletion, and document symbols for `.hxm` files. See [`editors/vscode-hxm/README.md`](editors/vscode-hxm/README.md) to install the companion VS Code extension.
+Kortral includes a built-in JSON-RPC 2.0 Language Server (`kortral --lsp`) providing live diagnostics, hover documentation, autocompletion, and document symbols for `.hxm` files. See [`editors/vscode-hxm/README.md`](editors/vscode-hxm/README.md) to install the companion VS Code extension.
 
 ---
 
@@ -482,12 +482,12 @@ For HXM models with intervals and lists and no routes, an explicit time budget w
 ## Repository Layout
 
 ```text
-edgesolver/
+kortral/
 ├── src/                      # Pure safe Rust (#![forbid(unsafe_code)]) core library & CLI
 │   ├── ir.rs                 # Compact 1-byte OpCode DAG + TemplateBlock SIMD Jacobian & HVP
 │   ├── hxm/                  # .hxm lexer, parser, compiler, template cache
 │   ├── mps.rs, lp_fmt.rs, nl_fmt.rs, fzn_fmt.rs  # Standard file-format parsers
-│   ├── lsp.rs                # JSON-RPC 2.0 Language Server (`edgesolver --lsp`)
+│   ├── lsp.rs                # JSON-RPC 2.0 Language Server (`kortral --lsp`)
 │   └── search/               # Modular optimization engines:
 │       ├── mip.rs            # Parallel Deterministic B&C, Symmetry, VIPR, Callbacks
 │       ├── presolve.rs       # Presolve 5.5 (Probing, LinearSubst, Row Dominance, Cliques)
@@ -500,8 +500,8 @@ edgesolver/
 │       ├── cdcl.rs           # Lazy-Domain CDCL/LCG, LinearLpTheory, Galloping Core LB
 │       ├── ipopt_nlp.rs, nlp.rs, minlp.rs  # Supernodal KKT NLP, SQP, Global Spatial MINLP
 │       ├── clauses.rs, bound_bus.rs, gpu.rs # Shared WatchedClauseDb, BoundBus 3.0, GPU IPC
-├── bindings/c-abi/           # Native C-ABI shared library (`edgesolver-capi`)
-├── python/                   # Zero-copy NumPy CSR package (`edgesolver`) + Modeling/Pyomo SDK
+├── bindings/c-abi/           # Native C-ABI shared library (`kortral-capi`)
+├── python/                   # Zero-copy NumPy CSR package (`kortral`) + Modeling/Pyomo SDK
 ├── accelerators/
 │   ├── wgpu/                 # Cross-platform Vulkan/Metal/DX12 WebGPU HPR-LP + Batched SpMM
 │   ├── metal/                # Native Apple Silicon Metal shaders & runner
@@ -539,18 +539,18 @@ python3 scripts/vendor.py --check-quality
 
 ## Community, Contributing & Citation
 
-- **Questions & Modeling Discussions:** [GitHub Discussions](https://github.com/raphaelmansuy/edgesolver/discussions)
-- **Bug Reports & Benchmark Gaps:** [GitHub Issues](https://github.com/raphaelmansuy/edgesolver/issues)
+- **Questions & Modeling Discussions:** [GitHub Discussions](https://github.com/raphaelmansuy/kortral/discussions)
+- **Bug Reports & Benchmark Gaps:** [GitHub Issues](https://github.com/raphaelmansuy/kortral/issues)
 - **Contributing Guidelines:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md)
-- **Citing EdgeSolver:** Click **"Cite this repository"** in the GitHub sidebar or use [`CITATION.cff`](CITATION.cff):
+- **Citing Kortral:** Click **"Cite this repository"** in the GitHub sidebar or use [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
-@software{mansuy2026edgesolver,
+@software{mansuy2026kortral,
   author  = {Mansuy, Raphael},
-  title   = {EdgeSolver: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust},
+  title   = {Kortral: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust},
   version = {0.2.0},
   year    = {2026},
-  url     = {https://github.com/raphaelmansuy/edgesolver},
+  url     = {https://github.com/raphaelmansuy/kortral},
   license = {AGPL-3.0-or-later}
 }
 ```
@@ -559,9 +559,9 @@ python3 scripts/vendor.py --check-quality
 
 ## License
 
-EdgeSolver is **dual-licensed** under:
+Kortral is **dual-licensed** under:
 
-1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) for the complete verbatim text. You are free to use, study, modify, and redistribute EdgeSolver for open-source projects, academic research, evaluation, and AGPL-compatible network services.
-2. **Commercial License** — available for organizations embedding or hosting EdgeSolver inside proprietary, closed-source products or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
+1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) for the complete verbatim text. You are free to use, study, modify, and redistribute Kortral for open-source projects, academic research, evaluation, and AGPL-compatible network services.
+2. **Commercial License** — available for organizations embedding or hosting Kortral inside proprietary, closed-source products or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
 
 See [`LICENSING.md`](LICENSING.md) for full open-source vs. commercial licensing details and contact information.

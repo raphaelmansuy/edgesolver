@@ -1,5 +1,5 @@
 name: Bug Report / Soundness Issue
-description: Report a crash, wrong answer, primal infeasibility, or unsound dual bound in EdgeSolver.
+description: Report a crash, wrong answer, primal infeasibility, or unsound dual bound in Kortral.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -32,7 +32,7 @@ body:
       label: Minimal Reproduction
       description: Paste the smallest `.hxm`, `.mps`, `.lp`, `.fzn`, `.nl`, Rust, or Python snippet that triggers the issue, plus exact CLI flags.
       placeholder: |
-        ./target/release/edgesolver model.mps hxTimeLimit=5
+        ./target/release/kortral model.mps hxTimeLimit=5
     validations:
       required: true
   - type: textarea

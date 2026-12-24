@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     lp::{LinearProgram, LpStatus},
     mip,
@@ -209,8 +209,9 @@ fn engine3_and_engine4_async_bc_and_implied_vub_gmi_cuts_are_sound() {
 
 #[test]
 fn wave20_lean4_theorem33_async_frontier_sound_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem async_frontier_bound_sound"));
     for line in presolve.lines() {
         let t = line.trim();

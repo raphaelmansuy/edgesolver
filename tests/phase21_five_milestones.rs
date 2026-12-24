@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status, hxm,
     iis::compute_iis,
     lp::LinearProgram,

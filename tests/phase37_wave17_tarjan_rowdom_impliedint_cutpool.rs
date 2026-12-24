@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     cuts::filter_cuts_with_obj,
     lp::LinearProgram,
@@ -206,8 +206,9 @@ fn wave17c_implied_integer_detection_and_scip10_obj_parallelism_cut_scoring() {
 
 #[test]
 fn wave17_lean4_theorems_23_24_25_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem implication_cycle_equiv_sound"));
     assert!(presolve.contains("theorem dominated_row_prune_sound"));
     assert!(presolve.contains("theorem implied_integer_equality_sound"));

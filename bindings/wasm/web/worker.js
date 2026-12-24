@@ -1,19 +1,19 @@
 /**
- * EdgeSolver Browser Web Worker — runs heavy optimization solves 100% off the main UI thread!
+ * Kortral Browser Web Worker — runs heavy optimization solves 100% off the main UI thread!
  */
-import { EdgeSolver } from "../edgesolver.js";
+import { Kortral } from "../kortral.js";
 
 let solverPromise = null;
 
 async function getSolver(wasmUrl) {
   if (!solverPromise) {
-    solverPromise = EdgeSolver.load(wasmUrl);
+    solverPromise = Kortral.load(wasmUrl);
   }
   return solverPromise;
 }
 
 self.onmessage = async (event) => {
-  const { id, action, wasmUrl = "./edgesolver_wasm.wasm", payload = {}, options = {} } = event.data;
+  const { id, action, wasmUrl = "./kortral_wasm.wasm", payload = {}, options = {} } = event.data;
   try {
     const solver = await getSolver(wasmUrl);
     let result;

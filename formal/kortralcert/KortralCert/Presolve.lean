@@ -1,5 +1,5 @@
 /-!
-  EdgeCert.Presolve: Zero-Dependency Pure Lean 4 Machine-Checked Soundness Proofs
+  KortralCert.Presolve: Zero-Dependency Pure Lean 4 Machine-Checked Soundness Proofs
   for Waves 5–7 Universal First-Principles MILP Reductions (Specs 97–99)
 
   Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
@@ -11,9 +11,9 @@
     5. Fundamental Integer Split Disjunction / GMI Cut Basis (`split_disjunction_cut_sound`)
     6. RINS Restricted Sub-MIP Primal Feasibility & Objective Preservation (`rins_submip_primal_sound`)
 -/
-import EdgeCert.Farkas
+import KortralCert.Farkas
 
-namespace EdgeCert
+namespace KortralCert
 
 /-- **Theorem 5 (`ge_bigm_pos_tighten_sound`):**
     Formalizes `src/search/presolve/strengthen.rs::tighten_ge_bigm_row` (Case `a > 0`):
@@ -458,4 +458,4 @@ theorem async_frontier_bound_sound
   · simp only [hfu, ↓reduceIte]
     split <;> rcases hcov with h1 | h2 | h3 <;> omega
 
-end EdgeCert
+end KortralCert

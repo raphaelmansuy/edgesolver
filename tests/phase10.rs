@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Status,
     crossover::ipm_crossover_to_basis,
     hxm,
@@ -219,7 +219,7 @@ function model() {
     let mut srv = LspServer::new();
     let init =
         srv.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
-    assert_eq!(init[0]["result"]["serverInfo"]["name"], "edgesolver-lsp");
+    assert_eq!(init[0]["result"]["serverInfo"]["name"], "kortral-lsp");
 
     // Broken script -> reports syntax diagnostic with exact line/col!
     let bad = srv.handle(&json!({

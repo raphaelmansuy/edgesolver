@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     cuts::separate_two_row_split_cuts,
     ipm::solve_ipm,
@@ -172,8 +172,9 @@ fn wave14_gondzio_centrality_corrector_barrier_converges_cleanly() {
 
 #[test]
 fn wave14_lean4_theorem19_dominated_column_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem dominated_column_fix_zero_sound"));
     for line in presolve.lines() {
         let t = line.trim();

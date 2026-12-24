@@ -91,7 +91,7 @@ impl Incumbent {
         if error > 1e-7 || !cost.is_finite() || cost >= self.cost {
             return false;
         }
-        if self.point.is_none() && std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        if self.point.is_none() && std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
             eprintln!(
                 "mip first construction obj={cost} elapsed_us={}",
                 self.start.elapsed().as_micros()
@@ -126,7 +126,7 @@ pub(super) fn propose(
         && lp.is_int.contains(&true)
         && let Some(x) = supply::build(lp, end).or_else(|| windows::build(lp, end))
     {
-        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
             eprintln!(
                 "mip constructed obj={} elapsed_us={}",
                 super::eval_primal(lp, &x).1,

@@ -1,5 +1,5 @@
 """
-Native Python Binding for EdgeSolver (`edgesolver`):
+Native Python Binding for Kortral (`kortral`):
 Passes NumPy CSR pointers to Rust, which constructs an owned sparse model.
 Supports LP/MILP solving (`solve_csr`), Minimal IIS Conflict Refinement (`compute_iis_csr`),
 and HXM/MPS solving.
@@ -19,21 +19,21 @@ _STATUS_MAP = {0: "Optimal", 1: "Feasible", 2: "Infeasible", 3: "Unknown", 4: "U
 
 
 def _find_library() -> Path:
-    env_p = os.environ.get("EDGESOLVER_CAPI_LIB")
+    env_p = os.environ.get("KORTRAL_CAPI_LIB")
     if env_p and Path(env_p).is_file():
         return Path(env_p)
     ext = {"Darwin": "dylib", "Windows": "dll"}.get(platform.system(), "so")
     prefix = "" if ext == "dll" else "lib"
     repo_root = Path(__file__).resolve().parents[2]
     candidates = [
-        repo_root / "bindings" / "c-abi" / "target" / "release" / f"{prefix}edgesolver_capi.{ext}",
-        repo_root / "target" / "release" / f"{prefix}edgesolver_capi.{ext}",
+        repo_root / "bindings" / "c-abi" / "target" / "release" / f"{prefix}kortral_capi.{ext}",
+        repo_root / "target" / "release" / f"{prefix}kortral_capi.{ext}",
     ]
     for p in candidates:
         if p.is_file():
             return p
     raise FileNotFoundError(
-        f"Could not find {prefix}edgesolver_capi.{ext}. Build it via: "
+        f"Could not find {prefix}kortral_capi.{ext}. Build it via: "
         "cargo build --release --manifest-path bindings/c-abi/Cargo.toml"
     )
 
@@ -46,36 +46,36 @@ class _Lib:
         if cls._inst is not None:
             return cls._inst
         lib = ctypes.CDLL(str(_find_library()))
-        lib.edgesolver_free_string.argtypes = [ctypes.c_void_p]
-        lib.edgesolver_free_string.restype = None
+        lib.kortral_free_string.argtypes = [ctypes.c_void_p]
+        lib.kortral_free_string.restype = None
 
         c_f64_p = ctypes.POINTER(ctypes.c_double)
         c_u32_p = ctypes.POINTER(ctypes.c_uint32)
         c_u8_p = ctypes.POINTER(ctypes.c_uint8)
-        lib.edgesolver_solve_csr_f64.argtypes = [
+        lib.kortral_solve_csr_f64.argtypes = [
             ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_double,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_u8_p,
             c_u32_p, c_u32_p, c_f64_p,
             ctypes.c_int64, ctypes.c_uint64,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p,
         ]
-        lib.edgesolver_solve_csr_f64.restype = ctypes.c_int32
+        lib.kortral_solve_csr_f64.restype = ctypes.c_int32
 
-        lib.edgesolver_solve_lp_duals_csr_f64.argtypes = [
+        lib.kortral_solve_lp_duals_csr_f64.argtypes = [
             ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_double,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_f64_p,
             c_u32_p, c_u32_p, c_f64_p,
             ctypes.c_int64,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_f64_p,
         ]
-        lib.edgesolver_solve_lp_duals_csr_f64.restype = ctypes.c_int32
+        lib.kortral_solve_lp_duals_csr_f64.restype = ctypes.c_int32
 
-        lib.edgesolver_compute_iis_csr_json.argtypes = [
+        lib.kortral_compute_iis_csr_json.argtypes = [
             ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
             c_f64_p, c_f64_p, c_f64_p, c_f64_p, c_u8_p,
             c_u32_p, c_u32_p, c_f64_p, ctypes.c_int64,
         ]
-        lib.edgesolver_compute_iis_csr_json.restype = ctypes.c_void_p
+        lib.kortral_compute_iis_csr_json.restype = ctypes.c_void_p
         cls._inst = lib
         return lib
 
@@ -138,7 +138,7 @@ def solve_csr(
     c_f64_p = ctypes.POINTER(ctypes.c_double)
     c_u32_p = ctypes.POINTER(ctypes.c_uint32)
     c_u8_p = ctypes.POINTER(ctypes.c_uint8)
-    code = lib.edgesolver_solve_csr_f64(
+    code = lib.kortral_solve_csr_f64(
         n, m, nnz, float(c0),
         c_a.ctypes.data_as(c_f64_p),
         lx_a.ctypes.data_as(c_f64_p),
@@ -156,7 +156,7 @@ def solve_csr(
         ctypes.byref(viol_out),
     )
     if code < 0:
-        raise ValueError(f"edgesolver_solve_csr_f64 returned error code {code}")
+        raise ValueError(f"kortral_solve_csr_f64 returned error code {code}")
     return {
         "status": _STATUS_MAP.get(code, "Unknown"),
         "x": x_out,
@@ -199,7 +199,7 @@ def solve_lp_with_duals_csr(
 
     c_f64_p = ctypes.POINTER(ctypes.c_double)
     c_u32_p = ctypes.POINTER(ctypes.c_uint32)
-    code = lib.edgesolver_solve_lp_duals_csr_f64(
+    code = lib.kortral_solve_lp_duals_csr_f64(
         n, m, nnz, float(c0),
         c_a.ctypes.data_as(c_f64_p),
         lx_a.ctypes.data_as(c_f64_p),
@@ -217,7 +217,7 @@ def solve_lp_with_duals_csr(
         ctypes.byref(viol_out),
     )
     if code < 0:
-        raise ValueError(f"edgesolver_solve_lp_duals_csr_f64 returned error code {code}")
+        raise ValueError(f"kortral_solve_lp_duals_csr_f64 returned error code {code}")
     return {
         "status": _STATUS_MAP.get(code, "Unknown"),
         "x": x_out,
@@ -259,7 +259,7 @@ def compute_iis_csr(
     c_f64_p = ctypes.POINTER(ctypes.c_double)
     c_u32_p = ctypes.POINTER(ctypes.c_uint32)
     c_u8_p = ctypes.POINTER(ctypes.c_uint8)
-    ptr = lib.edgesolver_compute_iis_csr_json(
+    ptr = lib.kortral_compute_iis_csr_json(
         n, m, nnz,
         lx_a.ctypes.data_as(c_f64_p),
         ux_a.ctypes.data_as(c_f64_p),
@@ -274,7 +274,7 @@ def compute_iis_csr(
     try:
         raw = ctypes.cast(ptr, ctypes.c_char_p).value.decode("utf-8")
     finally:
-        lib.edgesolver_free_string(ptr)
+        lib.kortral_free_string(ptr)
     return json.loads(raw)
 
 

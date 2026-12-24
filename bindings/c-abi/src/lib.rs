@@ -1,7 +1,7 @@
-//! Native C-ABI shared library for zero-serialization in-process embedding of EdgeSolver
+//! Native C-ABI shared library for zero-serialization in-process embedding of Kortral
 //! from Python (`ctypes`), C, C++, C#, Java (Panama/JNI), and Go.
 //!
-//! Root `edgesolver` crate remains 100% `#![forbid(unsafe_code)]`.
+//! Root `kortral` crate remains 100% `#![forbid(unsafe_code)]`.
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, c_char},
@@ -14,12 +14,12 @@ fn into_c_string(s: String) -> *mut c_char {
         .into_raw()
 }
 
-/// Free a string previously returned by `edgesolver_solve_hxm_json` or `edgesolver_solve_mps_json`.
+/// Free a string previously returned by `kortral_solve_hxm_json` or `kortral_solve_mps_json`.
 ///
 /// # Safety
-/// `ptr` must be null or a pointer returned by one of this library's `edgesolver_solve_*` functions.
+/// `ptr` must be null or a pointer returned by one of this library's `kortral_solve_*` functions.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_free_string(ptr: *mut c_char) {
+pub unsafe extern "C" fn kortral_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {
             let _ = CString::from_raw(ptr);
@@ -27,9 +27,9 @@ pub unsafe extern "C" fn edgesolver_free_string(ptr: *mut c_char) {
     }
 }
 
-/// Return EdgeSolver version string (static, do not free).
+/// Return Kortral version string (static, do not free).
 #[unsafe(no_mangle)]
-pub extern "C" fn edgesolver_version() -> *const c_char {
+pub extern "C" fn kortral_version() -> *const c_char {
     c"0.2.0".as_ptr()
 }
 
@@ -71,7 +71,7 @@ fn csr_triplets(
 /// All non-null input pointers must reference valid contiguous buffers of lengths matching `(n, m, nnz)`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn edgesolver_solve_csr_f64(
+pub unsafe extern "C" fn kortral_solve_csr_f64(
     n: usize,
     m: usize,
     nnz: usize,
@@ -152,7 +152,7 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
     let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
         return -1;
     };
-    let lp = edgesolver::lp::LinearProgram::from_triplets(
+    let lp = kortral::lp::LinearProgram::from_triplets(
         n,
         m,
         c0,
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
     );
     let dl = (time_limit_ms >= 0)
         .then(|| std::time::Instant::now() + Duration::from_millis(time_limit_ms as u64));
-    let res = edgesolver::mip::solve_mip(&lp, false, seed, dl, 200_000);
+    let res = kortral::mip::solve_mip(&lp, false, seed, dl, 200_000);
     let out_slice = unsafe { std::slice::from_raw_parts_mut(x_out, n) };
     let copy_n = res.x.len().min(n);
     out_slice[..copy_n].copy_from_slice(&res.x[..copy_n]);
@@ -181,23 +181,23 @@ pub unsafe extern "C" fn edgesolver_solve_csr_f64(
         unsafe { *viol_out = res.violation };
     }
     match res.status {
-        edgesolver::Status::Optimal => 0,
-        edgesolver::Status::Feasible => 1,
-        edgesolver::Status::Infeasible => 2,
-        edgesolver::Status::Unknown => 3,
-        edgesolver::Status::Unbounded => 4,
+        kortral::Status::Optimal => 0,
+        kortral::Status::Feasible => 1,
+        kortral::Status::Infeasible => 2,
+        kortral::Status::Unknown => 3,
+        kortral::Status::Unbounded => 4,
     }
 }
 
 /// Zero-Copy Continuous LP Solver with Certified Dual Multiplier Output (`y_out[0..m]`):
-/// Designed for both Python shadow-price analysis AND `lean-edgesolver` / `EdgeCert` Farkas witness replay!
+/// Designed for both Python shadow-price analysis AND `lean-kortral` / `KortralCert` Farkas witness replay!
 /// Returns status code: `0 = Optimal, 1 = Feasible, 2 = Infeasible, 3 = Unknown, -1 = Invalid Args`.
 ///
 /// # Safety
 /// All non-null input and output pointers must reference valid contiguous buffers of lengths matching `(n, m, nnz)`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn edgesolver_solve_lp_duals_csr_f64(
+pub unsafe extern "C" fn kortral_solve_lp_duals_csr_f64(
     n: usize,
     m: usize,
     nnz: usize,
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn edgesolver_solve_lp_duals_csr_f64(
     let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
         return -1;
     };
-    let lp = edgesolver::lp::LinearProgram::from_triplets(
+    let lp = kortral::lp::LinearProgram::from_triplets(
         n,
         m,
         c0,
@@ -283,23 +283,19 @@ pub unsafe extern "C" fn edgesolver_solve_lp_duals_csr_f64(
         triplets,
     );
     let dl = (time_limit_ms >= 0)
-        .then(|| edgesolver::lp::make_deadline(Some(Duration::from_millis(time_limit_ms as u64))))
+        .then(|| kortral::lp::make_deadline(Some(Duration::from_millis(time_limit_ms as u64))))
         .flatten();
     let sol = if m <= 128 {
-        edgesolver::sparse_simplex::solve_sparse_dual_simplex(
-            &lp, None, None, None, 20_000, false, dl,
-        )
-        .map(|sr| sr.sol)
-        .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
+        kortral::sparse_simplex::solve_sparse_dual_simplex(&lp, None, None, None, 20_000, false, dl)
+            .map(|sr| sr.sol)
+            .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
     } else if m <= 2_500 {
-        edgesolver::sparse_simplex::solve_sparse_dual_simplex(
-            &lp, None, None, None, 30_000, false, dl,
-        )
-        .map(|sr| sr.sol)
-        .or_else(|| edgesolver::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl))
-        .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
+        kortral::sparse_simplex::solve_sparse_dual_simplex(&lp, None, None, None, 30_000, false, dl)
+            .map(|sr| sr.sol)
+            .or_else(|| kortral::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl))
+            .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
     } else {
-        edgesolver::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl)
+        kortral::ipm::solve_ipm(&lp, None, None, 1e-7, 60, dl)
             .unwrap_or_else(|| lp.solve_rpdhg(None, None, None, 1e-7, 25_000, dl))
     };
     let x_slice = unsafe { std::slice::from_raw_parts_mut(x_out, n) };
@@ -320,19 +316,19 @@ pub unsafe extern "C" fn edgesolver_solve_lp_duals_csr_f64(
         unsafe { *viol_out = sol.primal_res };
     }
     match sol.status {
-        edgesolver::lp::LpStatus::Optimal => 0,
-        edgesolver::lp::LpStatus::Infeasible => 2,
+        kortral::lp::LpStatus::Optimal => 0,
+        kortral::lp::LpStatus::Infeasible => 2,
         _ => 3,
     }
 }
 
-/// Native IIS Conflict Refiner over raw CSR buffers (returns JSON string; free with `edgesolver_free_string`).
+/// Native IIS Conflict Refiner over raw CSR buffers (returns JSON string; free with `kortral_free_string`).
 ///
 /// # Safety
 /// All non-null input pointers must reference valid contiguous buffers matching `(n, m, nnz)`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
+pub unsafe extern "C" fn kortral_compute_iis_csr_json(
     n: usize,
     m: usize,
     nnz: usize,
@@ -401,7 +397,7 @@ pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
     let Some(triplets) = csr_triplets(n, m, rptr, cidx, rval) else {
         return into_c_string(r#"{"error":"invalid CSR"}"#.into());
     };
-    let lp = edgesolver::lp::LinearProgram::from_triplets(
+    let lp = kortral::lp::LinearProgram::from_triplets(
         n,
         m,
         0.0,
@@ -415,18 +411,18 @@ pub unsafe extern "C" fn edgesolver_compute_iis_csr_json(
         triplets,
     );
     let limit = (time_limit_ms >= 0).then(|| Duration::from_millis(time_limit_ms as u64));
-    match edgesolver::iis::compute_iis(&lp, limit) {
+    match kortral::iis::compute_iis(&lp, limit) {
         Some(iis) => into_c_string(serde_json::to_string(&iis).unwrap_or_default()),
         None => into_c_string(r#"{"feasible":null,"status":"NoIisFound"}"#.into()),
     }
 }
 
-/// Solve an HXM model string in-process and return a JSON string (free with `edgesolver_free_string`).
+/// Solve an HXM model string in-process and return a JSON string (free with `kortral_free_string`).
 ///
 /// # Safety
 /// `src` must be a valid NUL-terminated UTF-8 string; `input_data` may be NULL or valid UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_solve_hxm_json(
+pub unsafe extern "C" fn kortral_solve_hxm_json(
     src: *const c_char,
     input_data: *const c_char,
     time_limit_ms: i64,
@@ -450,8 +446,7 @@ pub unsafe extern "C" fn edgesolver_solve_hxm_json(
     };
 
     let run = || -> Result<String, String> {
-        let script =
-            edgesolver::hxm::prepare(src_str, &BTreeMap::new(), &BTreeMap::new(), data_opt)?;
+        let script = kortral::hxm::prepare(src_str, &BTreeMap::new(), &BTreeMap::new(), data_opt)?;
         let mut opt = script.options.clone();
         if time_limit_ms >= 0 {
             opt.time_limit = Some(Duration::from_millis(time_limit_ms as u64));
@@ -470,12 +465,12 @@ pub unsafe extern "C" fn edgesolver_solve_hxm_json(
     }
 }
 
-/// Solve an MPS LP/MILP string in-process and return a JSON string (free with `edgesolver_free_string`).
+/// Solve an MPS LP/MILP string in-process and return a JSON string (free with `kortral_free_string`).
 ///
 /// # Safety
 /// `mps_src` must be a valid NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_solve_mps_json(
+pub unsafe extern "C" fn kortral_solve_mps_json(
     mps_src: *const c_char,
     time_limit_ms: i64,
     seed: u64,
@@ -488,9 +483,9 @@ pub unsafe extern "C" fn edgesolver_solve_mps_json(
         Err(e) => return into_c_string(format!("{{\"error\":\"utf8: {e}\"}}")),
     };
     let run = || -> Result<String, String> {
-        let parsed = edgesolver::mps::parse(mps_str)?;
+        let parsed = kortral::mps::parse(mps_str)?;
         let limit = (time_limit_ms >= 0).then(|| Duration::from_millis(time_limit_ms as u64));
-        let sol = edgesolver::mps::solve(&parsed, seed, limit);
+        let sol = kortral::mps::solve(&parsed, seed, limit);
         serde_json::to_string(&sol).map_err(|e| e.to_string())
     };
 

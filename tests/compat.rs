@@ -1,6 +1,6 @@
 //! Standalone language and search regressions. Original third-party templates
 //! are exercised separately by scripts/vendor.py against SHA-256 pins.
-use edgesolver::{
+use kortral::{
     Solution, Status,
     hxm::{compile, prepare},
     solve,
@@ -291,7 +291,7 @@ fn explicit_rejections() {
 }
 #[test]
 fn cli_only_writes_new_caller_selected_files() {
-    let dir = std::env::temp_dir().join(format!("edgesolver-compat-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kortral-compat-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let script = dir.join("script.hxm");
     let out = dir.join("result.sol");
@@ -302,7 +302,7 @@ fn cli_only_writes_new_caller_selected_files() {
     )
     .unwrap();
     let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_edgesolver"))
+        Command::new(env!("CARGO_BIN_EXE_kortral"))
             .arg(&script)
             .arg(format!("solFileName={}", out.display()))
             .output()

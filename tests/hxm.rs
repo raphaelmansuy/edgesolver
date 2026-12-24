@@ -1,4 +1,4 @@
-use edgesolver::{Model, Options, Solution, Status, hxm::compile, solve};
+use kortral::{Model, Options, Solution, Status, hxm::compile, solve};
 use std::{collections::BTreeMap, time::Duration};
 
 fn parse(src: &str) -> (Model, Options) {
@@ -261,7 +261,7 @@ fn compiled_dense_median_matches_graph_kernel() {
         Some(include_str!("../data/line.matrix")),
     )
     .unwrap();
-    let g = edgesolver::median::Graph::parse(include_str!("../data/graph.txt")).unwrap();
+    let g = kortral::median::Graph::parse(include_str!("../data/graph.txt")).unwrap();
     let target = g.solve(0, 12).unwrap().cost as f64;
     for threshold in [0, 65536] {
         o.exact_limit = threshold;

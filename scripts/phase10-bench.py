@@ -5,7 +5,7 @@ Measures ALL FOUR final frontier gaps closed in Phase 10:
   1. Gap 1 — Megiddo-Bixby-Saltzman Simplex Crossover from Sparse LDL^T IPM + Deep MILP Warm-Start vs. HiGHS 1.16 (4t)
   2. Gap 2 — Wachter-Biegler Filter Line Search + SOC + Feasibility Restoration + Dense-Hessian Quasi-Newton KKT
   3. Gap 3 — Sherali-Adams RLT-1 + Balas Disjunctive + Parallel Lagrangian Block Dual Proofs on 1,170 & 1,800-Var MINLPs
-  4. Gap 4 — 1,000-Stop Heavily-Coupled Enterprise Soup WITH Hard Customer Time Windows + Native edgesolver --lsp
+  4. Gap 4 — 1,000-Stop Heavily-Coupled Enterprise Soup WITH Hard Customer Time Windows + Native kortral --lsp
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-ZZ_BIN = ROOT / "target" / "release" / "edgesolver"
+ZZ_BIN = ROOT / "target" / "release" / "kortral"
 OUT_DIR = ROOT / "specs" / "phase10"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -495,7 +495,7 @@ function model() {
     lsp_proc = subprocess.run([str(ZZ_BIN), "--lsp"], input=lsp_payload, capture_output=True, check=True)
     lsp_ms = (time.perf_counter() - t0) * 1000.0
     lsp_out = lsp_proc.stdout.decode()
-    assert "edgesolver-lsp" in lsp_out and "binary" in lsp_out and "partition" in lsp_out
+    assert "kortral-lsp" in lsp_out and "binary" in lsp_out and "partition" in lsp_out
 
     return {
         "case": "enterprise_soup_1000stop_hard_tw",
@@ -536,7 +536,7 @@ def main() -> None:
         for row in g3:
             print("  ", row)
 
-        print("Running Gap 4 (1,000-Stop Enterprise Soup WITH Hard Time Windows + Native edgesolver --lsp)...")
+        print("Running Gap 4 (1,000-Stop Enterprise Soup WITH Hard Time Windows + Native kortral --lsp)...")
         g4 = bench_gap4_enterprise_soup_tw_and_lsp(td)
         print("  ", g4)
 

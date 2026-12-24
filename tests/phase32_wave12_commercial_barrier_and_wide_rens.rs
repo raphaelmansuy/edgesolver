@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     ipm::solve_ipm,
     lp::{LinearProgram, LpStatus},
@@ -97,8 +97,9 @@ fn wave12_4way_simd_dense_cholesky_ipm_and_milp_exactness() {
 
 #[test]
 fn wave12_lean4_theorem17_dual_record_monotone_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem dual_record_monotone_sound"));
     for line in presolve.lines() {
         let t = line.trim();

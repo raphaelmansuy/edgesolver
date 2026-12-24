@@ -1,6 +1,6 @@
 //! Native MiniZinc FlatZinc (`.fzn`) File Format Parser & Exact CDCL+LCG Solver Bridge!
 //!
-//! Supports standard FlatZinc constructs directly from the CLI (`edgesolver model.fzn`):
+//! Supports standard FlatZinc constructs directly from the CLI (`kortral model.fzn`):
 //! - `var lo..hi: x;` and `array [1..N] of int: A = [...];` / `array [1..N] of var int: X = [...];`
 //! - `constraint int_lin_le(as, bs, c);`, `int_lin_eq(as, bs, c);`, `int_le(a, b);`, `int_lt(a, b);`, `int_ne(a, b);`
 //! - `constraint fzn_all_different_int(X);` / `alldifferent(X);`

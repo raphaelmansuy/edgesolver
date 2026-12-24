@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/edgesolver"
+BINARY = ROOT / "target/release/kortral"
 MANIFEST = json.loads((ROOT / "specs/vendor-manifest.json").read_text())
 if not __debug__:
     raise RuntimeError("validation requires Python assertions")

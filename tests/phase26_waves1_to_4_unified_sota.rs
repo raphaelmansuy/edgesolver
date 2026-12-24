@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status, hxm,
     lp::LinearProgram,
     mip::{self, hypergraph::HypergraphIr},

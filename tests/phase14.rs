@@ -1,4 +1,4 @@
-use edgesolver::{Status, hxm, solve};
+use kortral::{Status, hxm, solve};
 use std::{collections::BTreeMap, time::Duration};
 
 #[test]

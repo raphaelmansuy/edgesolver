@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EdgeSolver — Zero-Bias Multi-Suite Public Benchmark CI Harness (`scripts/blind-sota-ci.py`).
+Kortral — Zero-Bias Multi-Suite Public Benchmark CI Harness (`scripts/blind-sota-ci.py`).
 
 Runs on-disk public benchmark suites head-to-head against locally installed SOTA solvers
 (4-thread HiGHS 1.16.0, 4-thread OR-Tools CP-SAT 9.15, PyVRP 0.14.1) with independent
@@ -8,7 +8,7 @@ primal feasibility and dual soundness certification, outputting a reproducible J
 """
 import argparse, glob, json, os, subprocess, sys, time
 
-ZZ_BIN = "./target/release/edgesolver"
+ZZ_BIN = "./target/release/kortral"
 
 
 def run_miplib(time_limit: float = 5.0):

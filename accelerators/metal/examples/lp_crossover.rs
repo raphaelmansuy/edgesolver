@@ -2,9 +2,9 @@
 //! A 3-diagonal matrix A has row sum 4. With positive p and c = -A' p,
 //! x = 1 and y = -p certify the minimum -4 sum(p) under 0 <= Ax <= 4.
 #[cfg(target_os = "macos")]
-fn main() -> edgesolver::Result<()> {
-    use edgesolver::{ipm::solve_ipm, lp::LinearProgram};
-    use edgesolver_metal::rpdhg::GpuLpBackend;
+fn main() -> kortral::Result<()> {
+    use kortral::{ipm::solve_ipm, lp::LinearProgram};
+    use kortral_metal::rpdhg::GpuLpBackend;
     use std::time::Instant;
     let start = Instant::now();
     let gpu = GpuLpBackend::new()?;

@@ -100,7 +100,7 @@ pub(super) fn bound(
             break;
         }
         best = value;
-        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
             eprintln!("mip dual sweep={} bound={best}", sweep + 1);
         }
     }

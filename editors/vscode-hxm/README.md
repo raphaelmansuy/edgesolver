@@ -3,7 +3,7 @@
 ZZ Solver ships a built-in, zero-dependency Language Server Protocol (LSP 3.17) server directly inside the main binary:
 
 ```bash
-edgesolver --lsp
+kortral --lsp
 ```
 
 ## Capabilities
@@ -12,5 +12,5 @@ edgesolver --lsp
 - **Autocompletion** (`textDocument/completion`) & **Document Symbols** (`textDocument/documentSymbol`) for `input()`, `model()`, `param()`, `output()`, and user helpers.
 
 ## Editor Integration
-- **VS Code**: Install `editors/vscode-hxm` (grammar + language configuration) and point any generic LSP client (`edgesolver --lsp`) to `.hxm` files.
-- **Neovim / Helix / Zed**: Register `["edgesolver", "--lsp"]` as the language server for `.hxm`.
+- **VS Code**: Install `editors/vscode-hxm` (grammar + language configuration) and point any generic LSP client (`kortral --lsp`) to `.hxm` files.
+- **Neovim / Helix / Zed**: Register `["kortral", "--lsp"]` as the language server for `.hxm`.

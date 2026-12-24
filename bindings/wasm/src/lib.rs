@@ -1,9 +1,9 @@
-//! Zero-Dependency Pure WebAssembly (`wasm32-unknown-unknown`) Browser & Edge ABI for EdgeSolver.
+//! Zero-Dependency Pure WebAssembly (`wasm32-unknown-unknown`) Browser & Edge ABI for Kortral.
 //!
-//! - Uses a single host-imported monotonic millisecond clock `env.edgesolver_now_ms() -> f64`
+//! - Uses a single host-imported monotonic millisecond clock `env.kortral_now_ms() -> f64`
 //!   (wired to JS `performance.now()`) so hard time limits (`time_limit_ms`) work to the millisecond
 //!   inside Chrome, Safari, Firefox, Edge, Web Workers, Node.js, and Deno with zero panics.
-//! - Root `edgesolver` crate remains 100% `#![forbid(unsafe_code)]`; all raw WASM pointer marshaling
+//! - Root `kortral` crate remains 100% `#![forbid(unsafe_code)]`; all raw WASM pointer marshaling
 //!   is isolated cleanly inside this thin boundary crate.
 
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
@@ -13,17 +13,17 @@ use serde::Deserialize;
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
-    fn edgesolver_now_ms() -> f64;
+    fn kortral_now_ms() -> f64;
 }
 
 #[cfg(target_arch = "wasm32")]
 fn host_now_ms() -> f64 {
-    unsafe { edgesolver_now_ms() }
+    unsafe { kortral_now_ms() }
 }
 
 fn ensure_clock() {
     #[cfg(target_arch = "wasm32")]
-    edgesolver::time::install_clock(host_now_ms);
+    kortral::time::install_clock(host_now_ms);
 }
 
 static RESULT_BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -61,19 +61,19 @@ unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
 
 /// Allocate `len` bytes in WASM linear memory for host JS to write UTF-8 inputs.
 #[unsafe(no_mangle)]
-pub extern "C" fn edgesolver_wasm_alloc(len: usize) -> *mut u8 {
+pub extern "C" fn kortral_wasm_alloc(len: usize) -> *mut u8 {
     let mut buf = vec![0u8; len.max(1)];
     let ptr = buf.as_mut_ptr();
     std::mem::forget(buf);
     ptr
 }
 
-/// Free a buffer previously allocated by [`edgesolver_wasm_alloc`].
+/// Free a buffer previously allocated by [`kortral_wasm_alloc`].
 ///
 /// # Safety
-/// `(ptr, len)` must exactly match a live allocation returned by `edgesolver_wasm_alloc(len)`.
+/// `(ptr, len)` must exactly match a live allocation returned by `kortral_wasm_alloc(len)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_free(ptr: *mut u8, len: usize) {
+pub unsafe extern "C" fn kortral_wasm_free(ptr: *mut u8, len: usize) {
     if !ptr.is_null() {
         let cap = len.max(1);
         unsafe {
@@ -82,25 +82,25 @@ pub unsafe extern "C" fn edgesolver_wasm_free(ptr: *mut u8, len: usize) {
     }
 }
 
-/// Pointer to the UTF-8 JSON buffer written by the most recent `edgesolver_wasm_*` call.
+/// Pointer to the UTF-8 JSON buffer written by the most recent `kortral_wasm_*` call.
 #[unsafe(no_mangle)]
-pub extern "C" fn edgesolver_wasm_result_ptr() -> *const u8 {
+pub extern "C" fn kortral_wasm_result_ptr() -> *const u8 {
     RESULT_BUF.lock().unwrap().as_ptr()
 }
 
-/// Byte length of the UTF-8 JSON buffer written by the most recent `edgesolver_wasm_*` call.
+/// Byte length of the UTF-8 JSON buffer written by the most recent `kortral_wasm_*` call.
 #[unsafe(no_mangle)]
-pub extern "C" fn edgesolver_wasm_result_len() -> usize {
+pub extern "C" fn kortral_wasm_result_len() -> usize {
     RESULT_BUF.lock().unwrap().len()
 }
 
-/// Write EdgeSolver version metadata into the result buffer (`0` = ok).
+/// Write Kortral version metadata into the result buffer (`0` = ok).
 #[unsafe(no_mangle)]
-pub extern "C" fn edgesolver_wasm_version() -> i32 {
+pub extern "C" fn kortral_wasm_version() -> i32 {
     ensure_clock();
     store_result(
         serde_json::json!({
-            "name": "edgesolver",
+            "name": "kortral",
             "version": "0.2.0",
             "target": "wasm32-unknown-unknown",
             "formats": ["hxm", "mps", "lp", "nl", "fzn", "json-model", "vrp-json", "iis-json"]
@@ -115,7 +115,7 @@ pub extern "C" fn edgesolver_wasm_version() -> i32 {
 /// # Safety
 /// `src_ptr..src_ptr+src_len` and `data_ptr..data_ptr+data_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_hxm(
+pub unsafe extern "C" fn kortral_wasm_solve_hxm(
     src_ptr: *const u8,
     src_len: usize,
     data_ptr: *const u8,
@@ -137,8 +137,8 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_hxm(
         }
     };
     let run = || -> Result<String, String> {
-        let t0 = edgesolver::Instant::now();
-        let script = edgesolver::hxm::prepare(src, &BTreeMap::new(), &BTreeMap::new(), data)?;
+        let t0 = kortral::Instant::now();
+        let script = kortral::hxm::prepare(src, &BTreeMap::new(), &BTreeMap::new(), data)?;
         let mut opt = script.options.clone();
         if let Some(tl) = opt_duration(time_limit_ms) {
             opt.time_limit = Some(tl);
@@ -163,12 +163,12 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_hxm(
 }
 
 fn solve_parsed_mps(
-    parsed: edgesolver::mps::ParsedMps,
+    parsed: kortral::mps::ParsedMps,
     time_limit_ms: f64,
     seed: u64,
 ) -> Result<String, String> {
-    let t0 = edgesolver::Instant::now();
-    let sol = edgesolver::mps::solve(&parsed, seed, opt_duration(time_limit_ms));
+    let t0 = kortral::Instant::now();
+    let sol = kortral::mps::solve(&parsed, seed, opt_duration(time_limit_ms));
     let wall_ms = t0.elapsed().as_secs_f64() * 1e3;
     let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
     if let Some(obj) = val.as_object_mut() {
@@ -182,7 +182,7 @@ fn solve_parsed_mps(
 /// # Safety
 /// `src_ptr..src_ptr+src_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_mps(
+pub unsafe extern "C" fn kortral_wasm_solve_mps(
     src_ptr: *const u8,
     src_len: usize,
     time_limit_ms: f64,
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_mps(
         Ok(s) => s,
         Err(e) => return store_error(e),
     };
-    match edgesolver::mps::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
+    match kortral::mps::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
         Ok(json) => store_result(json),
         Err(e) => store_error(e),
     }
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_mps(
 /// # Safety
 /// `src_ptr..src_ptr+src_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_lp(
+pub unsafe extern "C" fn kortral_wasm_solve_lp(
     src_ptr: *const u8,
     src_len: usize,
     time_limit_ms: f64,
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_lp(
         Ok(s) => s,
         Err(e) => return store_error(e),
     };
-    match edgesolver::lp_fmt::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
+    match kortral::lp_fmt::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
         Ok(json) => store_result(json),
         Err(e) => store_error(e),
     }
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_lp(
 /// # Safety
 /// `src_ptr..src_ptr+src_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_nl(
+pub unsafe extern "C" fn kortral_wasm_solve_nl(
     src_ptr: *const u8,
     src_len: usize,
     time_limit_ms: f64,
@@ -237,7 +237,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_nl(
         Ok(s) => s,
         Err(e) => return store_error(e),
     };
-    match edgesolver::nl_fmt::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
+    match kortral::nl_fmt::parse(src).and_then(|p| solve_parsed_mps(p, time_limit_ms, seed)) {
         Ok(json) => store_result(json),
         Err(e) => store_error(e),
     }
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_nl(
 /// # Safety
 /// `src_ptr..src_ptr+src_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_fzn(
+pub unsafe extern "C" fn kortral_wasm_solve_fzn(
     src_ptr: *const u8,
     src_len: usize,
     time_limit_ms: f64,
@@ -258,12 +258,12 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_fzn(
         Ok(s) => s,
         Err(e) => return store_error(e),
     };
-    let t0 = edgesolver::Instant::now();
-    let model = match edgesolver::fzn_fmt::parse(src) {
+    let t0 = kortral::Instant::now();
+    let model = match kortral::fzn_fmt::parse(src) {
         Ok(m) => m,
         Err(e) => return store_error(e),
     };
-    let sol = edgesolver::cdcl::solve_cp_model(&model, opt_duration(time_limit_ms), false);
+    let sol = kortral::cdcl::solve_cp_model(&model, opt_duration(time_limit_ms), false);
     let wall_ms = t0.elapsed().as_secs_f64() * 1e3;
     let out = serde_json::json!({
         "status": format!("{:?}", sol.status),
@@ -299,7 +299,7 @@ struct JsonLpModel {
 
 fn build_lp_from_json(
     raw: &str,
-) -> Result<(edgesolver::lp::LinearProgram, bool, Vec<String>), String> {
+) -> Result<(kortral::lp::LinearProgram, bool, Vec<String>), String> {
     let m_in: JsonLpModel = serde_json::from_str(raw).map_err(|e| format!("json parse: {e}"))?;
     let n = m_in.c.len();
     let m = m_in.lc.len().max(m_in.uc.len());
@@ -334,7 +334,7 @@ fn build_lp_from_json(
             return Err(format!("invalid triplet ({r}, {col}, {v})"));
         }
     }
-    let lp = edgesolver::lp::LinearProgram::from_triplets(
+    let lp = kortral::lp::LinearProgram::from_triplets(
         n,
         m,
         c0,
@@ -355,7 +355,7 @@ fn build_lp_from_json(
 /// # Safety
 /// `json_ptr..json_ptr+json_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_lp_json(
+pub unsafe extern "C" fn kortral_wasm_solve_lp_json(
     json_ptr: *const u8,
     json_len: usize,
     time_limit_ms: f64,
@@ -366,18 +366,18 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_lp_json(
         Ok(s) => s,
         Err(e) => return store_error(e),
     };
-    let t0 = edgesolver::Instant::now();
+    let t0 = kortral::Instant::now();
     let (lp, maximize, names) = match build_lp_from_json(raw) {
         Ok(v) => v,
         Err(e) => return store_error(e),
     };
-    let dl = edgesolver::lp::make_deadline(opt_duration(time_limit_ms));
+    let dl = kortral::lp::make_deadline(opt_duration(time_limit_ms));
     let int_obj =
         lp.c.iter()
             .enumerate()
             .all(|(j, &cj)| cj == 0.0 || (lp.is_int[j] && (cj - cj.round()).abs() <= 1e-9))
             && (lp.c0 - lp.c0.round()).abs() <= 1e-9;
-    let res = edgesolver::mip::solve_mip(&lp, int_obj, seed, dl, 200_000);
+    let res = kortral::mip::solve_mip(&lp, int_obj, seed, dl, 200_000);
     let wall_ms = t0.elapsed().as_secs_f64() * 1e3;
     let sign = if maximize { -1.0 } else { 1.0 };
     let mut values = serde_json::Map::new();
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_lp_json(
 /// # Safety
 /// `json_ptr..json_ptr+json_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_compute_iis_json(
+pub unsafe extern "C" fn kortral_wasm_compute_iis_json(
     json_ptr: *const u8,
     json_len: usize,
     time_limit_ms: f64,
@@ -419,7 +419,7 @@ pub unsafe extern "C" fn edgesolver_wasm_compute_iis_json(
         Ok(v) => v,
         Err(e) => return store_error(e),
     };
-    match edgesolver::iis::compute_iis(&lp, opt_duration(time_limit_ms)) {
+    match kortral::iis::compute_iis(&lp, opt_duration(time_limit_ms)) {
         Some(iis) => store_result(serde_json::to_string(&iis).unwrap_or_default()),
         None => store_result(r#"{"status":"NoIisFound"}"#.into()),
     }
@@ -439,7 +439,7 @@ struct JsonVrpInput {
 /// # Safety
 /// `json_ptr..json_ptr+json_len` must be valid readable WASM memory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn edgesolver_wasm_solve_vrp_json(
+pub unsafe extern "C" fn kortral_wasm_solve_vrp_json(
     json_ptr: *const u8,
     json_len: usize,
     time_limit_ms: f64,
@@ -453,10 +453,10 @@ pub unsafe extern "C" fn edgesolver_wasm_solve_vrp_json(
         Ok(v) => v,
         Err(e) => return store_error(format!("vrp json parse: {e}")),
     };
-    let t0 = edgesolver::Instant::now();
+    let t0 = kortral::Instant::now();
     let coords: Vec<(f64, f64)> = inp.coords.iter().map(|&[x, y]| (x, y)).collect();
     let tl = opt_duration(time_limit_ms).unwrap_or(Duration::from_secs(2));
-    let sol = edgesolver::vrp::solve_mega_cvrp_kd(&coords, &inp.demands, inp.capacity, tl);
+    let sol = kortral::vrp::solve_mega_cvrp_kd(&coords, &inp.demands, inp.capacity, tl);
     let wall_ms = t0.elapsed().as_secs_f64() * 1e3;
     let out = serde_json::json!({
         "verified": sol.verified,

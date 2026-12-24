@@ -215,7 +215,7 @@ impl Windows {
             let value = prices.iter().sum::<i64>() + low * count as i64;
             // All retained arc costs are integral and omitted costs nonnegative.
             result.retain_bound(lp.c0 + (-(-value).div_euclid(SCALE)) as f64);
-            if std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1") {
+            if std::env::var("KORTRAL_TRACE_MIP").is_ok_and(|v| v == "1") {
                 eprintln!(
                     "routes {} bound {} min {} prices {:?}",
                     m, value, low, prices

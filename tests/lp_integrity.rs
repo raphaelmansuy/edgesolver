@@ -1,4 +1,4 @@
-use edgesolver::{lp_fmt, mps};
+use kortral::{lp_fmt, mps};
 #[test]
 fn original_caps_survive_all_reported_layouts() {
     for src in [
@@ -92,7 +92,7 @@ fn refuse_proofs_with_lossy_source_conversions() {
 #[test]
 fn integer_certificate_includes_the_source_cap() {
     let p = lp_fmt::parse_for_proof(include_str!("../specs/review69/probes/integer.lp")).unwrap();
-    let (result, cert) = edgesolver::mip::solve_mip_with_vipr(&p.lp, p.integer_obj, 0, None, 500);
+    let (result, cert) = kortral::mip::solve_mip_with_vipr(&p.lp, p.integer_obj, 0, None, 500);
     assert_eq!(result.primal_obj, -2.);
     let text = cert.unwrap().export_vipr(&p.lp, p.maximize).unwrap();
     assert!(text.contains(" L 2 1 0 1\n"));

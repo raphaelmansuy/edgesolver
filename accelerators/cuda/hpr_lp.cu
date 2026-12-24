@@ -1,12 +1,12 @@
-// Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM Accelerator (`edgesolver-cuda`)
+// Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM Accelerator (`kortral-cuda`)
 // Designed for NVIDIA H100 / B200 / A100 / L40S GPUs:
 //   - 8-round Ruiz L-inf + Pock-Chambolle diagonal equilibration
 //   - Zero-host-copy device-side warp-shuffle KKT reductions (`pres`, `dres`, `gap`, `dx`, `dy`: 48 B/check!)
 //   - Adaptive Halpern-restarted HPR-LP 2.0 with primal-dual weight ratio `omega` rebalancing
-//   - Full binary IPC drop-in for `edgesolver` (`lp-bin` AND `spmm-batch-bin` for OBBT & Strong Branching!)
+//   - Full binary IPC drop-in for `kortral` (`lp-bin` AND `spmm-batch-bin` for OBBT & Strong Branching!)
 //   - Native H100 self-benchmark (`bench <m> <n> <tol>`)
 // Compile on Linux NVIDIA GPU hosts:
-//   nvcc -O3 -std=c++17 -arch=native accelerators/cuda/hpr_lp.cu -o edgesolver-cuda
+//   nvcc -O3 -std=c++17 -arch=native accelerators/cuda/hpr_lp.cu -o kortral-cuda
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -664,7 +664,7 @@ static int run_spmm_batch_bin() {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: edgesolver-cuda [lp-bin <tol> <secs> | spmm-batch-bin | bench <m> <n> <tol>]\n");
+        fprintf(stderr, "Usage: kortral-cuda [lp-bin <tol> <secs> | spmm-batch-bin | bench <m> <n> <tol>]\n");
         return 1;
     }
     std::string mode = argv[1];

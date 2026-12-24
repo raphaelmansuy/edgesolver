@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     time::Instant,
 };
-use edgesolver::hxm;
+use kortral::hxm;
 struct Counting;
 #[global_allocator]
 static ALLOC: Counting = Counting;
@@ -85,7 +85,7 @@ fn main() -> Result<(), String> {
         let nodes = script.model().node_count();
         let opt = script.options.clone();
         #[cfg(legacy)]
-        let (sol, search) = measure(count, || edgesolver::solve(script.model(), &opt).unwrap());
+        let (sol, search) = measure(count, || kortral::solve(script.model(), &opt).unwrap());
         #[cfg(legacy)]
         let (out, render) = measure(count, || script.output(&sol).unwrap());
         #[cfg(not(legacy))]

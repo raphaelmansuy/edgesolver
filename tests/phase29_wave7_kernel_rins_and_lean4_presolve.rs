@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{Status, lp::LinearProgram, mip};
+use kortral::{Status, lp::LinearProgram, mip};
 
 #[test]
 fn wave7_kernel_rins_improves_coupled_assignment_and_triggers_restart() {
@@ -80,15 +80,16 @@ fn wave7_kernel_rins_improves_coupled_assignment_and_triggers_restart() {
 }
 
 #[test]
-fn wave7_lean4_edgecert_kernel_has_all_11_theorems_and_zero_sorry() {
-    let farkas = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Farkas.lean"))
+fn wave7_lean4_kortralcert_kernel_has_all_11_theorems_and_zero_sorry() {
+    let farkas = std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Farkas.lean"))
         .expect("read Farkas.lean");
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
-    let root = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert.lean"))
-        .expect("read EdgeCert.lean");
-    assert!(root.contains("import EdgeCert.Farkas"));
-    assert!(root.contains("import EdgeCert.Presolve"));
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
+    let root = std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert.lean"))
+        .expect("read KortralCert.lean");
+    assert!(root.contains("import KortralCert.Farkas"));
+    assert!(root.contains("import KortralCert.Presolve"));
     for (name, txt) in [("Farkas.lean", &farkas), ("Presolve.lean", &presolve)] {
         // Ensure zero `sorry` proof obligations (excluding doc comments explaining zero sorry).
         for line in txt.lines() {

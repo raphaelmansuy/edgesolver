@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status,
     cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_portfolio},
     cuts::{separate_flow_cover_cuts, separate_lot_sizing_ls_cuts},

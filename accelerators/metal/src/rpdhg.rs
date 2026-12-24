@@ -4,13 +4,13 @@
 //! StorageModeShared unified memory (zero PCIe copy), then certifies exact f64 KKT
 //! residuals and Neumaier-Shcherbina mathematically sound safe dual bounds on CPU.
 #![cfg(target_os = "macos")]
-use metal::*;
-use objc::rc::autoreleasepool;
-use std::time::Instant;
-use edgesolver::{
+use kortral::{
     Result,
     lp::{LinearProgram, LpSolution, LpStatus},
 };
+use metal::*;
+use objc::rc::autoreleasepool;
+use std::time::Instant;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -201,11 +201,23 @@ impl GpuLpBackend {
             }
         }
 
-        let c_norm = sc.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>().sqrt();
+        let c_norm = sc
+            .iter()
+            .map(|&v| (v as f64) * (v as f64))
+            .sum::<f64>()
+            .sqrt();
         let b_norm = (0..m)
             .map(|i| {
-                let a = if slc[i].is_finite() { slc[i].abs() as f64 } else { 0.0 };
-                let b = if suc[i].is_finite() { suc[i].abs() as f64 } else { 0.0 };
+                let a = if slc[i].is_finite() {
+                    slc[i].abs() as f64
+                } else {
+                    0.0
+                };
+                let b = if suc[i].is_finite() {
+                    suc[i].abs() as f64
+                } else {
+                    0.0
+                };
                 let v = a.max(b);
                 v * v
             })
@@ -225,8 +237,16 @@ impl GpuLpBackend {
         let orig_c_norm = lp.c.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
         let orig_b_norm = (0..m)
             .map(|i| {
-                let a = if lp.lc[i].is_finite() { lp.lc[i].abs() } else { 0.0 };
-                let b = if lp.uc[i].is_finite() { lp.uc[i].abs() } else { 0.0 };
+                let a = if lp.lc[i].is_finite() {
+                    lp.lc[i].abs()
+                } else {
+                    0.0
+                };
+                let b = if lp.uc[i].is_finite() {
+                    lp.uc[i].abs()
+                } else {
+                    0.0
+                };
                 let v = a.max(b);
                 v * v
             })
@@ -328,7 +348,11 @@ impl GpuLpBackend {
                     e1.set_buffer(4, Some(&b_aty), 0);
                     e1.set_buffer(5, Some(&b_xhat), 0);
                     e1.set_buffer(6, Some(&b_xbar), 0);
-                    e1.set_bytes(7, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    e1.set_bytes(
+                        7,
+                        std::mem::size_of::<StepParams>() as u64,
+                        (&params as *const StepParams).cast(),
+                    );
                     e1.dispatch_threads(grid_n, tg_n);
                     e1.end_encoding();
 
@@ -344,7 +368,11 @@ impl GpuLpBackend {
                     e2.set_buffer(6, Some(&b_y0), 0);
                     e2.set_buffer(7, Some(&b_y), 0);
                     e2.set_buffer(8, Some(&b_yavg), 0);
-                    e2.set_bytes(9, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    e2.set_bytes(
+                        9,
+                        std::mem::size_of::<StepParams>() as u64,
+                        (&params as *const StepParams).cast(),
+                    );
                     e2.dispatch_threads(grid_m, tg_n);
                     e2.end_encoding();
 
@@ -362,7 +390,11 @@ impl GpuLpBackend {
                     e3.set_buffer(8, Some(&b_x), 0);
                     e3.set_buffer(9, Some(&b_xavg), 0);
                     e3.set_buffer(10, Some(&b_aty), 0);
-                    e3.set_bytes(11, std::mem::size_of::<StepParams>() as u64, (&params as *const StepParams).cast());
+                    e3.set_bytes(
+                        11,
+                        std::mem::size_of::<StepParams>() as u64,
+                        (&params as *const StepParams).cast(),
+                    );
                     e3.dispatch_threads(grid_n, tg_n);
                     e3.end_encoding();
                 }
@@ -382,62 +414,80 @@ impl GpuLpBackend {
                     )
                 };
 
-                let eval_f64 = |xs: &[f32], ys: &[f32], ox: &mut [f64], oy: &mut [f64], ax: &mut [f64]| {
-                    let mut pobj = lp.c0;
-                    for j in 0..n {
-                        let v = (xs[j] as f64 / dc[j]).clamp(lp.lx[j], lp.ux[j]);
-                        ox[j] = v;
-                        pobj += lp.c[j] * v;
-                    }
-                    for i in 0..m {
-                        let yi = ys[i] as f64 / dr[i];
-                        oy[i] = if !lp.lc[i].is_finite() && !lp.uc[i].is_finite() {
-                            0.0
-                        } else if !lp.lc[i].is_finite() {
-                            yi.min(0.0)
-                        } else if !lp.uc[i].is_finite() {
-                            yi.max(0.0)
-                        } else {
-                            yi
-                        };
-                    }
-                    lp.mul_a(ox, ax);
-                    let mut pres2 = 0.0;
-                    let mut dobj = lp.c0;
-                    for i in 0..m {
-                        let v = ax[i];
-                        let viol = if v < lp.lc[i] { lp.lc[i] - v } else if v > lp.uc[i] { v - lp.uc[i] } else { 0.0 };
-                        pres2 += viol * viol;
-                        let yi = oy[i];
-                        if yi > 0.0 && lp.lc[i].is_finite() {
-                            dobj += yi * lp.lc[i];
-                        } else if yi < 0.0 && lp.uc[i].is_finite() {
-                            dobj += yi * lp.uc[i];
+                let eval_f64 =
+                    |xs: &[f32], ys: &[f32], ox: &mut [f64], oy: &mut [f64], ax: &mut [f64]| {
+                        let mut pobj = lp.c0;
+                        for j in 0..n {
+                            let v = (xs[j] as f64 / dc[j]).clamp(lp.lx[j], lp.ux[j]);
+                            ox[j] = v;
+                            pobj += lp.c[j] * v;
                         }
-                    }
-                    let mut dres2 = 0.0;
-                    for j in 0..n {
-                        let mut aty = 0.0;
-                        for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
-                            aty += lp.col_val[k] * oy[lp.row_idx[k]];
+                        for i in 0..m {
+                            let yi = ys[i] as f64 / dr[i];
+                            oy[i] = if !lp.lc[i].is_finite() && !lp.uc[i].is_finite() {
+                                0.0
+                            } else if !lp.lc[i].is_finite() {
+                                yi.min(0.0)
+                            } else if !lp.uc[i].is_finite() {
+                                yi.max(0.0)
+                            } else {
+                                yi
+                            };
                         }
-                        let r = lp.c[j] - aty;
-                        let dv = if r > 0.0 {
-                            if lp.lx[j].is_finite() { dobj += r * lp.lx[j]; 0.0 } else { r }
-                        } else if r < 0.0 {
-                            if lp.ux[j].is_finite() { dobj += r * lp.ux[j]; 0.0 } else { -r }
-                        } else {
-                            0.0
-                        };
-                        dres2 += dv * dv;
-                    }
-                    let pres = pres2.sqrt() / orig_b_norm;
-                    let dres = dres2.sqrt() / orig_c_norm;
-                    let rgap = (pobj - dobj).abs() / (1.0 + pobj.abs() + dobj.abs());
-                    (pres.max(dres).max(rgap), pres, dres, pobj, dobj)
-                };
+                        lp.mul_a(ox, ax);
+                        let mut pres2 = 0.0;
+                        let mut dobj = lp.c0;
+                        for i in 0..m {
+                            let v = ax[i];
+                            let viol = if v < lp.lc[i] {
+                                lp.lc[i] - v
+                            } else if v > lp.uc[i] {
+                                v - lp.uc[i]
+                            } else {
+                                0.0
+                            };
+                            pres2 += viol * viol;
+                            let yi = oy[i];
+                            if yi > 0.0 && lp.lc[i].is_finite() {
+                                dobj += yi * lp.lc[i];
+                            } else if yi < 0.0 && lp.uc[i].is_finite() {
+                                dobj += yi * lp.uc[i];
+                            }
+                        }
+                        let mut dres2 = 0.0;
+                        for j in 0..n {
+                            let mut aty = 0.0;
+                            for k in lp.col_ptr[j]..lp.col_ptr[j + 1] {
+                                aty += lp.col_val[k] * oy[lp.row_idx[k]];
+                            }
+                            let r = lp.c[j] - aty;
+                            let dv = if r > 0.0 {
+                                if lp.lx[j].is_finite() {
+                                    dobj += r * lp.lx[j];
+                                    0.0
+                                } else {
+                                    r
+                                }
+                            } else if r < 0.0 {
+                                if lp.ux[j].is_finite() {
+                                    dobj += r * lp.ux[j];
+                                    0.0
+                                } else {
+                                    -r
+                                }
+                            } else {
+                                0.0
+                            };
+                            dres2 += dv * dv;
+                        }
+                        let pres = pres2.sqrt() / orig_b_norm;
+                        let dres = dres2.sqrt() / orig_c_norm;
+                        let rgap = (pobj - dobj).abs() / (1.0 + pobj.abs() + dobj.abs());
+                        (pres.max(dres).max(rgap), pres, dres, pobj, dobj)
+                    };
 
-                let (kkt_c, pres_c, dres_c, pobj_c, dobj_c) = eval_f64(x_gpu, y_gpu, &mut orig_x, &mut orig_y, &mut eval_ax);
+                let (kkt_c, pres_c, dres_c, pobj_c, dobj_c) =
+                    eval_f64(x_gpu, y_gpu, &mut orig_x, &mut orig_y, &mut eval_ax);
                 let safe_c = lp.safe_dual_bound(&orig_y, &lp.lx, &lp.ux);
                 if safe_c > best_safe {
                     best_safe = safe_c;
@@ -451,7 +501,8 @@ impl GpuLpBackend {
                     best_x.copy_from_slice(&orig_x);
                 }
 
-                let (kkt_a, pres_a, dres_a, pobj_a, dobj_a) = eval_f64(xavg_gpu, yavg_gpu, &mut orig_x, &mut orig_y, &mut eval_ax);
+                let (kkt_a, pres_a, dres_a, pobj_a, dobj_a) =
+                    eval_f64(xavg_gpu, yavg_gpu, &mut orig_x, &mut orig_y, &mut eval_ax);
                 let safe_a = lp.safe_dual_bound(&orig_y, &lp.lx, &lp.ux);
                 if safe_a > best_safe {
                     best_safe = safe_a;
@@ -465,7 +516,11 @@ impl GpuLpBackend {
                     best_x.copy_from_slice(&orig_x);
                 }
 
-                let (use_avg, kkt) = if kkt_a < kkt_c { (true, kkt_a) } else { (false, kkt_c) };
+                let (use_avg, kkt) = if kkt_a < kkt_c {
+                    (true, kkt_a)
+                } else {
+                    (false, kkt_c)
+                };
                 if kkt <= gpu_tol {
                     // This is a precision handoff, not the final status.
                     break;
@@ -481,15 +536,33 @@ impl GpuLpBackend {
                         x_gpu.copy_from_slice(xavg_gpu);
                         y_gpu.copy_from_slice(yavg_gpu);
                     }
-                    let dx_r = x_gpu.iter().zip(x0_gpu.iter()).map(|(&a, &b)| ((a - b) as f64).powi(2)).sum::<f64>().sqrt();
-                    let dy_r = y_gpu.iter().zip(y0_gpu.iter()).map(|(&a, &b)| ((a - b) as f64).powi(2)).sum::<f64>().sqrt();
-                    let (p_cur, d_cur) = if use_avg { (pres_a, dres_a) } else { (pres_c, dres_c) };
+                    let dx_r = x_gpu
+                        .iter()
+                        .zip(x0_gpu.iter())
+                        .map(|(&a, &b)| ((a - b) as f64).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    let dy_r = y_gpu
+                        .iter()
+                        .zip(y0_gpu.iter())
+                        .map(|(&a, &b)| ((a - b) as f64).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    let (p_cur, d_cur) = if use_avg {
+                        (pres_a, dres_a)
+                    } else {
+                        (pres_c, dres_c)
+                    };
                     if dx_r > 1e-12 && dy_r > 1e-12 {
                         // HPR-LP (Chen–Sun–Toh 2026) hybrid displacement + KKT residual metric balancing!
                         let disp_ratio = (dy_r / dx_r).clamp(1e-5, 1e5);
-                        let res_ratio = ((p_cur.max(1e-12)) / (d_cur.max(1e-12))).sqrt().clamp(0.1, 10.0);
+                        let res_ratio = ((p_cur.max(1e-12)) / (d_cur.max(1e-12)))
+                            .sqrt()
+                            .clamp(0.1, 10.0);
                         let target = (disp_ratio * res_ratio).clamp(1e-5, 1e5);
-                        omega = (omega.ln() * 0.5 + target.ln() * 0.5).exp().clamp(1e-5, 1e5);
+                        omega = (omega.ln() * 0.5 + target.ln() * 0.5)
+                            .exp()
+                            .clamp(1e-5, 1e5);
                     }
                     x0_gpu.copy_from_slice(x_gpu);
                     y0_gpu.copy_from_slice(y_gpu);
@@ -521,8 +594,10 @@ impl GpuLpBackend {
             // returned primal in original units and the conservative bound
             // at the caller's tolerance, even when there is no time to polish.
             let meets = |x: &[f64], y: &[f64], bound: f64| {
-                let (violation, obj) = edgesolver::mip::eval_relaxation(lp, x);
-                violation <= tol && obj.is_finite() && bound.is_finite()
+                let (violation, obj) = kortral::mip::eval_relaxation(lp, x);
+                violation <= tol
+                    && obj.is_finite()
+                    && bound.is_finite()
                     && y.iter().all(|v| v.is_finite())
                     && (obj - bound).abs() <= tol * obj.abs().max(1.)
             };
@@ -535,7 +610,12 @@ impl GpuLpBackend {
                 // refinement in the caller's iteration and time budgets.
                 let budget = (max_iters - total_iters).min(16 * batch);
                 let mut pol = lp.solve_rpdhg(
-                    None, None, Some((&best_x, &best_y)), tol / orig_b_norm.max(2.), budget, deadline,
+                    None,
+                    None,
+                    Some((&best_x, &best_y)),
+                    tol / orig_b_norm.max(2.),
+                    budget,
+                    deadline,
                 );
                 total_iters += pol.iterations;
                 if pol.safe_dual_bound.is_finite() && pol.safe_dual_bound > best_safe {

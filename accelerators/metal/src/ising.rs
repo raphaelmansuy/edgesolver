@@ -5,10 +5,10 @@
 //! on Apple Silicon GPU unified memory, exchanging adjacent replicas via exact detailed-balance
 //! Metropolis swaps and independently verifying every reported cut on CPU.
 #![cfg(target_os = "macos")]
+use kortral::Result;
 use metal::*;
 use objc::rc::autoreleasepool;
 use std::time::{Duration, Instant};
-use edgesolver::Result;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -369,11 +369,20 @@ impl GpuIsingBackend {
                 if round % 3 == 0 && half_pt >= 4 {
                     let (spins_mut, gains_mut, cur_mut, best_mut, bspins_mut) = unsafe {
                         (
-                            std::slice::from_raw_parts_mut(b_spins.contents().cast::<u8>(), r_cnt * n),
-                            std::slice::from_raw_parts_mut(b_gains.contents().cast::<i32>(), r_cnt * n),
+                            std::slice::from_raw_parts_mut(
+                                b_spins.contents().cast::<u8>(),
+                                r_cnt * n,
+                            ),
+                            std::slice::from_raw_parts_mut(
+                                b_gains.contents().cast::<i32>(),
+                                r_cnt * n,
+                            ),
                             std::slice::from_raw_parts_mut(b_cur.contents().cast::<i32>(), r_cnt),
                             std::slice::from_raw_parts_mut(b_best.contents().cast::<i32>(), r_cnt),
-                            std::slice::from_raw_parts_mut(b_bspins.contents().cast::<u8>(), r_cnt * n),
+                            std::slice::from_raw_parts_mut(
+                                b_bspins.contents().cast::<u8>(),
+                                r_cnt * n,
+                            ),
                         )
                     };
                     // Pick up to 16 cold/intermediate temperature pairs for macroscopic cluster tunneling!
@@ -460,8 +469,14 @@ impl GpuIsingBackend {
                 if round % 8 == 0 && pt_cnt + 64 < r_cnt {
                     let (spins_mut, gains_mut, cur_mut) = unsafe {
                         (
-                            std::slice::from_raw_parts_mut(b_spins.contents().cast::<u8>(), r_cnt * n),
-                            std::slice::from_raw_parts_mut(b_gains.contents().cast::<i32>(), r_cnt * n),
+                            std::slice::from_raw_parts_mut(
+                                b_spins.contents().cast::<u8>(),
+                                r_cnt * n,
+                            ),
+                            std::slice::from_raw_parts_mut(
+                                b_gains.contents().cast::<i32>(),
+                                r_cnt * n,
+                            ),
                             std::slice::from_raw_parts_mut(b_cur.contents().cast::<i32>(), r_cnt),
                         )
                     };

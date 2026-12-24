@@ -56,7 +56,7 @@ pub(super) fn bound(p: &LinearProgram, end: Option<Instant>) -> Option<f64> {
         }
         z = (z + value).next_down();
     }
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!(
             "mip dual pairs={} passes={passes} bound={z}",
             columns.len() / 2
@@ -179,7 +179,7 @@ pub(super) fn sublevel(
         let s = p.solve_rpdhg(None, Some(&upper), None, 1e-6, 320, Some(end));
         *iters += s.iterations as u64;
         let z = p.safe_dual_bound(&s.y, &p.lx, &upper);
-        if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+        if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
             eprintln!("mip sublevel guide={guide} cap={cap} conditional={z}");
         }
         if z.is_finite() {

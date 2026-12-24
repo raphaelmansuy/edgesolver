@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     lp::LinearProgram,
     mip,
@@ -87,8 +87,9 @@ fn wave11_fourier_motzkin_deg2_collapses_20_layer_dag_with_zero_fill() {
 
 #[test]
 fn wave11_lean4_theorem16_fourier_motzkin_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem fourier_motzkin_deg2_elim_sound"));
     for line in presolve.lines() {
         let t = line.trim();

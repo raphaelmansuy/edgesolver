@@ -219,7 +219,7 @@ fn search(
             break;
         }
     }
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!(
             "mip exchange eager={eager} visits={}",
             super::work::Plan::new(lp).exchange - state.fuel
@@ -229,7 +229,7 @@ fn search(
         return None;
     }
     let (v, z) = eval_primal(lp, &state.x);
-    if std::env::var_os("EDGESOLVER_TRACE_MIP").is_some() {
+    if std::env::var_os("KORTRAL_TRACE_MIP").is_some() {
         eprintln!("mip exchange before={obj} after={z} violation={v}");
     }
     (v <= 1e-7 && z < obj - 1e-8).then_some((state.x, z))

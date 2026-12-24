@@ -1,6 +1,6 @@
 /**
- * Real End-to-End V8 WebAssembly Test Harness for EdgeSolver (`wasm32-unknown-unknown`).
- * Loads the compiled `edgesolver_wasm.wasm` binary in Node.js V8 and verifies ALL formats:
+ * Real End-to-End V8 WebAssembly Test Harness for Kortral (`wasm32-unknown-unknown`).
+ * Loads the compiled `kortral_wasm.wasm` binary in Node.js V8 and verifies ALL formats:
  *   1. Version metadata & host `performance.now()` monotonic clock
  *   2. HXM MILP (Knapsack) & HXM Nonlinear Optimization
  *   3. Real MIPLIB 2017 `.mps` instances (`opt1217.mps`, `haprp.mps`, `blend2.mps`)
@@ -12,21 +12,21 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { EdgeSolver } from "./edgesolver.js";
+import { Kortral } from "./kortral.js";
 
 const wasmPath =
   process.argv[2] ||
-  path.resolve("bindings/wasm/target/wasm32-unknown-unknown/release/edgesolver_wasm.wasm");
+  path.resolve("bindings/wasm/target/wasm32-unknown-unknown/release/kortral_wasm.wasm");
 
 assert.ok(fs.existsSync(wasmPath), `Missing WASM binary at ${wasmPath}`);
 const wasmBytes = fs.readFileSync(wasmPath);
-const solver = await EdgeSolver.load(wasmBytes);
+const solver = await Kortral.load(wasmBytes);
 
-console.log(`Loaded EdgeSolver WASM (${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MB):`, solver.version());
+console.log(`Loaded Kortral WASM (${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MB):`, solver.version());
 
 // 1. Version check
 const ver = solver.version();
-assert.equal(ver.name, "edgesolver");
+assert.equal(ver.name, "kortral");
 assert.equal(ver.target, "wasm32-unknown-unknown");
 
 // 2. HXM MILP Knapsack

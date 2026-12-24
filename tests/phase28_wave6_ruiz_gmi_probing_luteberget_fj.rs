@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use edgesolver::{
+use kortral::{
     Status,
     lp::LinearProgram,
     mip,

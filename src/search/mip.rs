@@ -3754,7 +3754,7 @@ fn solve_tree(
         && lp.row_val.len() <= 3 * lp.num_cons
         && lp.is_int.iter().all(|&b| b)
         && lp.row_val.iter().all(|&v| v == 1.);
-    let trace = std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1");
+    let trace = std::env::var("KORTRAL_TRACE_MIP").is_ok_and(|v| v == "1");
     let root_implied_bounds = original.map_or(&[][..], |(_, pre, _)| pre.implied_bounds.as_slice());
     let root_implied_int = original.map_or(&[][..], |(_, pre, _)| pre.implied_int.as_slice());
     // Helper: 3-Tier Node LP Solver (Dense Dual Simplex -> Sparse Markowitz-LU Dual Simplex -> rPDHG),
@@ -7418,7 +7418,7 @@ fn pick_branch_var_strong(
 
     let mut probed = 0usize;
 
-    // Live Batched GPU `SpMM` Strong Branching (`EDGESOLVER_GPU=1` on large LPs `m >= 512`):
+    // Live Batched GPU `SpMM` Strong Branching (`KORTRAL_GPU=1` on large LPs `m >= 512`):
     // Evaluates up to `16` unreliable candidates (`32` down+up LP probes) simultaneously in ONE
     // GPU `SpMM` pass with exact CPU `f64` Neumaier–Shcherbina safe dual certification!
     if super::gpu::gpu_enabled() && lp.num_cons >= 512 && fracs.len() >= 4 {
@@ -8998,7 +8998,7 @@ fn push_children(
     }
 }
 
-/// Hook into `edgesolver::search`: if an HXM model is a general LP/MILP that was not
+/// Hook into `kortral::search`: if an HXM model is a general LP/MILP that was not
 /// handled by a faster specialized exact kernel (like single-capacity 1D knapsack),
 /// solve it with our cooperative rPDHG + Feasibility Jump + Branch-and-Bound engine!
 pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> {

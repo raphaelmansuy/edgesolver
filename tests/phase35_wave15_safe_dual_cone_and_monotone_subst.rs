@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     lp::{LinearProgram, LpStatus},
     mip,
@@ -182,9 +182,10 @@ fn wave15c_bigm_plus_parallel_row_merge_triggers_binary_equality_subst() {
 
 #[test]
 fn wave15_lean4_theorems_20_and_21_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
-    let farkas = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Farkas.lean"))
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
+    let farkas = std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Farkas.lean"))
         .expect("read Farkas.lean");
     assert!(presolve.contains("theorem dual_forced_binary_subst_sound"));
     assert!(farkas.contains("theorem unbounded_dual_interior_bound_sound"));

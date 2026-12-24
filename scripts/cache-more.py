@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as td:
         for threads in (1, 4):
             sol = run(
                 work,
-                ROOT / "target/release/edgesolver",
+                ROOT / "target/release/kortral",
                 kind,
                 name,
                 [f"hxNbThreads={threads}"],

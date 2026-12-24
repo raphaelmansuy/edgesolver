@@ -331,7 +331,7 @@ fn has_nonsmooth_discrete_ops(m: &Model) -> bool {
     })
 }
 
-/// Hook into `edgesolver::search` for non-differentiable / discontinuous continuous HXM models!
+/// Hook into `kortral::search` for non-differentiable / discontinuous continuous HXM models!
 pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
     let m = run.m;
     if m.vars.is_empty()

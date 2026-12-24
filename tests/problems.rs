@@ -1,4 +1,4 @@
-use edgesolver::{cluster, median::Graph};
+use kortral::{cluster, median::Graph};
 use std::process::Command;
 
 #[test]
@@ -73,7 +73,7 @@ fn singleton_duplicate_and_invalid_csv() {
 
 #[test]
 fn cli_json_and_error_streams() {
-    let exe = env!("CARGO_BIN_EXE_edgesolver");
+    let exe = env!("CARGO_BIN_EXE_kortral");
     let run = Command::new(exe)
         .args(["examples/packing.hxm", "inFileName=data/packing.txt"])
         .output()

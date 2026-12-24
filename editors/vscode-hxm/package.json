@@ -1,13 +1,13 @@
 {
-  "name": "edgesolver-hxm",
-  "displayName": "EdgeSolver — Hexaly Modeler (.hxm)",
-  "description": "Syntax highlighting, live compile diagnostics, hover docs, completion, and symbols for .hxm models powered by edgesolver --lsp.",
+  "name": "kortral-hxm",
+  "displayName": "Kortral — Hexaly Modeler (.hxm)",
+  "description": "Syntax highlighting, live compile diagnostics, hover docs, completion, and symbols for .hxm models powered by kortral --lsp.",
   "version": "0.2.0",
   "license": "AGPL-3.0-or-later",
-  "publisher": "edgesolver",
+  "publisher": "kortral",
   "repository": {
     "type": "git",
-    "url": "https://github.com/raphaelmansuy/edgesolver.git"
+    "url": "https://github.com/raphaelmansuy/kortral.git"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -31,12 +31,12 @@
       }
     ],
     "configuration": {
-      "title": "EdgeSolver HXM",
+      "title": "Kortral HXM",
       "properties": {
-        "edgesolverHxm.serverPath": {
+        "kortralHxm.serverPath": {
           "type": "string",
-          "default": "edgesolver",
-          "description": "Path to the edgesolver executable (invoked with --lsp)."
+          "default": "kortral",
+          "description": "Path to the kortral executable (invoked with --lsp)."
         }
       }
     }

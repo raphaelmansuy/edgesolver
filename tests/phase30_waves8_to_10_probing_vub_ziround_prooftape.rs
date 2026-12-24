@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     cert::{ProofStep, ProofTape},
     cuts::separate_probed_vub_cuts,
@@ -187,15 +187,15 @@ fn wave10_proof_tape_independent_replay_rejects_tampering_and_emits_lean4() {
 
     // Lean 4 certificate emission!
     let lean_src = tape.to_lean4_certificate("wave10_demo");
-    assert!(lean_src.contains("import EdgeCert"));
+    assert!(lean_src.contains("import KortralCert"));
     assert!(lean_src.contains("theorem wave10_demo_interval_sound"));
 
     // Verify ALL 15 Lean 4 theorems across Farkas.lean, Presolve.lean, ProofTape.lean with ZERO sorry!
-    let pt = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/ProofTape.lean"))
+    let pt = std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/ProofTape.lean"))
         .expect("read ProofTape.lean");
-    let root = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert.lean"))
-        .expect("read EdgeCert.lean");
-    assert!(root.contains("import EdgeCert.ProofTape"));
+    let root = std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert.lean"))
+        .expect("read KortralCert.lean");
+    assert!(root.contains("import KortralCert.ProofTape"));
     for line in pt.lines() {
         let t = line.trim();
         if t.starts_with("--") || t.starts_with("/-") || t.starts_with("Contains zero") {

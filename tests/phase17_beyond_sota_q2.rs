@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status, fzn_fmt, hxm,
     ir::{TInstr, TemplateBlock},
     lp::LinearProgram,

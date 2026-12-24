@@ -4,9 +4,9 @@
 pub mod ising;
 pub mod rpdhg;
 pub mod sdp;
+use kortral::{Result, median::Graph};
 use metal::*;
 use objc::rc::autoreleasepool;
-use edgesolver::{Result, median::Graph};
 
 pub struct Backend {
     device: Device,

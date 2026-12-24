@@ -1,20 +1,29 @@
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), String> {
-    use std::{env, fs, time::{Duration, Instant}};
-    use edgesolver::{median::Graph, mps};
+    use kortral::{median::Graph, mps};
+    use std::{
+        env, fs,
+        time::{Duration, Instant},
+    };
     let mut args = env::args().skip(1);
     let first = args.next().ok_or(
-        "usage: edgesolver-metal GRAPH [REPEATS] | edgesolver-metal lp MODEL.mps [TOL] [SECONDS] | edgesolver-metal maxcut GRAPH [SECONDS] [REPLICAS]",
+        "usage: kortral-metal GRAPH [REPEATS] | kortral-metal lp MODEL.mps [TOL] [SECONDS] | kortral-metal maxcut GRAPH [SECONDS] [REPLICAS]",
     )?;
     if first == "maxcut" {
-        let path = args.next().ok_or("usage: edgesolver-metal maxcut GRAPH [SECONDS] [REPLICAS]")?;
-        let secs: f64 = args.next().map_or(Ok(0.5), |v| v.parse().map_err(|_| "invalid seconds"))?;
-        let replicas: usize = args.next().map_or(Ok(512), |v| v.parse().map_err(|_| "invalid replicas"))?;
+        let path = args
+            .next()
+            .ok_or("usage: kortral-metal maxcut GRAPH [SECONDS] [REPLICAS]")?;
+        let secs: f64 = args
+            .next()
+            .map_or(Ok(0.5), |v| v.parse().map_err(|_| "invalid seconds"))?;
+        let replicas: usize = args
+            .next()
+            .map_or(Ok(512), |v| v.parse().map_err(|_| "invalid replicas"))?;
         let src = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-        let graph = edgesolver_metal::ising::MaxCutGraph::parse(&src)?;
-        let gpu = edgesolver_metal::ising::GpuIsingBackend::new()?;
+        let graph = kortral_metal::ising::MaxCutGraph::parse(&src)?;
+        let gpu = kortral_metal::ising::GpuIsingBackend::new()?;
         let sol = gpu.solve_maxcut(&graph, replicas, Duration::from_secs_f64(secs), 1)?;
-        let sdp = edgesolver_metal::sdp::solve_burer_monteiro_sdp(&graph, 180, 1);
+        let sdp = kortral_metal::sdp::solve_burer_monteiro_sdp(&graph, 180, 1);
         let best_cut = sol.best_cut.max(sdp.gw_primal_cut);
         let gap_pct = if best_cut > 0 && sdp.certified_upper_i64 >= best_cut {
             (sdp.certified_upper_i64 - best_cut) as f64 / sdp.certified_upper_i64 as f64 * 100.0
@@ -41,19 +50,29 @@ fn main() -> Result<(), String> {
     }
     if first == "lp-bin" {
         use std::io::{Read, Write};
-        let tol: f64 = args.next().map_or(Ok(1e-5), |v| v.parse().map_err(|_| "invalid tol"))?;
-        let secs: f64 = args.next().map_or(Ok(20.0), |v| v.parse().map_err(|_| "invalid seconds"))?;
+        let tol: f64 = args
+            .next()
+            .map_or(Ok(1e-5), |v| v.parse().map_err(|_| "invalid tol"))?;
+        let secs: f64 = args
+            .next()
+            .map_or(Ok(20.0), |v| v.parse().map_err(|_| "invalid seconds"))?;
         let mut buf = Vec::new();
-        std::io::stdin().read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        std::io::stdin()
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
         let mut pos = 0usize;
         let read_u64 = |b: &[u8], p: &mut usize| -> Result<u64, String> {
-            if *p + 8 > b.len() { return Err("truncated u64".into()); }
+            if *p + 8 > b.len() {
+                return Err("truncated u64".into());
+            }
             let v = u64::from_le_bytes(b[*p..*p + 8].try_into().unwrap());
             *p += 8;
             Ok(v)
         };
         let read_f64s = |b: &[u8], p: &mut usize, len: usize| -> Result<Vec<f64>, String> {
-            if *p + len * 8 > b.len() { return Err("truncated f64s".into()); }
+            if *p + len * 8 > b.len() {
+                return Err("truncated f64s".into());
+            }
             let mut out = Vec::with_capacity(len);
             for _ in 0..len {
                 out.push(f64::from_le_bytes(b[*p..*p + 8].try_into().unwrap()));
@@ -62,7 +81,9 @@ fn main() -> Result<(), String> {
             Ok(out)
         };
         let read_u32s = |b: &[u8], p: &mut usize, len: usize| -> Result<Vec<usize>, String> {
-            if *p + len * 4 > b.len() { return Err("truncated u32s".into()); }
+            if *p + len * 4 > b.len() {
+                return Err("truncated u32s".into());
+            }
             let mut out = Vec::with_capacity(len);
             for _ in 0..len {
                 out.push(u32::from_le_bytes(b[*p..*p + 4].try_into().unwrap()) as usize);
@@ -88,40 +109,79 @@ fn main() -> Result<(), String> {
                 triplets.push((i, col_idx[k], row_val[k]));
             }
         }
-        let lp = edgesolver::lp::LinearProgram::from_triplets(
-            n, m, c0, c, lx, ux, lc, uc, vec![false; n], vec![], triplets,
+        let lp = kortral::lp::LinearProgram::from_triplets(
+            n,
+            m,
+            c0,
+            c,
+            lx,
+            ux,
+            lc,
+            uc,
+            vec![false; n],
+            vec![],
+            triplets,
         );
-        let gpu = edgesolver_metal::rpdhg::GpuLpBackend::new()?;
-        let gsol = gpu.solve_lp(&lp, tol, 200_000, Some(Instant::now() + Duration::from_secs_f64(secs)))?;
+        let gpu = kortral_metal::rpdhg::GpuLpBackend::new()?;
+        let gsol = gpu.solve_lp(
+            &lp,
+            tol,
+            200_000,
+            Some(Instant::now() + Duration::from_secs_f64(secs)),
+        )?;
         let status_code: u64 = match gsol.status {
-            edgesolver::lp::LpStatus::Optimal => 1,
-            edgesolver::lp::LpStatus::Infeasible => 2,
+            kortral::lp::LpStatus::Optimal => 1,
+            kortral::lp::LpStatus::Infeasible => 2,
             _ => 0,
         };
         let mut out = Vec::with_capacity(16 + (n + m) * 8);
         out.extend_from_slice(&status_code.to_le_bytes());
         out.extend_from_slice(&(gsol.iterations as u64).to_le_bytes());
-        for &v in &gsol.x { out.extend_from_slice(&v.to_le_bytes()); }
-        for &v in &gsol.y { out.extend_from_slice(&v.to_le_bytes()); }
-        std::io::stdout().write_all(&out).map_err(|e| e.to_string())?;
+        for &v in &gsol.x {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &gsol.y {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        std::io::stdout()
+            .write_all(&out)
+            .map_err(|e| e.to_string())?;
         return Ok(());
     }
     if first == "lp" {
-        let path = args.next().ok_or("usage: edgesolver-metal lp MODEL.mps [TOL] [SECONDS]")?;
-        let tol: f64 = args.next().map_or(Ok(1e-4), |v| v.parse().map_err(|_| "invalid tol"))?;
-        let secs: f64 = args.next().map_or(Ok(30.0), |v| v.parse().map_err(|_| "invalid seconds"))?;
+        let path = args
+            .next()
+            .ok_or("usage: kortral-metal lp MODEL.mps [TOL] [SECONDS]")?;
+        let tol: f64 = args
+            .next()
+            .map_or(Ok(1e-4), |v| v.parse().map_err(|_| "invalid tol"))?;
+        let secs: f64 = args
+            .next()
+            .map_or(Ok(30.0), |v| v.parse().map_err(|_| "invalid seconds"))?;
         let src = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
         let parsed = mps::parse(&src)?;
         let t_init = Instant::now();
-        let gpu = edgesolver_metal::rpdhg::GpuLpBackend::new()?;
+        let gpu = kortral_metal::rpdhg::GpuLpBackend::new()?;
         let init_ms = t_init.elapsed().as_secs_f64() * 1e3;
 
         let t_gpu = Instant::now();
-        let gsol = gpu.solve_lp(&parsed.lp, tol, 200_000, Some(Instant::now() + Duration::from_secs_f64(secs)))?;
+        let gsol = gpu.solve_lp(
+            &parsed.lp,
+            tol,
+            200_000,
+            Some(Instant::now() + Duration::from_secs_f64(secs)),
+        )?;
         let gpu_ms = t_gpu.elapsed().as_secs_f64() * 1e3;
 
         let t_cpu = Instant::now();
-        let csol = parsed.lp.solve_rpdhg(None, None, None, tol, 200_000, Some(Instant::now() + Duration::from_secs_f64(secs)));
+        let csol = parsed.lp.solve_rpdhg(
+            None,
+            None,
+            None,
+            tol,
+            200_000,
+            Some(Instant::now() + Duration::from_secs_f64(secs)),
+        );
         let cpu_ms = t_cpu.elapsed().as_secs_f64() * 1e3;
 
         let sign = if parsed.maximize { -1.0 } else { 1.0 };
@@ -150,7 +210,7 @@ fn main() -> Result<(), String> {
         .next()
         .map_or(Ok(1), |v| v.parse().map_err(|_| "invalid repeat count"))?;
     let t = Instant::now();
-    let gpu = edgesolver_metal::Backend::new()?;
+    let gpu = kortral_metal::Backend::new()?;
     eprintln!("initialization_ms {:.4}", t.elapsed().as_secs_f64() * 1e3);
     eprintln!("trial,cpu_setup_ms,gpu_setup_ms,cpu_search_ms,gpu_graph_search_ms,cost");
     for trial in 0..repeats {

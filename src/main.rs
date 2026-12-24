@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use edgesolver::{Result, cluster, fzn_fmt, hxm, lp_fmt, median::Graph, mps, nl_fmt};
+use kortral::{Result, cluster, fzn_fmt, hxm, lp_fmt, median::Graph, mps, nl_fmt};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -8,14 +8,14 @@ use std::{
     time::Duration,
 };
 
-const HELP:&str="edgesolver MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N] [--expansion-limit N]
-edgesolver MODEL.mps [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
-edgesolver MODEL.lp [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
-edgesolver MODEL.nl [hxSeed=N] [hxTimeLimit=SECONDS]
-edgesolver MODEL.fzn [hxTimeLimit=SECONDS]
-edgesolver pmedian GRAPH [--seed N] [--starts N]
-edgesolver kmeans CSV K [--seed N] [--starts N]
-edgesolver --lsp
+const HELP:&str="kortral MODEL.hxm [inFileName=FILE] [solFileName=FILE | outFileName=FILE] [name=VALUE ...] [--generic] [hxSeed=N] [hxNbThreads=N] [hxIterationLimit=N] [hxTimeLimit=SECONDS] [--starts N] [--exact-limit N] [--expansion-limit N]
+kortral MODEL.mps [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
+kortral MODEL.lp [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
+kortral MODEL.nl [hxSeed=N] [hxTimeLimit=SECONDS]
+kortral MODEL.fzn [hxTimeLimit=SECONDS]
+kortral pmedian GRAPH [--seed N] [--starts N]
+kortral kmeans CSV K [--seed N] [--starts N]
+kortral --lsp
 Result is JSON. See specs/02-hxm.md for language support.";
 fn read(path: &str) -> Result<String> {
     fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
@@ -38,7 +38,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     if cmd == "--lsp" {
-        return edgesolver::lsp::serve_stdio();
+        return kortral::lsp::serve_stdio();
     }
     let special = matches!(cmd.as_str(), "kmeans" | "pmedian");
     let path = if special {
@@ -123,12 +123,12 @@ fn run() -> Result<()> {
                 .get("hxTimeLimit")
                 .map(|&s| Duration::from_secs_f64(s.max(0.0)));
             if compute_iis_flag {
-                let iis = edgesolver::iis::compute_iis(&parsed.lp, mps_time);
+                let iis = kortral::iis::compute_iis(&parsed.lp, mps_time);
                 return json(iis);
             }
             if let Some(ref pp) = proof_path {
                 let dl = mps_time.map(|d| std::time::Instant::now() + d);
-                let (res, cert_opt) = edgesolver::mip::solve_mip_with_vipr(
+                let (res, cert_opt) = kortral::mip::solve_mip_with_vipr(
                     &parsed.lp,
                     parsed.integer_obj,
                     mps_seed,
@@ -179,13 +179,12 @@ fn run() -> Result<()> {
             match nl_fmt::parse_program(&source).map_err(|e| format!("{path}: {e}"))? {
                 nl_fmt::NlProgram::Linear(parsed) => json(mps::solve(&parsed, nl_seed, nl_time)),
                 nl_fmt::NlProgram::Nonlinear(model) => {
-                    let opt = edgesolver::Options {
+                    let opt = kortral::Options {
                         seed: nl_seed,
                         time_limit: nl_time,
-                        ..edgesolver::Options::default()
+                        ..kortral::Options::default()
                     };
-                    let sol =
-                        edgesolver::solve(&model, &opt).map_err(|e| format!("{path}: {e}"))?;
+                    let sol = kortral::solve(&model, &opt).map_err(|e| format!("{path}: {e}"))?;
                     json(sol)
                 }
             }
@@ -220,7 +219,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("edgesolver: {e}");
+            eprintln!("kortral: {e}");
             ExitCode::FAILURE
         }
     }

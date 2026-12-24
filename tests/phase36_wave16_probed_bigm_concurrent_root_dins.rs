@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use edgesolver::{
+use kortral::{
     Status,
     ipm::solve_ipm_cancellable,
     lp::{LinearProgram, LpStatus},
@@ -128,8 +128,9 @@ fn wave16b_cancellable_concurrent_simplex_and_ipm_agree_and_respect_cancel() {
 
 #[test]
 fn wave16_lean4_theorem22_probed_bigm_present_with_zero_sorry() {
-    let presolve = std::fs::read_to_string(Path::new("formal/edgecert/EdgeCert/Presolve.lean"))
-        .expect("read Presolve.lean");
+    let presolve =
+        std::fs::read_to_string(Path::new("formal/kortralcert/KortralCert/Presolve.lean"))
+            .expect("read Presolve.lean");
     assert!(presolve.contains("theorem probed_bigm_tighten_sound"));
     for line in presolve.lines() {
         let t = line.trim();

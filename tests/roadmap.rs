@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Status,
     cdcl::{CpConstraint as C, CpModel, CpObjective as O, solve_cp_portfolio},
     vrp_cg::cvrp_bpc_exact_bound,

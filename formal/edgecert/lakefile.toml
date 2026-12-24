@@ -1,6 +1,0 @@
-name = "edgecert"
-version = "0.2.0"
-defaultTargets = ["EdgeCert"]
-
-[[lean_lib]]
-name = "EdgeCert"

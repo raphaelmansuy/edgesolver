@@ -1,4 +1,4 @@
-"""Bind an EdgeSolver VIPR file to an independently parsed LP/MPS and CLI result."""
+"""Bind an Kortral VIPR file to an independently parsed LP/MPS and CLI result."""
 
 import argparse
 from collections import Counter

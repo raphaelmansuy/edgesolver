@@ -1,6 +1,6 @@
-# Contributing to EdgeSolver
+# Contributing to Kortral
 
-Thank you for your interest in contributing to **EdgeSolver**! Every improvement—whether an algorithmic breakthrough, a new benchmark failure log, a bug fix, or better documentation—is welcome.
+Thank you for your interest in contributing to **Kortral**! Every improvement—whether an algorithmic breakthrough, a new benchmark failure log, a bug fix, or better documentation—is welcome.
 
 ## Core Engineering Principles
 
@@ -13,8 +13,8 @@ Thank you for your interest in contributing to **EdgeSolver**! Every improvement
 
 ```bash
 # 1. Clone and build
-git clone https://github.com/raphaelmansuy/edgesolver.git
-cd edgesolver
+git clone https://github.com/raphaelmansuy/kortral.git
+cd kortral
 cargo build --locked --release
 
 # 2. Run formatting and strict Clippy across all crates
@@ -31,7 +31,7 @@ cargo test --locked --release
 
 # 4. (Optional) Build C-ABI and test native Python NumPy CSR bindings
 cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
-PYTHONPATH=python python3 -c "import edgesolver; print(edgesolver.__file__)"
+PYTHONPATH=python python3 -c "import kortral; print(kortral.__file__)"
 ```
 
 ## Submitting a Pull Request

@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status,
     cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_model, solve_cp_portfolio},
     clauses::{BoundLit, WatchedClauseDb},

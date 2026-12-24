@@ -1,0 +1,6 @@
+name = "kortralcert"
+version = "0.2.0"
+defaultTargets = ["KortralCert"]
+
+[[lean_lib]]
+name = "KortralCert"

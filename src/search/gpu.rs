@@ -1,6 +1,6 @@
 //! Seamless Zero-Dependency Cross-Vendor GPU Accelerator Bridge (`#![forbid(unsafe_code)]`):
-//! Auto-discovers portable GPU acceleration binaries (`EDGESOLVER_GPU_BIN` -> `ZZ_GPU_BIN` ->
-//! sibling `edgesolver-cuda` -> `edgesolver-wgpu` -> `edgesolver-metal`), streams large LPs over
+//! Auto-discovers portable GPU acceleration binaries (`KORTRAL_GPU_BIN` -> `ZZ_GPU_BIN` ->
+//! sibling `kortral-cuda` -> `kortral-wgpu` -> `kortral-metal`), streams large LPs over
 //! raw binary IPC in < 2 ms, runs fused GPU HPR-LP 2.0 with mixed-precision `f32`/`f64` refinement,
 //! and independently certifies exact `f64` primal residuals and Neumaier–Shcherbina safe dual bounds on CPU!
 use super::{
@@ -18,19 +18,19 @@ pub(crate) fn gpu_enabled() -> bool {
     if cfg!(target_arch = "wasm32") {
         return false;
     }
-    std::env::var("EDGESOLVER_GPU").is_ok_and(|v| v == "1")
+    std::env::var("KORTRAL_GPU").is_ok_and(|v| v == "1")
         || std::env::var("ZZ_GPU").is_ok_and(|v| v == "1")
 }
 
 fn gpu_crossover_enabled() -> bool {
-    std::env::var("EDGESOLVER_GPU_CROSSOVER").is_ok_and(|v| v == "1")
+    std::env::var("KORTRAL_GPU_CROSSOVER").is_ok_and(|v| v == "1")
         || std::env::var("ZZ_GPU_CROSSOVER").is_ok_and(|v| v == "1")
 }
 
 fn find_gpu_binary() -> Option<PathBuf> {
     for env_key in [
-        "EDGESOLVER_GPU_BIN",
-        "EDGESOLVER_METAL_BIN",
+        "KORTRAL_GPU_BIN",
+        "KORTRAL_METAL_BIN",
         "ZZ_GPU_BIN",
         "ZZ_METAL_BIN",
     ] {
@@ -43,9 +43,9 @@ fn find_gpu_binary() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         for name in [
-            "edgesolver-cuda",
-            "edgesolver-wgpu",
-            "edgesolver-metal",
+            "kortral-cuda",
+            "kortral-wgpu",
+            "kortral-metal",
             "zz-cuda",
             "zz-wgpu",
             "zz-metal",
@@ -66,7 +66,7 @@ fn find_gpu_binary() -> Option<PathBuf> {
 }
 
 /// Execute `batch` simultaneous LP probes (`c_b, lx_b, ux_b`) sharing ONE sparse matrix `lp`
-/// via `edgesolver-wgpu`/`edgesolver-cuda spmm-batch-bin` (Batched GPU `SpMM`: `A * X`), returning exact CPU-verified
+/// via `kortral-wgpu`/`kortral-cuda spmm-batch-bin` (Batched GPU `SpMM`: `A * X`), returning exact CPU-verified
 /// `f64` Neumaier–Shcherbina safe dual bounds for every probe in `[0..batch]`!
 /// Used directly for live GPU Batched OBBT (`minlp.rs`) and GPU Strong-Branching (`mip.rs`)!
 pub(crate) fn try_batch_spmm_gpu(
@@ -175,7 +175,7 @@ pub(crate) fn try_batch_spmm_gpu(
     Some(safe_bounds)
 }
 
-/// Dispatch a large continuous LP to GPU (`edgesolver-cuda`/`edgesolver-wgpu`/`edgesolver-metal lp-bin`) and independently
+/// Dispatch a large continuous LP to GPU (`kortral-cuda`/`kortral-wgpu`/`kortral-metal lp-bin`) and independently
 /// verify `f64` KKT residuals & Neumaier–Shcherbina safe dual bound on CPU!
 pub(super) fn try_solve_lp_gpu(
     lp: &LinearProgram,

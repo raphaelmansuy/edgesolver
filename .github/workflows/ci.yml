@@ -32,7 +32,7 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release
       - name: CLI smoke test
-        run: ./target/release/edgesolver examples/packing.hxm inFileName=data/packing.txt
+        run: ./target/release/kortral examples/packing.hxm inFileName=data/packing.txt
 
   c-abi-and-python:
     name: C-ABI & Zero-Copy Python Bindings
@@ -45,7 +45,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bindings/c-abi -> target
-      - name: Check formatting & Clippy (edgesolver-capi)
+      - name: Check formatting & Clippy (kortral-capi)
         run: |
           cargo fmt --check --manifest-path bindings/c-abi/Cargo.toml
           cargo clippy --locked --manifest-path bindings/c-abi/Cargo.toml --all-targets -- -D warnings
@@ -59,9 +59,9 @@ jobs:
           python3 -m pip install --upgrade pip numpy
           PYTHONPATH=python python3 - << 'EOF'
           import numpy as np
-          import edgesolver
+          import kortral
 
-          res = edgesolver.solve_csr(
+          res = kortral.solve_csr(
               c=np.array([-3.0, -2.0]),
               lx=np.array([0.0, 0.0]),
               ux=np.array([2.0, 3.0]),
@@ -76,7 +76,7 @@ jobs:
           assert abs(res["objective"] - (-10.0)) < 1e-6, res
           assert res["violation"] < 1e-7, res
 
-          iis = edgesolver.compute_iis_csr(
+          iis = kortral.compute_iis_csr(
               lx=np.array([0.0, 0.0]),
               ux=np.array([1.0, 1.0]),
               row_ptr=np.array([0, 2, 4], dtype=np.uint32),
@@ -86,11 +86,11 @@ jobs:
               uc=np.array([np.inf, 1.5]),
           )
           assert iis["verified_infeasible"], iis
-          ray = edgesolver.solve_csr([-1.], [0.], [np.inf], [0, 1], [0], [1.], [1.], [np.inf])
+          ray = kortral.solve_csr([-1.], [0.], [np.inf], [0, 1], [0], [1.], [1.], [np.inf])
           assert ray["status"] == "Unbounded" and ray["x"][0] >= 1, ray
           for ptr, idx in [([0], [0]), ([0, 2], [0]), ([0, 1], [1]), ([0, 1], [2**32])]:
               try:
-                  edgesolver.solve_csr([1.], [0.], [1.], ptr, idx, [1.], [0.], [1.])
+                  kortral.solve_csr([1.], [0.], [1.], ptr, idx, [1.], [0.], [1.])
               except ValueError:
                   continue
               raise AssertionError("invalid CSR accepted")
@@ -108,7 +108,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: accelerators/wgpu -> target
-      - name: Check formatting & Clippy (edgesolver-wgpu)
+      - name: Check formatting & Clippy (kortral-wgpu)
         run: |
           cargo fmt --check --manifest-path accelerators/wgpu/Cargo.toml
           cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings
+
+  wasm-browser:
+    name: WebAssembly (wasm32-unknown-unknown) & V8 Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/wasm -> target
+      - name: Check formatting & Clippy (wasm32-unknown-unknown)
+        run: |
+          cargo fmt --check --manifest-path bindings/wasm/Cargo.toml
+          cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
+      - name: Build release WebAssembly binary
+        run: cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run V8 WebAssembly test suite
+        run: node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm

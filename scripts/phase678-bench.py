@@ -22,10 +22,10 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from python.edgesolver import _load_capi, solve_hxm
+from python.kortral import _load_capi, solve_hxm
 
-ZZ_BIN = ROOT / "target" / "release" / "edgesolver"
-ZZ_METAL = ROOT / "target" / "release" / "edgesolver-metal"
+ZZ_BIN = ROOT / "target" / "release" / "kortral"
+ZZ_METAL = ROOT / "target" / "release" / "kortral-metal"
 VENDOR = ROOT / "tmp" / "vendor"
 
 

@@ -25,7 +25,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-ZZ_BIN = ROOT / "target" / "release" / "edgesolver"
+ZZ_BIN = ROOT / "target" / "release" / "kortral"
 OUT_DIR = ROOT / "specs" / "phase12"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 

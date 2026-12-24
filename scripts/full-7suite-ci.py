@@ -2,7 +2,7 @@
 """Three-suite comparison for cached MIPLIB, JSPLIB and CVRPLIB Set X.
 
 The legacy filename is retained for automation compatibility. --download
-fetches the manifest entries below. --run checks EdgeSolver assignments
+fetches the manifest entries below. --run checks Kortral assignments
 against the input before comparing objectives. An observed bound conflict
 is counterevidence, while absence of conflicts is not a proof of soundness.
 """
@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List
 
-ZZ_BIN = "./target/release/edgesolver"
+ZZ_BIN = "./target/release/kortral"
 SUITES_DIR = Path("tmp/suites")
 
 # Official public mirror URLs for bootstrapping public instances cleanly on demand:
@@ -123,7 +123,7 @@ def download_suites(max_per_suite: int = 30) -> Dict[str, Any]:
                 continue
             try:
                 req = urllib.request.Request(
-                    url, headers={"User-Agent": "edgesolver-ci/0.2"}
+                    url, headers={"User-Agent": "kortral-ci/0.2"}
                 )
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     raw = resp.read()

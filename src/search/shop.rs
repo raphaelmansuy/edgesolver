@@ -1011,7 +1011,7 @@ pub(super) fn search(
         paths: (run.opt.time_limit.is_some()
             && n <= 2500
             && tasks.iter().all(|t| t.duration > 0)
-            && std::env::var("EDGESOLVER_CRITICAL_PATHS").is_ok_and(|v| v == "1"))
+            && std::env::var("KORTRAL_CRITICAL_PATHS").is_ok_and(|v| v == "1"))
         .then(CriticalPaths::default),
         policy: None,
         forbidden: Vec::with_capacity(64),

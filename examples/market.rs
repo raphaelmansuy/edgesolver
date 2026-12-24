@@ -1,6 +1,6 @@
 //! Benchmark adapter. Time parsing and solving separately, then export a
 //! witness to the independent checker outside the measured solve interval.
-use edgesolver::{Result, hxm, solve};
+use kortral::{Result, hxm, solve};
 use std::{
     collections::BTreeMap,
     env, fs,

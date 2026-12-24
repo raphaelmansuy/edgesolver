@@ -1,4 +1,4 @@
-use edgesolver::{
+use kortral::{
     Options, Status,
     cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_portfolio},
     hxm,
@@ -183,7 +183,7 @@ fn regression_gen_ip002_unbounded_vars_sound_dual_bound() {
     let Ok(src) = std::fs::read_to_string("tmp/suites/miplib2017_extra/gen-ip002.mps") else {
         return;
     };
-    let parsed = edgesolver::mps::parse(&src).expect("parse gen-ip002");
+    let parsed = kortral::mps::parse(&src).expect("parse gen-ip002");
     let lp = &parsed.lp;
     let xh: Vec<f64> = [
         1, 2, 0, 0, 0, 3, 0, 0, 2, 0, 0, 1, 2, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 5, 0, 4,
@@ -212,8 +212,7 @@ fn regression_gen_ip002_unbounded_vars_sound_dual_bound() {
         lp.num_vars, lp.num_cons, parsed.integer_obj
     );
     // 2. Check presolve feasibility of x_highs
-    let edgesolver::presolve::PresolveOutcome::Reduced(pm) = edgesolver::presolve::presolve(lp)
-    else {
+    let kortral::presolve::PresolveOutcome::Reduced(pm) = kortral::presolve::presolve(lp) else {
         panic!("presolve infeas");
     };
     let mut x_red = vec![0.0; pm.lp.num_vars];
@@ -249,7 +248,7 @@ fn regression_gen_ip002_unbounded_vars_sound_dual_bound() {
         pm.lp.num_vars, pm.lp.num_cons
     );
     // 3. Check root Dual Simplex + GMI cuts!
-    let sr = edgesolver::sparse_simplex::solve_sparse_dual_simplex(
+    let sr = kortral::sparse_simplex::solve_sparse_dual_simplex(
         &pm.lp, None, None, None, 20_000, true, None,
     )
     .unwrap();

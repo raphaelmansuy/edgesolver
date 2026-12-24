@@ -1,11 +1,11 @@
 [package]
-name = "edgesolver-wasm"
+name = "kortral-wasm"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/raphaelmansuy/edgesolver"
-description = "Pure WebAssembly (wasm32-unknown-unknown) browser & edge build of EdgeSolver"
+repository = "https://github.com/raphaelmansuy/kortral"
+description = "Pure WebAssembly (wasm32-unknown-unknown) browser & edge build of Kortral"
 
 [lib]
 crate-type = ["cdylib"]
@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-edgesolver = { path = "../..", default-features = false }
+kortral = { path = "../..", default-features = false }
 
 [profile.release]
 opt-level = 3

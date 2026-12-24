@@ -69,7 +69,7 @@ fn run(
             break;
         }
         result.retain_bound(sr.sol.safe_dual_bound);
-        if std::env::var("EDGESOLVER_TRACE_MIP").is_ok_and(|v| v == "1") {
+        if std::env::var("KORTRAL_TRACE_MIP").is_ok_and(|v| v == "1") {
             eprintln!(
                 "cut pool m={} lb={} pivots={}",
                 active.num_cons, sr.sol.safe_dual_bound, sr.sol.iterations
