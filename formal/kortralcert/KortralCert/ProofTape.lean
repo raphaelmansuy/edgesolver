@@ -1,3 +1,6 @@
+import KortralCert.Farkas
+import KortralCert.Presolve
+
 /-!
   KortralCert.ProofTape: Zero-Dependency Pure Lean 4 Machine-Checked Verification of
   Probing Implied VUB/VLB Cuts, ZI-Round Feasibility Preservation, and Inductive Proof-Tape Composition
@@ -10,9 +13,6 @@
     14. ZI-Round Exact Feasible-Slack Shift Preservation (`zi_round_shift_preserves_feasibility`)
     15. Inductive Proof-Tape Composition Soundness (`proof_tape_inductive_sound`)
 -/
-import KortralCert.Farkas
-import KortralCert.Presolve
-
 namespace KortralCert
 
 /-- **Theorem 12 (`probing_implied_vub_sound`):**
