@@ -503,6 +503,8 @@ fn validate_streamable_headers(
 }
 
 fn handle_connection(mut stream: TcpStream, cfg: &HttpConfig) -> io::Result<()> {
+    // On macOS and BSD, accepted sockets inherit non-blocking mode from the listener.
+    stream.set_nonblocking(false)?;
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let req = match read_http_request(&stream, cfg.max_body_bytes) {
         Ok(r) => r,
