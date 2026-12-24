@@ -187,7 +187,8 @@ fn wave10_proof_tape_independent_replay_rejects_tampering_and_emits_lean4() {
 
     // Lean 4 certificate emission!
     let lean_src = tape.to_lean4_certificate("wave10_demo");
-    assert!(lean_src.contains("import KortralCert"));
+    // Lean rejects a file whose `import` comes after a module comment.
+    assert!(lean_src.starts_with("import KortralCert\n"));
     assert!(lean_src.contains("theorem wave10_demo_interval_sound"));
 
     // Verify ALL 15 Lean 4 theorems across Farkas.lean, Presolve.lean, ProofTape.lean with ZERO sorry!

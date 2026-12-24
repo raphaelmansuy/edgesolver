@@ -27,7 +27,7 @@ def run():
     points = {}
     for i, (n, seed, sec, tag) in enumerate(jobs()):
         path = source(n)
-        env = dict(os.environ, EDGESOLVER_TRACE_MIP="1")
+        env = dict(os.environ, KORTRAL_TRACE_MIP="1")
         t = perf_counter()
         proc = subprocess.run(
             [f"tmp/93/{tag}", str(path), f"hxTimeLimit={sec}", f"hxSeed={seed}"],

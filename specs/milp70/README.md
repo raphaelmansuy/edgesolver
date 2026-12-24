@@ -27,8 +27,8 @@ The baseline is the pre-LP-fix iteration 68 build recorded at 1ef3e3e. Build it 
 mkdir -p tmp/70/baseline-src tmp/audit67
 git archive 1ef3e3e | tar -x -C tmp/70/baseline-src
 cargo build --locked --release --manifest-path tmp/70/baseline-src/Cargo.toml --target-dir tmp/70/base-target
-cp tmp/70/base-target/release/edgesolver tmp/70/base
+cp tmp/70/base-target/release/kortral tmp/70/base
 "$py" specs/milp70/run_panel.py repeat base,edge,highs,scip 2,10 3 > tmp/70/repeat.csv
 ```
 
-The [runner](run_panel.py) uses the existing [original-model checker and solver adapters](../audit67/run.py). Compare quality at nominal time budgets. The EdgeSolver wall clock includes process startup, parsing and JSON output. The peers are timed inside Python after model import. The instance order rotates across three processes. Single-seed results are sensitive to load, timeouts and solver heuristics. The measurements do not establish a speed ranking.
+The [runner](run_panel.py) uses the existing [original-model checker and solver adapters](../audit67/run.py). Compare quality at nominal time budgets. The Kortral wall clock includes process startup, parsing and JSON output. The peers are timed inside Python after model import. The instance order rotates across three processes. Single-seed results are sensitive to load, timeouts and solver heuristics. The measurements do not establish a speed ranking.

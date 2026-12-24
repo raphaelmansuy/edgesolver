@@ -15,7 +15,7 @@ writer.writerow(["file", "solver", "status", "objective", "X", "expected"])
 for path in sorted((HERE / "probes").glob("*.lp")):
     expected = 2
     r = json.loads(
-        subprocess.check_output(["target/release/edgesolver", path, "hxTimeLimit=2"])
+        subprocess.check_output(["target/release/kortral", path, "hxTimeLimit=2"])
     )
     writer.writerow(
         [path.name, "edge", r["status"], r["objective"], r["decisions"]["X"], expected]

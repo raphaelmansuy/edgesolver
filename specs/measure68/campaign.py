@@ -46,7 +46,7 @@ def jobs():
 def measure(job):
     orig, src, layout, solver = job
     label = "edge" if solver == "base" else solver
-    binary = "tmp/68/base" if solver == "base" else "target/release/edgesolver"
+    binary = "tmp/68/base" if solver == "base" else "target/release/kortral"
     row = solve(
         (orig.stem, 0, 2, label), src, f"iter68-{layout}-{solver}-", orig, binary
     )

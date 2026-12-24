@@ -1,39 +1,34 @@
-# Kortral Dual Licensing (GNU AGPL-3.0 & Commercial License)
+# Licensing
 
-**Kortral** is available under a **dual-licensing model**:
+Kortral has two licences. You choose the one that fits.
 
-1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — for open-source projects, academic research, personal evaluation, and AGPL-compatible applications and network services.
-2. **Commercial License** — for organizations that wish to embed, distribute, or host Kortral inside proprietary, closed-source products or commercial cloud/SaaS platforms without AGPL-3.0 copyleft source-disclosure obligations.
+| | AGPL | Commercial |
+|---|---|---|
+| Price | Free | Paid |
+| Use inside your company | Yes | Yes |
+| Change the code | Yes | Yes |
+| Offer software with Kortral to others, also over a network | Yes, if you share the source code of that software under the AGPL | Yes, and your code stays private |
 
----
+This page is a summary to help you decide. The licence texts are what counts. If a lot depends on it, ask a lawyer.
 
-## 1. Open-Source License (GNU AGPL-3.0-or-later)
+## The free licence: AGPL
 
-The full verbatim text of the GNU Affero General Public License v3.0 is located in [`LICENSE`](LICENSE).
+The full text is in [`LICENSE`](LICENSE): GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`). It covers everything in this repository, including the Rust library, the command line, the browser version, the C and Python libraries, the proofs and the graphics card programs. The fonts of the website have [their own licence](site/assets/fonts/).
 
-Under AGPL-3.0, you may freely:
-- Use, study, benchmark, modify, and redistribute Kortral (including its Rust library, CLI, C-ABI, Python bindings, and GPU accelerators).
-- Run Kortral internally or in academic research and cite it via [`CITATION.cff`](CITATION.cff).
-- Deploy Kortral in open-source tools and network services whose complete corresponding source code is made available under AGPL-3.0.
+You may use, study, change and share Kortral, also for commercial work.
 
-**Key AGPL-3.0 obligation to be aware of:** If you modify Kortral or combine/link it into a proprietary application or hosted SaaS/API service offered to users over a network, Section 13 of AGPL-3.0 requires you to make the complete corresponding source code of that application or service available to its users under AGPL-3.0.
+**The condition to know about.** If you build Kortral into a product or an online service and offer that to other people, you must give those people the complete source code of it, under the same licence. Section 13 of the AGPL says that this also applies when they use it only over a network.
 
----
+## The commercial licence
 
-## 2. Commercial License (Closed-Source & Enterprise SaaS)
+You need it if you want to:
 
-If your organization wants to:
-- Embed `kortral` (via Rust crate, `libkortral_capi`, Python bindings, CLI, or GPU accelerators) into a **closed-source commercial product, appliance, or edge device**,
-- Operate a **proprietary SaaS, AI agent platform, or commercial cloud optimization API** powered by Kortral without open-sourcing your application under AGPL-3.0, or
-- Obtain **dedicated enterprise SLA, priority benchmark tuning, custom solver paradigms, or indemnification**,
+- build Kortral into a product, app or device without publishing its source code
+- offer an online service or an AI platform based on Kortral without publishing its source code
+- get support with agreed response times, special development, or legal protection
 
-you can obtain a **Commercial License** directly from the copyright holder:
+The copyright holder is Raphael Mansuy. To ask for a licence, contact [@raphaelmansuy](https://github.com/raphaelmansuy) on GitHub, or start a thread in [Discussions](https://github.com/raphaelmansuy/kortral/discussions). Discussions are public, so leave out confidential details.
 
-- **Copyright Holder:** Raphael Mansuy (`@raphaelmansuy`)
-- **Repository & Inquiries:** Open a private inquiry via [GitHub Profile (`@raphaelmansuy`)](https://github.com/raphaelmansuy) or start a licensing thread on [Kortral Discussions](https://github.com/raphaelmansuy/kortral/discussions).
+## If you contribute
 
----
-
-## 3. Contributor License Note
-
-All community contributions submitted to this repository via Pull Requests are accepted under the repository's **AGPL-3.0-or-later** license unless separately agreed in writing.
+Your contribution is accepted under the AGPL (`AGPL-3.0-or-later`), unless we agree on something else in writing.

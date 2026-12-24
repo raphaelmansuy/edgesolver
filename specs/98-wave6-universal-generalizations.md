@@ -29,7 +29,7 @@ Implemented, tested, and verified four **100%-general, permutation-invariant, sc
 
 ## 2. Verified Live Benchmark Summary (Apple M4 Max, Zero Overruns, Zero Unsound)
 
-| Panel | Budget | EdgeSolver Wave 6 (`414/414` tests) | Key Improvements vs. Pre-Waves-5–6 (`70ffa67`) |
+| Panel | Budget | Kortral Wave 6 (`414/414` tests) | Key Improvements vs. Pre-Waves-5–6 (`70ffa67`) |
 |---|---:|---|---|
 | **`specs/94` Held-Out (12 models)** | `5.0 s` | **`9/12` feas, `4/12` LB≤10%, `2` Opt, `0` >5.0 s, `0` unsound** | `drayage-25-27`: `298.5k/27.9k → 127.3k/97.4k` (`3.49×` LB); `dale-cta`: `None/0 → 150.1/0.0504`; `neos-827015`: `96.1 → 35.8–68.8`; `map14860-20`: `0 → -56` |
 | **`tmp/86` Collection + Indicators (12 models)** | `2.0 s` | **`7/12` feas, `2` Opt, `0` >2.2 s, `0` unsound** | `beavma`: `0.44 s → 0.39 s`; `qnet1`: `1.57 s → 1.47 s`; `ger50_17_trans`: `9,601 → 9,296`; `arki001` LB `+257`; `shipschedule3shipsi`: `None → -78,750` |

@@ -1,7 +1,7 @@
 /-!
   KortralCert: Zero-Dependency Pure Lean 4 Machine-Checked Verification Kernel (Spec 57)
 
-  Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
+  Contains zero external Mathlib dependencies and zero unproven obligations — compiles in < 2 seconds
   under Lean 4 core (`Init`), formally proving:
     1. Exact Integer-Scaled Farkas LP / MILP Dual Lower-Bound Soundness (`farkas_dual_sound`)
     2. `zero_dual_bound` Box Lower-Bound Soundness (`zero_dual_bound_sound`)
@@ -50,7 +50,7 @@ theorem boxMin_le (coeff lx ux x : Int) (hlo : lx ≤ x) (hhi : x ≤ ux) :
   · next hpos => exact Int.mul_le_mul_of_nonneg_left hlo hpos
   · next hneg =>
     have hle : coeff ≤ 0 := by omega
-    exact Int.mul_le_mul_of_nonpos_left hhi hle
+    exact Int.mul_le_mul_of_nonpos_left hle hhi
 
 /-- Sum over `Fin n`. -/
 def sumFin : {n : Nat} → (Fin n → Int) → Int
@@ -68,6 +68,7 @@ theorem sumFin_le_dot : {n : Nat} → (c lx ux x : Fin n → Int) →
       (hlo ⟨0, Nat.zero_lt_succ n⟩) (hhi ⟨0, Nat.zero_lt_succ n⟩)
     have hrec := sumFin_le_dot (fun j => c j.succ) (fun j => lx j.succ)
       (fun j => ux j.succ) (fun j => x j.succ) (fun j => hlo j.succ) (fun j => hhi j.succ)
+    dsimp only at hrec
     omega
 
 /-- **Theorem 1 (`zero_dual_bound_sound`):**
@@ -89,8 +90,9 @@ theorem farkas_single_row_sound {n : Nat}
     (hrow : dot a x ≤ u) (hy : y ≤ 0)
     (hlo : ∀ j, lx j ≤ x j) (hhi : ∀ j, x j ≤ ux j) :
     y * u + sumFin (fun j => boxMin (c j - y * a j) (lx j) (ux j)) ≤ dot c x := by
-  have h1 : y * u ≤ y * dot a x := Int.mul_le_mul_of_nonpos_left hrow hy
+  have h1 : y * u ≤ y * dot a x := Int.mul_le_mul_of_nonpos_left hy hrow
   have h2 := sumFin_le_dot (fun j => c j - y * a j) lx ux x hlo hhi
+  dsimp only at h2
   have hsplit : dot (fun j => c j - y * a j) x + dot (fun j => y * a j) x = dot c x := by
     rw [← dot_add_left]
     have heq : (fun j => (c j - y * a j) + y * a j) = c := by
@@ -131,7 +133,7 @@ theorem unbounded_dual_interior_bound_sound
     (hlo : lx ≤ x)
     (hrc : 0 ≤ c - y * a) :
     y * u + (c - y * a) * lx ≤ c * x := by
-  have h1 : y * u ≤ y * (a * x) := Int.mul_le_mul_of_nonpos_left hrow hy
+  have h1 : y * u ≤ y * (a * x) := Int.mul_le_mul_of_nonpos_left hy hrow
   have h2 : (c - y * a) * lx ≤ (c - y * a) * x := Int.mul_le_mul_of_nonneg_left hlo hrc
   have h3 : (c - y * a) * x + y * (a * x) = c * x := by
     rw [Int.sub_mul, ← Int.mul_assoc]

@@ -1,0 +1,30 @@
+{
+  "variables": [
+    {"name": "hamburg_truck", "type": "continuous", "lb": 0, "ub": 420},
+    {"name": "hamburg_rail", "type": "continuous", "lb": 0, "ub": 420},
+    {"name": "lyon_truck", "type": "continuous", "lb": 0, "ub": 260},
+    {"name": "lyon_rail", "type": "continuous", "lb": 0, "ub": 260},
+    {"name": "milan_truck", "type": "continuous", "lb": 0, "ub": 310},
+    {"name": "milan_rail", "type": "continuous", "lb": 0, "ub": 310},
+    {"name": "warsaw_truck", "type": "continuous", "lb": 0, "ub": 380},
+    {"name": "warsaw_rail", "type": "continuous", "lb": 0, "ub": 380},
+    {"name": "madrid_truck", "type": "continuous", "lb": 0, "ub": 240},
+    {"name": "madrid_rail", "type": "continuous", "lb": 0, "ub": 240}
+  ],
+  "constraints": [
+    {"name": "ship_everything_to_hamburg", "terms": {"hamburg_truck": 1, "hamburg_rail": 1}, "sense": "=", "rhs": 420},
+    {"name": "urgent_goods_to_hamburg_by_truck", "terms": {"hamburg_truck": 1}, "sense": ">=", "rhs": 84.0},
+    {"name": "ship_everything_to_lyon", "terms": {"lyon_truck": 1, "lyon_rail": 1}, "sense": "=", "rhs": 260},
+    {"name": "urgent_goods_to_lyon_by_truck", "terms": {"lyon_truck": 1}, "sense": ">=", "rhs": 91.0},
+    {"name": "ship_everything_to_milan", "terms": {"milan_truck": 1, "milan_rail": 1}, "sense": "=", "rhs": 310},
+    {"name": "urgent_goods_to_milan_by_truck", "terms": {"milan_truck": 1}, "sense": ">=", "rhs": 77.5},
+    {"name": "ship_everything_to_warsaw", "terms": {"warsaw_truck": 1, "warsaw_rail": 1}, "sense": "=", "rhs": 380},
+    {"name": "urgent_goods_to_warsaw_by_truck", "terms": {"warsaw_truck": 1}, "sense": ">=", "rhs": 57.0},
+    {"name": "ship_everything_to_madrid", "terms": {"madrid_truck": 1, "madrid_rail": 1}, "sense": "=", "rhs": 240},
+    {"name": "urgent_goods_to_madrid_by_truck", "terms": {"madrid_truck": 1}, "sense": ">=", "rhs": 96.0},
+    {"name": "rail_slots_booked", "terms": {"hamburg_rail": 1, "lyon_rail": 1, "milan_rail": 1, "warsaw_rail": 1, "madrid_rail": 1}, "sense": "<=", "rhs": 1000}
+  ],
+  "objective": {"sense": "min", "terms": {"hamburg_truck": 62, "hamburg_rail": 66, "lyon_truck": 55, "lyon_rail": 63, "milan_truck": 74, "milan_rail": 79, "warsaw_truck": 81, "warsaw_rail": 99, "madrid_truck": 96, "madrid_rail": 128}},
+  "secondary_objective": {"sense": "min", "terms": {"hamburg_truck": 48, "hamburg_rail": 14, "lyon_truck": 41, "lyon_rail": 13, "milan_truck": 58, "milan_rail": 17, "warsaw_truck": 66, "warsaw_rail": 20, "madrid_truck": 79, "madrid_rail": 26}},
+  "steps": 5
+}

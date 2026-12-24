@@ -1,10 +1,10 @@
-# EdgeSolver, a test of how well the gains transfer
+# Kortral, a test of how well the gains transfer
 
 **22 December 2026 · main 9d7cace · Apple M4 Max · [Reproduce the assessment](assessment71/README.md)**
 
-**Verdict.** EdgeSolver has a credible chance to lead in fast fixed-route job-shop scheduling. Its general mixed-integer solver trails HiGHS and SCIP on fresh problems at short time limits. The largest recent wins depend on recognizing specific mathematical structure, and some recognizers depend on the order of the input file. The proof work has real value, with limited coverage. I would pilot scheduling with independently checked schedules and keep general MILP in comparative testing.
+**Verdict.** Kortral has a credible chance to lead in fast fixed-route job-shop scheduling. Its general mixed-integer solver trails HiGHS and SCIP on fresh problems at short time limits. The largest recent wins depend on recognizing specific mathematical structure, and some recognizers depend on the order of the input file. The proof work has real value, with limited coverage. I would pilot scheduling with independently checked schedules and keep general MILP in comparative testing.
 
-The single most revealing result is the value of adding EdgeSolver to a portfolio. On the twelve models used to develop the previous release, EdgeSolver improved six ten-second solutions over the better of HiGHS and SCIP and supplied one solution both missed. On twelve fresh models, it contributed **zero additional solutions, zero better objectives and zero stronger bounds**. The comparison selects the best available peer separately for each model and each metric after the fact. It measures overlap, gives the peers two runs and cannot be used to rank equal-cost solvers. The pairwise results below tell a more nuanced story.
+The single most revealing result is the value of adding Kortral to a portfolio. On the twelve models used to develop the previous release, Kortral improved six ten-second solutions over the better of HiGHS and SCIP and supplied one solution both missed. On twelve fresh models, it contributed **zero additional solutions, zero better objectives and zero stronger bounds**. The comparison selects the best available peer separately for each model and each metric after the fact. It measures overlap, gives the peers two runs and cannot be used to rank equal-cost solvers. The pairwise results below tell a more nuanced story.
 
 ## What would count as leadership?
 
@@ -20,11 +20,11 @@ The measured [binary](milp70/binaries.txt) matches v17. The baseline predates th
 
 | Nominal limit | Solver | Feasible / 12 | Primal within 1% | Finite lower bound | Bound within 1% | Mean capped distance, primal / dual |
 |---|---|---:|---:|---:|---:|---:|
-| 2 s | EdgeSolver | 6 | 0 | 12 | 1 | .775 / .590 |
+| 2 s | Kortral | 6 | 0 | 12 | 1 | .775 / .590 |
 | 2 s | HiGHS | 10 | 1 | 11 | 2 | .708 / .424 |
 | 2 s | SCIP | 8 | 0 | 8 | 0 | .651 / .667 |
-| 10 s | EdgeSolver baseline | 6 | 0 | 12 | 1 | .775 / .402 |
-| 10 s | EdgeSolver | 6 | 0 | 12 | 1 | .772 / .404 |
+| 10 s | Kortral baseline | 6 | 0 | 12 | 1 | .775 / .402 |
+| 10 s | Kortral | 6 | 0 | 12 | 1 | .772 / .404 |
 | 10 s | HiGHS 1.16.1 | 10 | 2 | 11 | 3 | .522 / .320 |
 | 10 s | SCIP 10.0.2 | 9 | 0 | 11 | 3 | .651 / .345 |
 
@@ -32,7 +32,7 @@ No solver reported optimality here. Distances to the published reference divide 
 
 ### Ten-second comparisons
 
-| EdgeSolver against | Endpoint | Edge better | Tie | Peer better | Edge only | Peer only | Neither |
+| Kortral against | Endpoint | Kortral better | Tie | Peer better | Kortral only | Peer only | Neither |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Baseline | Plan | 1 | 4 | 1 | 0 | 0 | 6 |
 | Baseline | Bound | 0 | 9 | 3 | 0 | 0 | 0 |
@@ -41,11 +41,11 @@ No solver reported optimality here. Distances to the published reference divide 
 | SCIP | Plan | 5 | 1 | 0 | 0 | 3 | 3 |
 | SCIP | Bound | 0 | 2 | 9 | 1 | 0 | 0 |
 
-The most favorable reading is that EdgeSolver beat SCIP on five of six shared plans and always returned a finite bound. Selection matters. SCIP found three plans that EdgeSolver missed, and HiGHS beat all five shared EdgeSolver plans. At two seconds the current and baseline EdgeSolver returned the same six objective values. At ten seconds the improvement on uct-subprob, 361 to 351, came alongside a worse result on trento1. Three lower bounds weakened. One observation per setting cannot attribute those differences to the code change.
+The most favorable reading is that Kortral beat SCIP on five of six shared plans and always returned a finite bound. Selection matters. SCIP found three plans that Kortral missed, and HiGHS beat all five shared Kortral plans. At two seconds the current and baseline Kortral returned the same six objective values. At ten seconds the improvement on uct-subprob, 361 to 351, came alongside a worse result on trento1. Three lower bounds weakened. One observation per setting cannot attribute those differences to the code change.
 
 [Raw runs](assessment71/results.csv) retain full precision. Entries below show rounded **plan / lower bound**. A dash means no result for that endpoint.
 
-| Model | Reference | EdgeSolver | Baseline | HiGHS | SCIP |
+| Model | Reference | Kortral | Baseline | HiGHS | SCIP |
 |---|---:|---:|---:|---:|---:|
 | beasleyC3 | 754 | 836 / 641 | 836 / 641 | 754 / 748 | 935 / 753.1228 |
 | uct-subprob | 314 | 351 / 242 | 361 / 242 | 346 / 274 | 355 / 270.1518 |
@@ -64,7 +64,7 @@ The most favorable reading is that EdgeSolver beat SCIP on five of six shared pl
 
 I checked **117 returned assignments from 168 MILP calls** across the comparison, [serial repeat](assessment71/serial.csv) and [permutation test](assessment71/order.csv). All passed SCIP's original-model checks and separate arithmetic on HiGHS matrices, including objective, integrality and bounds. No reported lower bound contradicted a reference or accepted solution. That last check can detect some errors. It cannot establish that a lower bound holds for every feasible solution. The tests ran locally using independent implementations. External replication remains open.
 
-One seed, three rotating concurrent processes, a short overlap with CPU preparation of permutations, and a CLI versus in-process timing asymmetry limit speed conclusions. The EdgeSolver timer includes startup, parsing and output. Peer timers cover optimization after reading. HiGHS used a four-thread setting and SCIP a four-thread maximum. Actual CPU use was unmatched. Running the two-second comparison one solver at a time reproduced all three feasibility counts. The limit is soft. On trento1, EdgeSolver took 7.27 seconds in the initial run and 6.52 alone, HiGHS 2.78 and 2.86, and SCIP about 2.00 both times. There is no timestamped record of when the first usable result became available. A hard deadline evaluation must capture the last valid answer before expiry.
+One seed, three rotating concurrent processes, a short overlap with CPU preparation of permutations, and a CLI versus in-process timing asymmetry limit speed conclusions. The Kortral timer includes startup, parsing and output. Peer timers cover optimization after reading. HiGHS used a four-thread setting and SCIP a four-thread maximum. Actual CPU use was unmatched. Running the two-second comparison one solver at a time reproduced all three feasibility counts. The limit is soft. On trento1, Kortral took 7.27 seconds in the initial run and 6.52 alone, HiGHS 2.78 and 2.86, and SCIP about 2.00 both times. There is no timestamped record of when the first usable result became available. A hard deadline evaluation must capture the last valid answer before expiry.
 
 ## 2. Five bounds can be strengthened with plain linear algebra
 
@@ -77,7 +77,7 @@ r    = c − Aᵀy
 
 Zero weights contribute zero. For a nonzero weight an infinite minimizing endpoint destroys a finite bound. The [certificate generator](assessment71/box.py) discards wrong-sign prices on one-sided rows before export. Replay shrinks the price vector if needed for positive-cost variables with no upper bound. The residual is recomputed for the scaled vector. Replay uses [saved prices](assessment71/prices.json) and exact fractions of the HiGHS reader's shortest round-trip decimals. It runs no optimizer. This certifies a floor on the independently read model, subject to that decimal interpretation.
 
-| Model | EdgeSolver 10 s | Replayed floor, rounded | HiGHS plain LP seconds |
+| Model | Kortral 10 s | Replayed floor, rounded | HiGHS plain LP seconds |
 |---|---:|---:|---:|
 | seymour | 402 | 403.84647 | 0.29 |
 | mzzv11 | −26,219 | −22,945.23963 | 13.76 |
@@ -85,13 +85,13 @@ Zero weights contribute zero. For a nonzero weight an infinite minimizing endpoi
 | trento1 | 5,096,060.22 | 5,182,758.85 | 1.64 |
 | tbfp-network | 16.16322 | 23.26154 | 7.26 |
 
-The [LP diagnostic](assessment71/relax.csv) relaxed all integer variables and allowed one HiGHS thread up to 30 seconds. Price generation was separate from timing. Four relaxations finished in under ten seconds. The fifth exceeded the MILP budget. The certificates establish mathematical bounds. EdgeSolver did not produce them in the timed runs. Even HiGHS's timed MILP run did worse than this LP on mzzv11. A weak floor can be a rational trade if search delivers a valuable plan in return.
+The [LP diagnostic](assessment71/relax.csv) relaxed all integer variables and allowed one HiGHS thread up to 30 seconds. Price generation was separate from timing. Four relaxations finished in under ten seconds. The fifth exceeded the MILP budget. The certificates establish mathematical bounds. Kortral did not produce them in the timed runs. Even HiGHS's timed MILP run did worse than this LP on mzzv11. A weak floor can be a rational trade if search delivers a valuable plan in return.
 
 The experiment separates three engineering problems.
 
 1. **Recover a strong continuous bound.** Five floors fell below the plain relaxation, three matched it and four exceeded it. Instrument original-space prices after presolve, scaling, first-order iterations and basis recovery. Record bound quality per millisecond and keep the strongest validated global bound. Compare a warm dual-simplex fallback with the current policy on stagnation. On seymour, an independently checked integral objective lattice would let us round the displayed floor up to 404. HiGHS still reached 409.
-2. **Exploit integrality.** On comp21-2idx the continuous relaxation is zero. EdgeSolver reached 2 and HiGHS 42. On lectsched-5-obj the corresponding numbers are 0, 5 and 15. Faster convergence to the same relaxation cannot close those differences. Measure the effects of propagation, clique and cover separation, mixed-integer rounding and branching individually. Track improvement per unit time, matrix growth, reoptimization time and cut validity. On beasleyC3 EdgeSolver already raised 40.43 to 641, evidence of useful integer reasoning even though both peers reached at least 748.
-3. **Build a useful plan.** On trento1 the replayed floor lies within 0.13% of the reference. The EdgeSolver incumbent costs about 282 times the reference. On academictimetablesmall the floor equals the reference but EdgeSolver found no plan. Test feasibility-first repair using integer-domain propagation, restricted subproblems and continuous completion. Once feasible, target high-cost choices in local search. Record time to the first checked point and time to a useful objective separately. A zero incumbent on mzzv11 is feasible and still 21,718 away from the reference.
+2. **Exploit integrality.** On comp21-2idx the continuous relaxation is zero. Kortral reached 2 and HiGHS 42. On lectsched-5-obj the corresponding numbers are 0, 5 and 15. Faster convergence to the same relaxation cannot close those differences. Measure the effects of propagation, clique and cover separation, mixed-integer rounding and branching individually. Track improvement per unit time, matrix growth, reoptimization time and cut validity. On beasleyC3 Kortral already raised 40.43 to 641, evidence of useful integer reasoning even though both peers reached at least 748.
+3. **Build a useful plan.** On trento1 the replayed floor lies within 0.13% of the reference. The Kortral incumbent costs about 282 times the reference. On academictimetablesmall the floor equals the reference but Kortral found no plan. Test feasibility-first repair using integer-domain propagation, restricted subproblems and continuous completion. Once feasible, target high-cost choices in local search. Record time to the first checked point and time to a useful objective separately. A zero incumbent on mzzv11 is feasible and still 21,718 away from the reference.
 
 ## 3. Does the solver recognize the problem if the file changes?
 
@@ -118,27 +118,27 @@ Some permutations helped. On nu25-pr12 the column shuffle found the reference pl
 
 ## 4. Can customers trust the answer?
 
-I reran the [five LP probes](check70/probes.csv). All three solvers returned 2 on all five. Before the repair, EdgeSolver returned 7 on four and could certify the wrong parsed model. I also reran [32 proof variants and four rejected source mutations](check70/verify.py) and [128 bounded integer programs](check70/enumerate_lp.py). All 128 matched independent enumeration and passed VIPR verification. This is meaningful evidence for the tested LP subset.
+I reran the [five LP probes](check70/probes.csv). All three solvers returned 2 on all five. Before the repair, Kortral returned 7 on four and could certify the wrong parsed model. I also reran [32 proof variants and four rejected source mutations](check70/verify.py) and [128 bounded integer programs](check70/enumerate_lp.py). All 128 matched independent enumeration and passed VIPR verification. This is meaningful evidence for the tested LP subset.
 
 The [source verifier](../scripts/check_vipr.py) compares the original model against the proof, including bounds, integer domains and objective, and checks the witness. General proof coverage remains narrow. The [VIPR path](../src/search/mip.rs#L2663) excludes more than 2,000 rows. That alone rules out **nine of the twelve fresh models and all four previous headline optima**. The remaining three fresh models pass only the size test. No fresh optimum was reported.
 
 I reran the separate [combinatorial lower bounds](milp70/bounds.py) for net12 and radiationm18-12-05 and the [strictly cheaper cutoff checks](milp70/pipe.py) for nu25-pr12 and piperout-08. All four supported the previous optima. These checks differ in assurance from a portable derivation for an arbitrary input. Publish the assurance level for every result, distinguishing a checked witness, a screened bound, a replayable lower bound and a matching proof. Keep explicit unsupported-input errors. Test infeasible and unbounded models with verifiable certificates too.
 
-## 5. Where EdgeSolver could lead
+## 5. Where Kortral could lead
 
 The evidence below comes from archived campaigns. I [recomputed the main comparisons](assessment71/diagnose.py) from their CSV files. These are historical results from different builds. I did not rerun these full suites on v17.
 
 | Area | Best evidence | Assessment |
 |---|---|---|
 | Fixed-route job shops | [242 one-second cases](roadmap/shop.csv), 216 wins, 26 ties, zero losses against the tested one-worker CP-SAT model. Median makespan reduction 8.96%. Reported optima 59 versus 23. Neither exceeded 1.1 seconds. | Strongest candidate for a narrow leadership claim. [Twelve later synthetic cases](review69/shop.csv) yielded seven wins and five ties, including four bottleneck ties. They cover only four underlying job sets. |
-| Capacitated vehicle routing | [100 Set X instances](roadmap/route.csv), 73 wins, one tie, 26 losses against PyVRP. Mean distance reduction 0.13%. EdgeSolver exceeded 1.1 seconds in 73 cases versus three for PyVRP. Maximum elapsed 4.80 versus 1.18 seconds. | Competitive routes. Deadline overruns and losses large enough to erase most of the mean gain prevent a speed or quality leadership claim. Repeat with matched fleet and time policies. [Exact routing](roadmap/exact.csv) needs its own proof benchmark. |
-| Continuous LP | [31 relaxations](roadmap/lp.csv), 29 joint optimal statuses. On those 29 EdgeSolver was slower in all 29, median paired elapsed ratio 6.49. | Serious end-to-end concern. CLI versus in-process overhead confounds the kernel comparison. Match APIs, tolerances, basis reuse, cold starts and presolve before attributing the difference. |
+| Capacitated vehicle routing | [100 Set X instances](roadmap/route.csv), 73 wins, one tie, 26 losses against PyVRP. Mean distance reduction 0.13%. Kortral exceeded 1.1 seconds in 73 cases versus three for PyVRP. Maximum elapsed 4.80 versus 1.18 seconds. | Competitive routes. Deadline overruns and losses large enough to erase most of the mean gain prevent a speed or quality leadership claim. Repeat with matched fleet and time policies. [Exact routing](roadmap/exact.csv) needs its own proof benchmark. |
+| Continuous LP | [31 relaxations](roadmap/lp.csv), 29 joint optimal statuses. On those 29 Kortral was slower in all 29, median paired elapsed ratio 6.49. | Serious end-to-end concern. CLI versus in-process overhead confounds the kernel comparison. Match APIs, tolerances, basis reuse, cold starts and presolve before attributing the difference. |
 | General CP, nonlinear and global optimization | [Limited tests](roadmap/domains.csv) on difference constraints, quadratics and bilinear problems. | No credible general ranking. Score feasibility, stationarity and global optimality separately. Include infeasibility and scaling failures. |
 | Black-box optimization | [Implementation](../src/search/bbo.rs) with insufficient independent comparative evidence. | Unranked. Assess evaluations to target, noise, rotations and restart failures across dimensions. |
 
 The scheduling result deserves the next external test. A fixed machine order reduces schedule evaluation to precedence propagation along a graph. Search can focus on operations that determine makespan, with inexpensive checks of machine conflicts. Those advantages may change with optional machines, calendars, sequence-dependent setups and multiple objectives. Each extension needs separate evidence.
 
-A [2026 study of 332 job shops](https://www.mdpi.com/2227-7390/14/12/2179) compares OptalCP, CP Optimizer, Hexaly and CP-SAT at 600 seconds. It reports 191 optima for OptalCP. It provides a useful opponent list and no direct rank for EdgeSolver at one second. Likewise the [2026 MiniZinc Challenge](https://www.minizinc.org/challenge/2026/results/) tests a broader range of constraint problems. Even a top job-shop score would leave general CP unranked.
+A [2026 study of 332 job shops](https://www.mdpi.com/2227-7390/14/12/2179) compares OptalCP, CP Optimizer, Hexaly and CP-SAT at 600 seconds. It reports 191 optima for OptalCP. It provides a useful opponent list and no direct rank for Kortral at one second. Likewise the [2026 MiniZinc Challenge](https://www.minizinc.org/challenge/2026/results/) tests a broader range of constraint problems. Even a top job-shop score would leave general CP unranked.
 
 For MILP, the [Mittelmann index](https://plato.asu.edu/bench.html) lists a December 18 benchmark, separate difficult and infeasibility tests, and omissions of major commercial solvers. Two open-source comparisons on one hardware platform cannot establish a world ranking. Include Gurobi, CPLEX, Xpress and COPT where licenses and publication terms permit. Explicitly label untested peers.
 
@@ -162,4 +162,4 @@ These are proposed acceptance tests. The new twelve models can now diagnose bugs
 
 Use at least five seeds for stochastic comparisons. Hold out entire model generators and application families. Publish a frozen selection protocol before tuning, compare separate solve-only and end-to-end clocks, and estimate uncertainty by resampling families with all paired seeds together. A second operator should reproduce the release from source. Treat model count as the sample size only where the models are genuinely independent.
 
-**My decision today.** Pursue a verified one-second job-shop result as the first leadership claim. Invest general solver effort in transfer, feasibility and reliable LP bounds. Pause expansion into additional problem classes until a new workload reproduces the progress. The most informative future number is how often EdgeSolver improves a checked decision or bound on problems its developers have never examined.
+**My decision today.** Pursue a verified one-second job-shop result as the first leadership claim. Invest general solver effort in transfer, feasibility and reliable LP bounds. Pause expansion into additional problem classes until a new workload reproduces the progress. The most informative future number is how often Kortral improves a checked decision or bound on problems its developers have never examined.

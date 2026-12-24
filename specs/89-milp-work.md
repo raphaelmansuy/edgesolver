@@ -24,7 +24,7 @@ The zero covers the other branch. Every update starts from valid intervals, so i
 
 ### What is deterministic
 
-Fixed input dimensions determine work **limits**. The pricing guide is stable once its snapshot completes. With seed, input layout and complete quotas fixed, the targeted methods have deterministic traversal orders. Wall-clock cancellation remains active, including a fallback to the partial average if pricing stops before the snapshot. Parallel tree exploration, LP completion, early exits and elapsed time remain variable. Trace with `EDGESOLVER_TRACE_MIP=1`. For example the original packing model tried 16,516 closure edges out of 593,864. Cover pricing completed 8,704 iterations with a 4,096-iteration snapshot and a 223-attempt repair limit. Flow propagation completed 14 passes across 2,456 pairs.
+Fixed input dimensions determine work **limits**. The pricing guide is stable once its snapshot completes. With seed, input layout and complete quotas fixed, the targeted methods have deterministic traversal orders. Wall-clock cancellation remains active, including a fallback to the partial average if pricing stops before the snapshot. Parallel tree exploration, LP completion, early exits and elapsed time remain variable. Trace with `KORTRAL_TRACE_MIP=1`. For example the original packing model tried 16,516 closure edges out of 593,864. Cover pricing completed 8,704 iterations with a 4,096-iteration snapshot and a 223-attempt repair limit. Flow propagation completed 14 passes across 2,456 pairs.
 
 ## Regression gate
 
@@ -46,14 +46,14 @@ The locked [12-model panel](transfer89/panel.csv) has three models in each of fo
 
 | Build | Plans | Reported optima | Finite duals | Mean primal error | Mean dual error |
 |---|---:|---:|---:|---:|---:|
-| Edge 88 | 9 | 1 | 12 | 54.22% | 36.49% |
-| Edge 89 | 9 | 1 | 12 | 54.22% | 36.56% |
+| Kortral 88 | 9 | 1 | 12 | 54.22% | 36.49% |
+| Kortral 89 | 9 | 1 | 12 | 54.22% | 36.56% |
 | HiGHS 1.16.1 | 7 | 1 | 8 | 50.00% | 48.71% |
 | SCIP 10.0.2 | 8 | 4 | 10 | 54.22% | 47.33% |
 
-Edge had more finite bounds. On mutually finite comparisons it won, tied and lost 2/1/5 against HiGHS and 2/2/6 against SCIP. On rentacar both peers reached about 30.36 million while the two Edge builds returned plans costing 2.85 billion. On vpphard only Edge found a plan, with cost 133 versus a reference of 5. A capped score hides both magnitudes. At a 2.2-second driver cutoff Edge 89, HiGHS and SCIP each delivered five plans and the parent six. Driver time includes parsing, verification and serialization. This is a coverage test at a nominal limit, without direct measurement of time to first discovery.
+Kortral had more finite bounds. On mutually finite comparisons it won, tied and lost 2/1/5 against HiGHS and 2/2/6 against SCIP. On rentacar both peers reached about 30.36 million while the two Kortral builds returned plans costing 2.85 billion. On vpphard only Kortral found a plan, with cost 133 versus a reference of 5. A capped score hides both magnitudes. At a 2.2-second driver cutoff Kortral 89, HiGHS and SCIP each delivered five plans and the parent six. Driver time includes parsing, verification and serialization. This is a coverage test at a nominal limit, without direct measurement of time to first discovery.
 
-Across three seeds the two Edge builds each produced 27 plans in 36 fresh calls. Mean primal error was 54.22% for both. Dual error worsened from 36.60% to 41.03%, with five wins, 24 ties and seven losses. Excluding rentacar leaves 38.82% versus 38.86%. Restricting to the nine models without detected overlap leaves 33.91% versus 39.81%. Seventeen calls per build exceeded 2.2 seconds of driver time. The development controls also had three primal losses at seed zero on nsrand-ipx, ger50_17_trans and dolom1. These results fail a broad no-regressions gate.
+Across three seeds the two Kortral builds each produced 27 plans in 36 fresh calls. Mean primal error was 54.22% for both. Dual error worsened from 36.60% to 41.03%, with five wins, 24 ties and seven losses. Excluding rentacar leaves 38.82% versus 38.86%. Restricting to the nine models without detected overlap leaves 33.91% versus 39.81%. Seventeen calls per build exceeded 2.2 seconds of driver time. The development controls also had three primal losses at seed zero on nsrand-ipx, ger50_17_trans and dolom1. These results fail a broad no-regressions gate.
 
 ## Reverse pass, verification and next decision
 
@@ -62,6 +62,6 @@ Repeating all nine target pairs in the opposite execution order confirmed all ni
 The rentacar traces show incomplete relaxations ending at different iteration counts. The same candidate produced an initial lower bound of about 6.38 million after 1,407 LP iterations in a diagnostic run and a negative one after 2,432 in another. These were diagnostic traces at different time limits during compilation. They do not establish a speed difference. Having a fixed iteration ceiling does not preserve the best evidence seen during an unfinished LP. The next experiment should checkpoint certified lower bounds inside each LP method, maintain the maximum for the same relaxation, and test how frequently that changes the returned bound. Use another unseen panel and measure first-plan work and time separately.
 
 * All 156 returned plans in 210 primary, permuted and reverse calls passed both original-model checks. Replaying the archives reproduced all three reports.
-* Exact rational reconstruction covers all nine target dual claims and the transportmoment claim. The independent flow lower bound of −53,404,233.9003616 is slightly stronger than the outward-rounded value reported by Edge. Separate LP witnesses cover the three seeds on eight fresh models, for 24 of 36 fresh claims. The LP witnesses were weaker than the reported bounds on blend2, cap6000 and Test3. No usable witness was obtained on stp3d. Consistency with feasible objectives does not prove those remaining bounds.
+* Exact rational reconstruction covers all nine target dual claims and the transportmoment claim. The independent flow lower bound of −53,404,233.9003616 is slightly stronger than the outward-rounded value reported by Kortral. Separate LP witnesses cover the three seeds on eight fresh models, for 24 of 36 fresh claims. The LP witnesses were weaker than the reported bounds on blend2, cap6000 and Test3. No usable witness was obtained on stp3d. Consistency with feasible objectives does not prove those remaining bounds.
 * The final iterator cleanup is recorded in [lint.patch](transfer89/lint.patch). The [final release retest](transfer89/smoke.txt) repeated all nine targeted values and independently checked nine further plans. The full comparison remains attached to the original measured binary.
 * Release tests passed 385 cases with three ignored. Strict release Clippy across all targets, Rust formatting, Python lint and the final source hash checks passed.

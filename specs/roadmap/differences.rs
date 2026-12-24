@@ -1,6 +1,6 @@
 //! In-process CPU benchmark. For x[i+1]>=x[i]+1 with x[0]>=0,
 //! induction gives x[n-1]>=n-1, attained by x[i]=i.
-use edgesolver::{
+use kortral::{
     Status,
     cdcl::{CpConstraint, CpModel, CpObjective, solve_cp_portfolio},
 };

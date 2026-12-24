@@ -13,7 +13,7 @@ Use the [pinned packages](../../scripts/market-requirements.txt) plus PySCIPOpt 
 ```sh
 mkdir -p tmp/general tmp/dual
 cargo build --release --locked
-cp target/release/edgesolver tmp/general/portfolio
+cp target/release/kortral tmp/general/portfolio
 export PYTHONPATH=tmp/roadmap/peer
 for seed in 0 1
 do
@@ -30,8 +30,8 @@ The [paired driver](../general/run.py) rotates build order by instance and seed.
 
 ## Independent verification
 
-- `witness.py` reads the restricted MPS subset used by the two regression instances and the parity case directly from text. It verifies every integer, bound, row and objective using exact rational arithmetic. The two JSON archives include complete assignments. Replay verifies those assignments without executing EdgeSolver. CP-SAT separately solves the parity model with upper bounds derived from its equalities.
-- `check.py` builds expanded LPs in HiGHS. It creates all 2,500 implied links on the activation instance. It represents the concave piecewise linear cut expressions on every one- and two-node shore by auxiliary variables on the network instance. These independent formulations make no use of EdgeSolver prices or selected cuts. The script recomputes feasibility and cost from the resulting vectors.
+- `witness.py` reads the restricted MPS subset used by the two regression instances and the parity case directly from text. It verifies every integer, bound, row and objective using exact rational arithmetic. The two JSON archives include complete assignments. Replay verifies those assignments without executing Kortral. CP-SAT separately solves the parity model with upper bounds derived from its equalities.
+- `check.py` builds expanded LPs in HiGHS. It creates all 2,500 implied links on the activation instance. It represents the concave piecewise linear cut expressions on every one- and two-node shore by auxiliary variables on the network instance. These independent formulations make no use of Kortral prices or selected cuts. The script recomputes feasibility and cost from the resulting vectors.
 - `exact.csv` compares both builds and the peers to 120 optima from [integer enumeration with rational interval optimization](../general/oracle.py). The [external proof check](proof.json) covers one model, flugpl. Agreement with an available feasible objective alone cannot certify a lower bound.
 - Use `cargo test --release --locked`, then `cargo test --release --locked -- --ignored`, `cargo clippy --locked --all-targets -- -D warnings` and `python3 scripts/vendor.py --check-quality`. Run time-limited campaigns separately from the timed benchmark. Keep independent Cargo builds out of the same target directory during doctests.
 

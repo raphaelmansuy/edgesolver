@@ -36,7 +36,7 @@ def source(n):
 def run():
     print(
         "Edge binary SHA-256",
-        digest(Path("target/release/edgesolver")),
+        digest(Path("target/release/kortral")),
         file=sys.stderr,
     )
     Path("tmp/audit67").mkdir(exist_ok=True)

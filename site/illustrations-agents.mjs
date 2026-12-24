@@ -1,0 +1,63 @@
+// Pictures for the AI agent article and scenarios. The numbers come from solving examples/agents/*.json.
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { face, lot } from "./src/js/art.js";
+
+const INK = "#1b2245";
+const cube = `<svg viewBox="0 0 40 40" class="cube"><path d="M20 3 35 11.5 20 20 5 11.5z" fill="#ffc629"/><path d="M5 11.5 20 20v17L5 28.5z" fill="#ff6a4d"/><path d="M35 11.5 20 20v17l15-8.5z" fill="#2f6bf0"/></svg>`;
+
+/** The assistant: a friendly robot. Mood 1 is happy, 0 thinking, -1 puzzled. */
+export function robot(mood = 1) {
+  const eyes = mood > 0 ? `<path d="M74 84q9-12 18 0M108 84q9-12 18 0" fill="none" stroke="#7ff0d2" stroke-width="7" stroke-linecap="round"/>` : `<circle cx="83" cy="81" r="8" fill="#7ff0d2"/><circle cx="117" cy="81" r="8" fill="#7ff0d2"/>`;
+  const mouth = mood > 0 ? "M88 98q12 11 24 0" : mood < 0 ? "M88 104q6-7 12-1t12-2" : "M92 101h16";
+  return `<svg viewBox="0 0 200 210" class="robot"><ellipse cx="100" cy="199" rx="66" ry="9" fill="${INK}" opacity=".14"/>
+  <path d="M100 38V22" stroke="${INK}" stroke-width="6"/><circle cx="100" cy="17" r="10" fill="#ff6a4d"/><circle cx="97" cy="14" r="3" fill="#fff" opacity=".8"/>
+  <rect x="30" y="70" width="16" height="34" rx="8" fill="#ffc629"/><rect x="154" y="70" width="16" height="34" rx="8" fill="#ffc629"/>
+  <rect x="42" y="38" width="116" height="92" rx="34" fill="#f4f8ff"/><path d="M124 38a34 34 0 0 1 34 34v24a34 34 0 0 1-34 34h-10a34 34 0 0 0 34-34V72a34 34 0 0 0-34-34z" fill="#c4d2f1"/>
+  <rect x="55" y="54" width="90" height="60" rx="24" fill="${INK}"/><path d="M66 66q8-7 22-7" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".35" fill="none"/>${eyes}<path d="${mouth}" fill="none" stroke="#7ff0d2" stroke-width="5" stroke-linecap="round"/>
+  <path d="M62 146q-26 8-24 34" fill="none" stroke="#c4d2f1" stroke-width="15" stroke-linecap="round"/><path d="M138 146q26 8 24 34" fill="none" stroke="#c4d2f1" stroke-width="15" stroke-linecap="round"/>
+  <path d="M60 196v-34q0-26 26-26h28q26 0 26 26v34z" fill="#2f6bf0"/><path d="M118 136q22 2 22 26v34h-16v-34q0-20-14-26z" fill="#1d4fc4"/><circle cx="100" cy="164" r="11" fill="#ffc629"/><path d="M95 164l4 4 7-8" fill="none" stroke="${INK}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+const arrow = (cls = "") => `<svg viewBox="0 0 60 40" class="arrow ${cls}"><path d="M4 20h46M36 6l15 14-15 14" fill="none" stroke="${INK}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const money = (v) => `$${Math.round(v).toLocaleString("en-US")}`;
+
+export function agentPictures(root) {
+  const cli = process.env.KORTRAL_CLI ?? path.join(root, "target/release/kortral");
+  const solve = (name, flag = "--solve-json") => {
+    const r = spawnSync(cli, [flag, path.join(root, `examples/agents/${name}.json`)], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`${name}: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  const score = (name) => solve(name).objective;
+  const curve = solve("freight", "--pareto-json").pareto_points.map((p) => ({ cost: p.primary_objective, carbon: p.secondary_objective }));
+  const [first] = curve;
+  const extra = curve.map((p) => p.cost - first.cost), cut = curve.map((p) => 1 - p.carbon / first.carbon);
+  const X = (c) => 130 + (c / 0.5) * 660, Y = (e) => 420 - (e / 14000) * 340;
+  const good = 2;
+
+  const row = (stop, load, bad) => `<li class="${bad ? "no" : "yes"}"><b>${stop}</b><span>${load}</span></li>`;
+  const bars = (title, icon, today, best, format, note) => `<section>${lot(icon)}<div><h2>${title}</h2><p><span>Today</span><i class="t" style="width:62%"></i><b>${format(today)}</b></p><p><span>Kortral</span><i class="k" style="width:${(best / today) * 62}%"></i><b>${format(best)}</b></p></div><strong>−${((1 - best / today) * 100).toFixed(0)}%<small>${note}</small></strong></section>`;
+
+  return {
+    "agent-alone": [1280, 610, `<div class="versusai"><section class="alone"><div class="who">${robot(-1)}<h2>An assistant alone</h2></div><div class="sheet"><h3>Tomorrow’s routes</h3><ul>${row("Van 1", "14 crates. Only 12 fit.", true)}${row("Van 2", "9 crates", false)}${row("Van 3", "7 crates", false)}${row("Gym", "Nobody goes there.", true)}</ul></div><p>Looks finished. Nothing was calculated.</p></section>
+      <section class="pair"><div class="who">${robot(1)}${cube}<h2>With Kortral</h2></div><div class="sheet"><h3>Tomorrow’s routes</h3><ul>${row("Van 1", "11 crates", false)}${row("Van 2", "10 crates", false)}${row("Van 3", "12 crates", false)}${row("All 11 customers", "374.7 km, proven best", false)}</ul></div><p>Every rule is checked by a program.</p></section></div>`],
+    "ai-loop": [1280, 575, `<div class="team"><section><div class="pic folk">${face(1, 1)}${face(0, 1)}</div><h2>You</h2><p>Say what you need.<br>Check the rules.</p></section>${arrow()}<section><div class="pic">${robot(1)}</div><h2>AI assistant</h2><p>Reads your notes.<br>Writes the model.</p></section>${arrow()}<section class="dark"><div class="pic">${cube}</div><h2>Kortral</h2><p>Finds the best plan,<br>or the rules that clash.</p></section></div>
+      <div class="return"><svg viewBox="0 0 900 60" preserveAspectRatio="none"><path d="M888 2v22q0 24-24 24H38Q14 48 14 24V12" fill="none" stroke="${INK}" stroke-width="5" vector-effect="non-scaling-stroke"/></svg><svg viewBox="0 0 30 24" class="tip"><path d="M4 20 15 5l11 15" fill="none" stroke="${INK}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><b>The plan, its score, and how sure it is</b></div>`],
+    "agent-impossible": [1280, 610, `<div class="clash"><div class="cards3">${[["Hotel", "30 tables", 0], ["Café", "60 chairs", 1], ["Wood store", "only 80 planks", 3]].map(([w, t, f]) => `<div class="note3"><i></i>${face(f, -1)}<h3>${w}</h3><p>${t}</p></div>`).join("")}<svg class="thread" viewBox="0 0 1000 120" preserveAspectRatio="none"><path d="M146 14Q325 92 500 14Q675 92 854 14" fill="none" stroke="#c81e2e" stroke-width="5" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="turn">${robot(0)}<p>These three cannot all be true.<br><b>Any one of these would fix it:</b></p></div>
+      <div class="exits"><div>Buy <b>10 more planks</b></div><div>Hotel takes <b>20 tables</b></div><div>Café takes <b>50 chairs</b></div></div></div>`],
+    "agent-tradeoff": [1280, 640, `<div class="trade"><h1>The first savings in CO₂ are cheap. The last ones are not.</h1><div><svg viewBox="0 0 860 500"><g stroke="#b9cbe6" stroke-width="2">${[0, 5000, 10000].map((e) => `<path d="M130 ${Y(e)}H820"/>`).join("")}</g>${[0, 5000, 10000].map((e) => `<text x="116" y="${Y(e) + 7}" text-anchor="end">${money(e)}</text>`).join("")}${[0, 0.1, 0.2, 0.3, 0.4, 0.5].map((c) => `<text x="${X(c)}" y="456" text-anchor="middle">${c * 100}%</text>`).join("")}<text x="460" y="492" text-anchor="middle" class="ax">Less CO₂ than today</text><text x="130" y="44" class="ax">Extra cost a month</text>
+      <path d="M${cut.map((c, i) => `${X(c)} ${Y(extra[i])}`).join("L")}L${X(cut.at(-1))} 420H${X(0)}Z" fill="#a7e5cf"/><path d="M${cut.map((c, i) => `${X(c)} ${Y(extra[i])}`).join("L")}" fill="none" stroke="#0b7a5e" stroke-width="7" stroke-linejoin="round"/>
+      ${cut.map((c, i) => `<circle cx="${X(c)}" cy="${Y(extra[i])}" r="${i === good ? 17 : 11}" fill="${i === good ? "#ffc629" : "#fff"}" stroke="${INK}" stroke-width="4"/>`).join("")}</svg></div>
+      <aside>${robot(1)}<p>For <b>${((extra[good] / first.cost) * 100).toFixed(1)}% more</b> you cut <b>${(cut[good] * 100).toFixed(0)}%</b> of the CO₂.</p><p>Going from ${(cut[3] * 100).toFixed(0)}% to ${(cut[4] * 100).toFixed(0)}% costs <b>${(((extra[4] - extra[3]) / (cut[4] - cut[3])) / (extra[good] / cut[good])).toFixed(0)} times as much</b> for each tonne.</p></aside></div>`],
+    "agent-value": [1280, 640, `<div class="gain"><h1>What the assistant and Kortral found</h1>${bars("Buying boxes, a year", "rolls", score("buying-today"), score("buying"), money, "one contract round")}${bars("Help desk staff, a week", "projects", score("help-desk-today"), score("help-desk"), money, "same cover")}${bars("Routes after a breakdown", "routes", 498.1, solve("broken-van", "--solve-vrp").total_distance, (v) => `${Math.round(v)} km`, "that morning")}<p class="foot">Invented companies, real calculations. “Today” is a sensible plan made by hand or by habit.</p></div>`],
+  };
+}
+
+export const agentCss = `
+.robot{display:block}
+.versusai{display:grid;grid-template-columns:1fr 1fr;height:100vh}.versusai>section{padding:26px 44px;text-align:center}.versusai .alone{background:#ffe1d9}.versusai .pair{background:#d3f1e6}.versusai .who{display:flex;align-items:flex-end;justify-content:center;gap:14px;flex-wrap:wrap}.versusai .robot{width:150px}.versusai .cube{width:112px;margin-bottom:12px}.versusai h2{width:100%;font-size:33px;margin-top:4px}.sheet{background:#fff;border:4px solid #1b2245;border-radius:20px;box-shadow:0 8px 0 #1b2245;margin:16px auto 22px;padding:18px 24px;text-align:left}.sheet h3{font:600 23px Fredoka;margin-bottom:8px}.sheet ul{list-style:none;padding:0}.sheet li{display:grid;grid-template-columns:34px 165px 1fr;align-items:center;padding:7px 0;border-top:2px solid #e4ebf7;font-size:21px}.sheet li::before{font:700 17px/26px Fredoka;width:26px;height:26px;border-radius:8px;text-align:center;color:#fff}.sheet .yes::before{content:"✓";background:#0b7a5e}.sheet .no::before{content:"✕";background:#c81e2e}.sheet .no span{color:#b01826;font-weight:700}.sheet .yes b{white-space:nowrap}.versusai>section>p{font-size:23px;font-weight:700}
+.team{display:flex;align-items:center;justify-content:center;gap:20px;padding:42px 44px 0}.team section{flex:1;height:410px;background:#fff;border-radius:28px;padding:24px;text-align:center}.team .dark{background:#1b2245;color:#fff}.team .pic{height:214px;display:flex;align-items:center;justify-content:center}.team .robot{width:206px}.team .cube{width:176px}.team .face{width:142px;margin:0 -12px}.team h2{font-size:36px;margin:12px 0 8px}.team p{font-size:23px}.return{position:relative;margin:12px 212px 0;height:90px;text-align:center}.return svg{width:100%;height:56px;display:block}.return .tip{position:absolute;width:30px;height:24px;left:-2px;top:-3px}.return b{position:relative;top:-24px;background:#d9eefc;padding:4px 18px;font-size:25px}
+.clash{padding:36px 60px 0}.cards3{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:46px;padding:34px 46px 40px;background:#dba765;border:12px solid #8a5a34;border-radius:20px}.note3{position:relative;background:#fffbe9;border-radius:6px;padding:34px 16px 18px;text-align:center;box-shadow:3px 6px 0 rgb(80 45 15/.4)}.note3:nth-child(1){rotate:-2deg}.note3:nth-child(3){rotate:2deg}.note3 i{position:absolute;z-index:2;top:8px;left:calc(50% - 12px);width:24px;height:24px;border-radius:50%;background:#c81e2e;box-shadow:inset -4px -4px 0 rgb(0 0 0/.25)}.note3 .face{width:88px}.note3 h3{font:600 28px Fredoka}.note3 p{font-size:25px}.thread{position:absolute;left:46px;right:46px;top:42px;width:calc(100% - 92px);height:90px}.turn{display:flex;align-items:center;justify-content:center;gap:20px;margin:16px 0 10px;font-size:26px}.turn .robot{width:118px}.exits{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}.exits div{background:#0b7a5e;color:#fff;font-size:26px;text-align:center;padding:18px 40px 18px 18px;clip-path:polygon(0 0,91% 0,100% 50%,91% 100%,0 100%)}
+.trade{display:grid;grid-template-columns:1fr 340px;gap:20px;padding:34px 44px}.trade h1{font-size:38px;margin-bottom:6px;grid-column:1/-1}.trade text{font:500 21px Atkinson;fill:#3d466d}.trade text.ax{font:600 23px Fredoka;fill:#1b2245}.trade aside{background:#fff;border-radius:26px;padding:20px 26px;text-align:center;align-self:center}.trade aside .robot{width:150px;margin:0 auto 8px}.trade aside p{font-size:24px;margin-bottom:16px}
+.gain{padding:26px 48px 0}.gain h1{font-size:37px;margin-bottom:12px}.gain section{display:grid;grid-template-columns:122px 1fr 185px;gap:22px;align-items:center;background:#fff;border-radius:22px;padding:6px 24px;margin-bottom:12px}.gain .lot{width:118px}.gain h2{font-size:26px;margin-bottom:4px}.gain section p{display:flex;align-items:center;gap:12px;height:34px}.gain section span{width:86px;font-size:20px}.gain i{height:26px;border-radius:8px}.gain .t{background:#a9b6d8}.gain .k{background:#ffc629;box-shadow:inset 0 0 0 3px #1b2245}.gain section b{font-size:23px}.gain section strong{font-size:46px;color:#0b7a5e;text-align:center;line-height:1}.gain small{display:block;font:400 18px Atkinson;color:#3d466d;margin-top:4px}.gain .foot{color:#3d466d;font-size:19px}`;

@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "formal/**"
+      - "src/cert/**"
       - ".github/workflows/lean4.yml"
   pull_request:
     branches: [main]
     paths:
       - "formal/**"
+      - "src/cert/**"
       - ".github/workflows/lean4.yml"
 
 jobs:
@@ -26,5 +28,13 @@ jobs:
         working-directory: formal/kortralcert
         run: |
           lake build
-          ! grep -rnw "sorry" KortralCert/ KortralCert.lean
+          ! grep -rnw -E "sorry|admit" KortralCert/ KortralCert.lean
           echo "All KortralCert Lean 4 theorems machine-checked with ZERO sorry!"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check a certificate that Kortral writes
+        run: |
+          cargo build --locked --release
+          ./target/release/kortral --solve-json examples/agents/buying.json --lean4-cert \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['lean4_certificate']['lean4'])" > formal/kortralcert/Certificate.lean
+          cd formal/kortralcert && lake env lean Certificate.lean

@@ -10,7 +10,7 @@ The job-shop recognition, search and proof rules below describe that earlier bui
 
 **Two of four matched-target job shops exceeded 1,000× in the solve call.** Both builds received the same makespan threshold. Including HXM preparation, the largest matched-target improvement was **414×**. No result here establishes a 1,000× advantage over a competing solver.
 
-All elapsed times in the table are milliseconds. The [target runs](cache/targets.csv) used the previous ZZ 0.2.0 source and this checkout on the same M4 Max. The previous build returned a feasible schedule at each target. The new build also proved optimality for the three Lawrence instances. FT06 remains a feasible literature match.
+All elapsed times in the table are milliseconds. The [target runs](cache/targets.csv) used the previous Kortral 0.2.0 source and this checkout on the same M4 Max. The previous build returned a feasible schedule at each target. The new build also proved optimality for the three Lawrence instances. FT06 remains a feasible literature match.
 
 | Job shop | Target | Previous solve | New solve | Solve ratio | Previous setup + solve | New setup + solve | Combined ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -113,11 +113,11 @@ Use the [market environment](09-market-assessment.md#replication) and [original 
 
 ```sh
 cargo test --locked --release
-cargo build --locked --release --bin zz-solver --example market
+cargo build --locked --release --bin kortral --example market
 python3 -B scripts/vendor.py --check-quality > tmp/vendor-new.csv
 python3 -B scripts/cache-more.py > tmp/additional-new.csv
 tmp/market-env/bin/python -B scripts/cache-runs.py > tmp/replay-new.csv
-old=target/package/zz-solver-0.2.0
+old=target/package/kortral-0.2.0
 python3 -B scripts/cache-profile.py "$old" > tmp/primary.csv
 python3 -B scripts/cache-profile.py --additional "$old" > tmp/extra.csv
 python3 -B scripts/cache-profile.py --targets "$old" > tmp/target1.csv
@@ -131,6 +131,6 @@ curl -fsSL https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/pmed40.txt -o tm
 python3 -B scripts/cache-graph.py tmp/pmed40.txt specs/cache/pmed40.json
 cargo test --manifest-path accelerators/metal/Cargo.toml --release --locked --lib -- --ignored
 cargo build --manifest-path accelerators/metal/Cargo.toml --release --locked
-target/release/zz-metal tmp/pmed40.txt 8 > tmp/gpu.json 2> tmp/metal.log
+target/release/kortral-metal tmp/pmed40.txt 8 > tmp/gpu.json 2> tmp/metal.log
 python3 -B scripts/cache-graph.py tmp/pmed40.txt tmp/gpu.json
 ```

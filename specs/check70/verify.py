@@ -34,7 +34,7 @@ def run():
             proof = Path(d) / f"{checked}.vipr"
             result.write_bytes(
                 subprocess.check_output(
-                    ["target/release/edgesolver", source, "--proof", proof]
+                    ["target/release/kortral", source, "--proof", proof]
                 )
             )
             z = json.loads(result.read_text())["objective"]

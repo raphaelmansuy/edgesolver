@@ -13,7 +13,7 @@ from run import solve  # noqa: E402
 def run(job):
     name, budget, solver, label = job
     path = Path("tmp/review69") / (name + ".mps")
-    binary = {"edge": "target/release/edgesolver", "base": "tmp/70/base"}.get(
+    binary = {"edge": "target/release/kortral", "base": "tmp/70/base"}.get(
         solver, "tmp/70/" + solver
     )
     backend = solver if solver in ["highs", "scip"] else "edge"

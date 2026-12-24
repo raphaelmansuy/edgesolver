@@ -17,14 +17,14 @@ Implemented, formally verified (**437 / 437 tests PASS**, zero Clippy warnings o
    * **Impact:** `cmflsp50-24-8-8.mps @ 2.0 s` dropped **`23.93 s → 1.70 s` (`14.1×` faster)** with tighter dual bound (`54,633,108`), achieving **`0 / 160` overruns across the entire 160-model suite!**
 4. **Wave 16D — Large-Scale RINS (`n <= 200,000`) + True DINS & Fischetti–Lodi Local-Branching LNS + Coordinator Mid-Horizon LNS & Deep-Node Feasibility LNS (`src/search/mip.rs`, Ghosh 2007 / Fischetti & Lodi 2003 / Danna et al. 2005):**
    * Lifts RINS scale cap from `30k → 200k` vars, introduces `dins_local_branching_lns` (triply-consistent soft-fixing + Hamming-distance Local-Branching cut $\sum_{\text{inc}=0} x_j + \sum_{\text{inc}=1} (1 - x_j) \le K$), and adds a time-scheduled B&C coordinator LNS + Deep-Node Soft-RENS Feasibility LNS scheduler for medium/long budgets (zero cost on 2 s solves).
-5. **Lean 4 Theorem 22 (`formal/edgecert/EdgeCert/Presolve.lean::probed_bigm_tighten_sound`):**
+5. **Lean 4 Theorem 22 (`formal/kortralcert/KortralCert/Presolve.lean::probed_bigm_tighten_sound`):**
    * Zero-`sorry` machine-checked soundness proof of Wave 16A probing-guided Big-M coefficient tightening (**22 zero-`sorry` Lean 4 core theorems** total).
 
 ---
 
 ## 2. Expanded 160-Model Frozen SOTA Benchmark (`scripts/frozen_sota_bench.py --expanded --mega`, Binary SHA-256 `f51d3f342e61460b...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 16 (`437/437` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 16 (`437/437` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (`12` held-out)** | `5.0 s` | **`9/12` feas, `2` Opt, `0` overruns (`sgm=3.36 s`, `max=4.93 s`), `0` unsound** | `10/12` feas, `2` Opt, `5` overruns (`sgm=3.83 s`) | Primal `3W/4T/5L` · Dual `2W/3T/5L` (**`1.14×` faster SGM**) |
 | **`tmp86_coll_ind` (`12` coll.+ind.)** | `2.0 s` | **`7/12` feas, `2` Opt, `0` overruns (`max=1.94 s`), `0` unsound** | `7/12` feas, `2` Opt, `1` overrun, `4` `READ_ERR` | Primal `3W/5T/4L` · Dual `2W/3T/3L` |
@@ -42,4 +42,4 @@ Implemented, formally verified (**437 / 437 tests PASS**, zero Clippy warnings o
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **437 / 437 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **22 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **22 zero-`sorry` Lean 4 core theorems**

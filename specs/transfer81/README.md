@@ -35,13 +35,13 @@ cargo build --release --locked
 "$py" "$d/proof81.py"
 ```
 
-[Replay](verify81.py) regenerates joint permutations. It checks the order of calls, input hashes, model signatures, reported optima, bounds against known values and the three archives of sparse assignments. SCIP checks original feasibility. HiGHS independently parses the source for NumPy evaluation of bounds, rows, integrality and objective. Numerical comparisons use relative and absolute tolerances of 1e−6. The score fields give wins, ties, losses, Edge only, peer only and neither. The clipped metric is the mean of min(1, |value − reference| / max(1, |reference|)), with missing values charged one.
+[Replay](verify81.py) regenerates joint permutations. It checks the order of calls, input hashes, model signatures, reported optima, bounds against known values and the three archives of sparse assignments. SCIP checks original feasibility. HiGHS independently parses the source for NumPy evaluation of bounds, rows, integrality and objective. Numerical comparisons use relative and absolute tolerances of 1e−6. The score fields give wins, ties, losses, Kortral only, peer only and neither. The clipped metric is the mean of min(1, |value − reference| / max(1, |reference|)), with missing values charged one.
 
 [Proof replay](proof81.py) compiles a standalone [probe](probe.rs) with the production propagation and clique generation code. It recalculates the fixed-iteration row prices on two reduced LPs, checks their lower bounds with exact binary64 rationals and solves the same LPs with HiGHS. The clique checker reads original MPS data via HiGHS, independently proves every required pair by substitution and sums exact disjoint savings. These checks do not prove all presolve transformations or search-tree bounds.
 
 ## Rerun with fresh timings
 
-Use a scratch checkout. The commands replace the recorded evidence. The [first comparison](run81.py) uses two workers per batch. The Edge candidate batch originally overlapped release test compilation. Run the [rotating comparison](paired81.py) after compilation. It uses two workers and gives each build the same budgets, starting orders rotating by model. [Retests](repeat81.py) run serially in AB then BA order for every seed-zero two-second loss to the parent from either comparison. The number of retests can change. See [binary hashes](binaries.txt) for the measured executables. The intermediate checkpoint adds a test to the measured retention code. The final build also carries a previous bound through dense box tightening.
+Use a scratch checkout. The commands replace the recorded evidence. The [first comparison](run81.py) uses two workers per batch. The Kortral candidate batch originally overlapped release test compilation. Run the [rotating comparison](paired81.py) after compilation. It uses two workers and gives each build the same budgets, starting orders rotating by model. [Retests](repeat81.py) run serially in AB then BA order for every seed-zero two-second loss to the parent from either comparison. The number of retests can change. See [binary hashes](binaries.txt) for the measured executables. The intermediate checkpoint adds a test to the measured retention code. The final build also carries a previous bound through dense box tightening.
 
 ```sh
 for rev in b88cd1f ff79e51
@@ -50,9 +50,9 @@ do
   git archive "$rev" Cargo.toml Cargo.lock src | tar -x -C "tmp/81/$rev"
   cargo build --release --locked --manifest-path "tmp/81/$rev/Cargo.toml" --target-dir "tmp/81/$rev/target"
 done
-parent=tmp/81/b88cd1f/target/release/edgesolver
-retain=tmp/81/ff79e51/target/release/edgesolver
-edge=target/release/edgesolver
+parent=tmp/81/b88cd1f/target/release/kortral
+retain=tmp/81/ff79e51/target/release/kortral
+edge=target/release/kortral
 "$py" "$d/run81.py" "$parent" base highs scip >"$d/peers.csv"
 "$py" "$d/run81.py" "$edge" edge >"$d/edge.csv"
 "$py" "$d/verify81.py" --pack

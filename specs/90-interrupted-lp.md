@@ -6,7 +6,7 @@
 
 ## Final score
 
-The [final comparison](transfer90/paired/runs.csv) has 57 matched trials across 19 models. Both missing counts as a tie. All 122 reported plans in the combined table passed independent checks. Edge returned 48 plans versus 45 from its parent, with 57 finite dual bounds from each. The three additional plans all came from rentacar.
+The [final comparison](transfer90/paired/runs.csv) has 57 matched trials across 19 models. Both missing counts as a tie. All 122 reported plans in the combined table passed independent checks. Kortral returned 48 plans versus 45 from its parent, with 57 finite dual bounds from each. The three additional plans all came from rentacar.
 
 | Comparison with parent | Primal wins / ties / losses | Dual wins / ties / losses |
 | --- | ---: | ---: |
@@ -15,7 +15,7 @@ The [final comparison](transfer90/paired/runs.csv) has 57 matched trials across 
 | All seed pairs | 10 / 44 / 3 | 13 / 40 / 4 |
 | Model medians | 4 / 15 / 0 | 5 / 13 / 1 |
 
-[Raw regressions](transfer90/paired/regressions.txt) remain on neos-4760493-puerua for the primal at seed zero, and on Test3 and blend2 for the primal at seed one and the dual at seeds one and two. The only weaker model median was Test3's lower bound, down from 2,672,669.024 to 2,672,535.059. The medians on dg012142 improved from 24,255,918 to 22,216,175 primal and 368,184 to 511,604 dual. On loopha13 the bound rose from 3.559 to 5.557. Neither Edge build found a plan there.
+[Raw regressions](transfer90/paired/regressions.txt) remain on neos-4760493-puerua for the primal at seed zero, and on Test3 and blend2 for the primal at seed one and the dual at seeds one and two. The only weaker model median was Test3's lower bound, down from 2,672,669.024 to 2,672,535.059. The medians on dg012142 improved from 24,255,918 to 22,216,175 primal and 368,184 to 511,604 dual. On loopha13 the bound rose from 3.559 to 5.557. Neither Kortral build found a plan there.
 
 On the fresh models the dual error fell from 0.6211 to 0.5877. Removing shiftreg2-7 leaves exactly the same 0.6569 error for both builds. Primal error stayed at 0.7663. On controls the primal error improvement disappears after removing rentacar. The evidence supports the specific recoveries. It does not show broad improvement in first feasible solutions.
 
@@ -23,14 +23,14 @@ On the fresh models the dual error fell from 0.6211 to 0.5877. Removing shiftreg
 
 | Solver | Plans / 8 | Finite bounds / 8 | Optimal / 8 | Mean primal error | Mean dual error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Edge parent | 6 | 8 | 1 | 0.7663 | 0.6211 |
-| Edge | 6 | 8 | 1 | 0.7663 | 0.5877 |
+| Kortral parent | 6 | 8 | 1 | 0.7663 | 0.6211 |
+| Kortral | 6 | 8 | 1 | 0.7663 | 0.5877 |
 | HiGHS | 4 | 5 | 1 | 0.7510 | 0.7128 |
 | SCIP | 4 | 5 | 1 | 0.8750 | 0.8250 |
 
 Coverage strongly affects these errors. Among common fresh plans HiGHS won twice and tied twice. On controls, HiGHS produced a stronger bound in nine of ten common comparisons and SCIP in seven of ten. The next priority is to strengthen the root relaxation while preserving work for a first plan. First isolate Test3 and blend2 under fixed cut and pivot counts. Then measure time to first plan and bound progress on a new family-held-out panel before changing defaults again.
 
-[Timing sensitivity](transfer90/paired/sensitivity.txt) matters. Nine Edge processes exceeded 2.2 seconds versus ten parent processes. Including driver time makes this 22 versus 21. Scoring all late entries as missing changes the totals to 9 / 46 / 2 primal and 13 / 40 / 4 dual. This is a diagnostic since the driver also spends time on verification. The recorded runs do not establish a hard two-second service guarantee.
+[Timing sensitivity](transfer90/paired/sensitivity.txt) matters. Nine Kortral processes exceeded 2.2 seconds versus ten parent processes. Including driver time makes this 22 versus 21. Scoring all late entries as missing changes the totals to 9 / 46 / 2 primal and 13 / 40 / 4 dual. This is a diagnostic since the driver also spends time on verification. The recorded runs do not establish a hard two-second service guarantee.
 
 ## What survives a failed LP
 
@@ -73,9 +73,9 @@ A separate dual construction handles a single positive continuous objective term
 
 Eight new MIPLIB models were selected by hash from four matrix size bands after excluding previous panel names. Four have a family name or prefix overlap. Eleven development models guard previous failures. No model name or reference objective enters solver dispatch. The new panel was held out for the first comparison. Later passes are follow-up tests on those same models.
 
-The [first pass](transfer90/trial/results.txt) used rotating solver order. The [second pass](transfer90/middle/results.txt) and [allocation experiment](transfer90/results.txt) reran every candidate row and reused the other observations. Each of those two passes also repeated the targets and losses in reverse order. The [final paired runs](transfer90/paired/paired.csv) remeasured both Edge builds on all 19 models and all three seeds, alternating order by model and seed. The 42 external observations were reused throughout. There are 156 + 57 + 44 + 57 + 56 + 114 = 484 solver calls across these schedules. Proof discovery, development probes and unit tests are separate.
+The [first pass](transfer90/trial/results.txt) used rotating solver order. The [second pass](transfer90/middle/results.txt) and [allocation experiment](transfer90/results.txt) reran every candidate row and reused the other observations. Each of those two passes also repeated the targets and losses in reverse order. The [final paired runs](transfer90/paired/paired.csv) remeasured both Kortral builds on all 19 models and all three seeds, alternating order by model and seed. The 42 external observations were reused throughout. There are 156 + 57 + 44 + 57 + 56 + 114 = 484 solver calls across these schedules. Proof discovery, development probes and unit tests are separate.
 
-The nominal limit was two seconds per call on macOS arm64, with the default Rust release CLI and a four-thread cap on HiGHS 1.16.1 and SCIP 10.0.2. Edge seconds include process launch and parsing. Library seconds measure the optimize call. Driver wall time includes reading, checking and storing decisions. These are wall-limited comparisons with different overheads. The three seeds share a matrix and cannot be treated as independent model samples. Higher dual and lower primal are better. A missing value counts as a loss against any available value. Raw pair comparisons use relative tolerance 1e-6 and absolute tolerance 1e-6. The mean clipped error is absolute distance to the reference divided by the larger of one and absolute reference, capped at one with one for a missing result.
+The nominal limit was two seconds per call on macOS arm64, with the default Rust release CLI and a four-thread cap on HiGHS 1.16.1 and SCIP 10.0.2. Kortral seconds include process launch and parsing. Library seconds measure the optimize call. Driver wall time includes reading, checking and storing decisions. These are wall-limited comparisons with different overheads. The three seeds share a matrix and cannot be treated as independent model samples. Higher dual and lower primal are better. A missing value counts as a loss against any available value. Raw pair comparisons use relative tolerance 1e-6 and absolute tolerance 1e-6. The mean clipped error is absolute distance to the reference divided by the larger of one and absolute reference, capped at one with one for a missing result.
 
 ## Lessons from the discarded variants
 
@@ -85,23 +85,23 @@ The nominal limit was two seconds per call on macOS arm64, with the default Rust
 
 ## Independent evidence
 
-The independent proofs cover **51 of 57** Edge bounds. Test3 and blend2 are the six exceptions. Both have independent LP witnesses weaker than Edge's MILP claims, so the peer results and reference comparisons on those models remain consistency checks. No bound from an external solver was supplied to Edge.
+The independent proofs cover **51 of 57** Kortral bounds. Test3 and blend2 are the six exceptions. Both have independent LP witnesses weaker than Kortral's MILP claims, so the peer results and reference comparisons on those models remain consistency checks. No bound from an external solver was supplied to Kortral.
 
 - The point checker recomputes objective, row activity, column bounds and integrality from the HiGHS import and checks the decisions again in SCIP on the original model. The reported lower bounds must also be consistent with the catalog and all feasible plans. This screens for contradictions.
-- [Rational prices](transfer90/paired/proof.txt) cover the three primary targets. For rentacar, another optimizer generated an 18-leaf binary split tree. Independent exact arithmetic prices every leaf using the original binary64 input. Even the weakest leaf gives 30,231,092.03738. This certifies the reported lower bounds without proving optimality. It is an offline result and was never fed to Edge. The [MIPLIB reference](https://miplib.zib.de/instance_details_rentacar.html) is 30,356,760.98379315. Edge and SCIP plans near 30,356,760.98415 agree at the stated tolerance.
+- [Rational prices](transfer90/paired/proof.txt) cover the three primary targets. For rentacar, another optimizer generated an 18-leaf binary split tree. Independent exact arithmetic prices every leaf using the original binary64 input. Even the weakest leaf gives 30,231,092.03738. This certifies the reported lower bounds without proving optimality. It is an offline result and was never fed to Kortral. The [MIPLIB reference](https://miplib.zib.de/instance_details_rentacar.html) is 30,356,760.98379315. Kortral and SCIP plans near 30,356,760.98415 agree at the stated tolerance.
 - [Additional checks](transfer90/paired/additional.txt) use free-column prices, a rounded integer objective with a verified fixed contribution and edge-disjoint parity contradictions. For tanglegram4 each paid binary can resolve one relation between two other bits. A cycle whose required XORs sum to one modulo two needs a payment. The checker found 8,377 disjoint sets of such payments. Converting this independent check into a general solver separator and comparing its work cost is a promising next experiment.
 - The [gt2 certificate](transfer90/capacity.txt) independently proves 21,166 from 21 possible count pairs for the largest truck class and an optimistic allowance of 1,242 for free capacity. It uses integer enumeration and exact arithmetic.
 - The release suite ran with one test thread. All 391 enabled tests passed. Three existing benchmark campaigns were ignored. Clippy with warnings denied, Rust formatting, Python lint and patch checks passed. The optional GPU path compiled, and the shared point-selection and bound-retention logic was tested on CPU. No device throughput conclusion follows.
 
 ## Final rentacar comparison
 
-All three Edge incumbents matched the SCIP solution within tolerance. The parent returned no plan on any seed in the alternating-order comparison. The new solver still has an online proof gap. On seed zero the Edge process used 2.244 seconds. The other two used 2.017 and 1.999 seconds.
+All three Kortral incumbents matched the SCIP solution within tolerance. The parent returned no plan on any seed in the alternating-order comparison. The new solver still has an online proof gap. On seed zero the Kortral process used 2.244 seconds. The other two used 2.017 and 1.999 seconds.
 
 | Solver | Plans | Median objective | Median lower bound | Median relative gap |
 | --- | ---: | ---: | ---: | ---: |
-| Edge parent | 0/3 | — | −7,163,364,283 | — |
-| Edge paired | 3/3 | 30,356,760.984 | 29,476,622 | 2.90% |
+| Kortral parent | 0/3 | — | −7,163,364,283 | — |
+| Kortral paired | 3/3 | 30,356,760.984 | 29,476,622 | 2.90% |
 | HiGHS | 3/3 | 30,356,760.984 | 29,673,896 | 2.25% |
 | SCIP | 3/3 | 30,356,760.984 | 30,356,760.984 | 0% |
 
-The Edge lower bounds were 29,181,689, 29,476,622 and 29,724,437. HiGHS had the stronger bound twice. The gap to the separate offline proof is 0.414% of the incumbent. Reporting that number as a two-second solver result would mix two different budgets.
+The Kortral lower bounds were 29,181,689, 29,476,622 and 29,724,437. HiGHS had the stronger bound twice. The gap to the separate offline proof is 0.414% of the incumbent. Reporting that number as a two-second solver result would mix two different budgets.

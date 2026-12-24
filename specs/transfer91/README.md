@@ -11,7 +11,7 @@ bash "$d/fetch.sh"
 bash "$d/verify.sh"
 ```
 
-Set PYTHON to the Python executable if the environment is elsewhere. Replay imports the input models and checks their hashes. The scripts do not require an Edge binary or a new solver search. They verify the initial 112 calls, the merged final 112 calls and a separate nine-call target run. The final comparison reuses 42 parent and 28 peer calls from the initial comparison. There were 163 distinct scheduled calls. HiGHS stops with a relative gap above 1e-6 are recorded separately from the optimal count. The six entries in each pairwise score are wins, ties, losses, Edge only, peer only and both missing.
+Set PYTHON to the Python executable if the environment is elsewhere. Replay imports the input models and checks their hashes. The scripts do not require an Kortral binary or a new solver search. They verify the initial 112 calls, the merged final 112 calls and a separate nine-call target run. The final comparison reuses 42 parent and 28 peer calls from the initial comparison. There were 163 distinct scheduled calls. HiGHS stops with a relative gap above 1e-6 are recorded separately from the optimal count. The six entries in each pairwise score are wins, ties, losses, Kortral only, peer only and both missing.
 
 [historical.py](historical.py) derives the seven targets from the paired experiment 90 table, including seed, metric and model checksum. It uses the prior relative and absolute 1e-6 comparison rule. The comparison to the remeasured experiment 90 binary is separate. Label `base` in experiment 90 refers to a different, older binary.
 
@@ -37,7 +37,7 @@ export PYTHONPATH=tmp/roadmap/peer
 "$py" "$d/bench91.py" --run > "$d/runs.csv" 2> "$d/trial/run.log"
 "$py" "$d/bench91.py" --pack > "$d/trial/results.txt"
 cp "$d"/{runs.csv,points.json.gz} "$d/trial/"
-cp target/release/edgesolver tmp/91/edge
+cp target/release/kortral tmp/91/edge
 "$py" "$d/repeat.py" --run > "$d/candidate.csv" 2> "$d/run.log"
 "$py" "$d/repeat.py" > "$d/runs.csv"
 "$py" "$d/repeat.py" --reverse --run > "$d/reverse.csv" 2>> "$d/run.log"

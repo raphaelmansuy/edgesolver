@@ -4,7 +4,7 @@ Run from the repository root on the release toolchain with Python assertions ena
 
 ## Replay without solver search
 
-The first comparison is in trial/. The middle/ and top-level comparisons each replace all 57 candidate rows and keep the exact parent, HiGHS and SCIP rows. The top level records the rejected scheduling experiment. The final comparison in paired/ replaces **both** Edge builds, swapping order across models and seeds. The 42 external rows are identical across all tables. The raw order is in paired/paired.csv. The merged paired/runs.csv restores the original row order for scoring. Reversals are extra observations. The archived decisions and proof prices are sufficient for replay after fetching the original MPS files.
+The first comparison is in trial/. The middle/ and top-level comparisons each replace all 57 candidate rows and keep the exact parent, HiGHS and SCIP rows. The top level records the rejected scheduling experiment. The final comparison in paired/ replaces **both** Kortral builds, swapping order across models and seeds. The 42 external rows are identical across all tables. The raw order is in paired/paired.csv. The merged paired/runs.csv restores the original row order for scoring. Reversals are extra observations. The archived decisions and proof prices are sufficient for replay after fetching the original MPS files.
 
 ```sh
 set -eo pipefail
@@ -23,7 +23,7 @@ For the split proof, a separate LP proposes a binary column near one half. Both 
 
 The parent includes earlier uncommitted milestones. Build in separate copies with `cargo build --release --locked`. The following reverse patches apply to the final workspace. Source hashes for earlier builds refer to their measurement time. The independent evidence scripts evolved after those locks.
 
-| Build | Reverse patch in specs/transfer90 | Copy target/release/edgesolver to | Measurements |
+| Build | Reverse patch in specs/transfer90 | Copy target/release/kortral to | Measurements |
 | --- | --- | --- | --- |
 | Parent | change.patch | tmp/90/base | All |
 | First trial | revision.patch | tmp/90/edge | trial/ |
@@ -65,4 +65,4 @@ cp "$d"/{runs.csv,results.txt,regressions.txt,points.json.gz} "$d/middle/"
 
 Keep the original trial data when analysing the recorded results. Repeating timed runs changes the data and can change the set of reverse cases. For witness discovery use `certify.py --build` and `additional.py --build` in a scratch copy. The timed discovery process may produce different prices. Verification is deterministic.
 
-Each six-way comparison counts wins, ties, losses, Edge only, peer only and both missing. The two signs after each seed in recheck.txt compare primal and dual. Positive favors the final candidate. The next four entries show parent and final primal, then parent and final dual. Rechecks include all three targets plus every pair with a loss in the first comparison or the build being rechecked at relative tolerance 1e-6. They are selected diagnostics and do not contribute to the primary score.
+Each six-way comparison counts wins, ties, losses, Kortral only, peer only and both missing. The two signs after each seed in recheck.txt compare primal and dual. Positive favors the final candidate. The next four entries show parent and final primal, then parent and final dual. Rechecks include all three targets plus every pair with a loss in the first comparison or the build being rechecked at relative tolerance 1e-6. They are selected diagnostics and do not contribute to the primary score.

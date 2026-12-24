@@ -1,11 +1,11 @@
 //! True Conflict-Driven Clause Learning (CDCL) + Lazy Clause Generation (LCG) CP Solver!
 //!
-//! Brings Google OR-Tools CP-SAT-style exact combinatorial reasoning into ZZ Solver with
+//! Brings Google OR-Tools CP-SAT-style exact combinatorial reasoning into Kortral with
 //! zero external dependencies and `#![forbid(unsafe_code)]`:
 //!   - 2-Watched-Literal Unit Propagation with MiniSat blocker literals
 //!   - 1-UIP Conflict Analysis, LBD clause quality scoring, non-chronological backjumping
 //!   - VSIDS binary max-heap variable selection + Phase Saving + Luby geometric restarts
-//!   - Integer Order Encoding (`[x == v]` + `[x <= v]`) directly from ZZ's compiled DAG
+//!   - Integer Order Encoding (`[x == v]` + `[x <= v]`) directly from Kortral's compiled DAG
 //!   - Exact encodings & lazy bound-explanation propagators for:
 //!       * `distinct(...)` (`Op::AllDifferent`), `!=`, `|x - y| != c` (Graph Coloring, Latin Squares, N-Queens!)
 //!       * Relational & offset constraints (`x + c <= y`, `x == y`, `x < y`, `x != y`)

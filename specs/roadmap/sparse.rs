@@ -1,5 +1,5 @@
 //! CPU counterpart to gpu.py, solving the same cyclic three-diagonal LP.
-use edgesolver::{ipm::solve_ipm, lp::LinearProgram};
+use kortral::{ipm::solve_ipm, lp::LinearProgram};
 use std::time::Instant;
 fn main() {
     for n in [512, 4096] {

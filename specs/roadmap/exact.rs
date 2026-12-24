@@ -1,5 +1,5 @@
 //! Small in-process timing adapter, identical for both libraries.
-use edgesolver::vrp_cg::cvrp_bpc_exact_bound;
+use kortral::vrp_cg::cvrp_bpc_exact_bound;
 use std::{
     io::Read,
     time::{Duration, Instant},

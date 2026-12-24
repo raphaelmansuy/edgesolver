@@ -1,4 +1,4 @@
-//! Zero-cliff general metaheuristic over ZZ's O(1) bitset/abelian incremental State.
+//! Zero-cliff general metaheuristic over Kortral's O(1) bitset/abelian incremental State.
 //!
 //! Replaces dead-end strict hill climbing with:
 //! - Structural support for arbitrary combinations of scalars, cardinalities, full permutations,
@@ -1069,7 +1069,7 @@ impl GenGroup {
     }
 }
 
-/// LocalSolver-inspired Autonomous Composite Metaheuristic over ZZ's incremental State:
+/// LocalSolver-inspired Autonomous Composite Metaheuristic over Kortral's incremental State:
 /// - Auto-discovered route<->binary couplings + binary pair swaps
 /// - Incremental DAG Ruin-and-Recreate on partitioned lists
 /// - Embedded Reverse-Mode AD continuous polishing on mixed discrete+real models

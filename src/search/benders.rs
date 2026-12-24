@@ -98,8 +98,7 @@ pub fn detect_block_angular(lp: &LinearProgram) -> Option<BendersDecomp> {
 
         while !q_var.is_empty() || !q_row.is_empty() {
             while let Some(v) = q_var.pop_front() {
-                for k in lp.col_ptr[v]..lp.col_ptr[v + 1] {
-                    let r = lp.row_idx[k];
+                for &r in &lp.row_idx[lp.col_ptr[v]..lp.col_ptr[v + 1]] {
                     if is_sub_row[r] && row_comp[r] == usize::MAX {
                         row_comp[r] = cid;
                         b_rows.push(r);

@@ -14,7 +14,7 @@ def probe(name, module, body):
     module = module.replace("super::super::eval_primal", "super::eval_primal")
     program = (
         """#![allow(dead_code)]
-use edgesolver::{lp::LinearProgram,mip::eval_primal};
+use kortral::{lp::LinearProgram,mip::eval_primal};
 use std::time::Instant;
 """
         + rng[rng.index("struct Rng") :]
@@ -26,7 +26,7 @@ use std::time::Instant;
         + "\n"
         + body
         + """}
-fn main(){let p=edgesolver::mps::parse(&std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap()).unwrap();test::probe(&p.lp)}"""
+fn main(){let p=kortral::mps::parse(&std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap()).unwrap();test::probe(&p.lp)}"""
     )
     with TemporaryDirectory() as temp:
         src = Path(temp) / "probe.rs"
@@ -39,7 +39,7 @@ fn main(){let p=edgesolver::mps::parse(&std::fs::read_to_string(std::env::args()
                 "-O",
                 src,
                 "--extern",
-                "edgesolver=target/release/libedgesolver.rlib",
+                "kortral=target/release/libkortral.rlib",
                 "-L",
                 "dependency=target/release/deps",
                 "-o",

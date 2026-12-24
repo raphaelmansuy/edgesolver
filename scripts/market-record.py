@@ -19,7 +19,7 @@ URL = (
 )
 
 # Replace only the upstream CLI driver. Read the exact same file bytes as
-# ZZ, time model building and Solve separately, export selected items.
+# Kortral, time model building and Solve separately, export selected items.
 DRIVER = r"""
 int main() {
     cin.tie(nullptr)->sync_with_stdio(false);

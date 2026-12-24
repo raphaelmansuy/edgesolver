@@ -68,7 +68,7 @@ def run(n):
     for rep in range(6):
         bins = [
             ("before", "tmp/roadmap/metal-before"),
-            ("after", "target/release/edgesolver-metal"),
+            ("after", "target/release/kortral-metal"),
         ]
         for label, binary in bins[:: (-1) ** rep]:
             t = time.perf_counter()

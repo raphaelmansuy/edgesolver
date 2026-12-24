@@ -59,7 +59,7 @@ Nominal two seconds, seed zero, original order. All figures below come from the 
 | 64 models | Feasible | Optimal | Finite dual | Mean primal error | Mean dual error |
 |---|---:|---:|---:|---:|---:|
 | Parent | 47 | 14 | 63 | 0.4539 | 0.3287 |
-| EdgeSolver | 53 | 15 | 64 | 0.3885 | 0.3347 |
+| Kortral | 53 | 15 | 64 | 0.3885 | 0.3347 |
 | HiGHS | 35 | 1 | 52 | 0.7122 | 0.5068 |
 | SCIP | 32 | 2 | 45 | 0.7723 | 0.6162 |
 
@@ -80,7 +80,7 @@ The reported exp-1-500-5-5 point has a maximum violation near 1e−7. Across its
 
 ### Generalization and regressions
 
-| Cohort | Parent feasible | EdgeSolver | HiGHS | SCIP |
+| Cohort | Parent feasible | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|---:|
 | Prior eight development families | 2 | 5 | 3 | 4 |
 | All eight newly selected families | 3 | 4 | 5 | 6 |

@@ -15,7 +15,7 @@ def program():
     rng = Path("src/lib.rs").read_text()
     ipm = Path("src/search/ipm.rs").read_text()
     output = """#![allow(dead_code)]
-use edgesolver::{lp::LinearProgram,mip::eval_primal};
+use kortral::{lp::LinearProgram,mip::eval_primal};
 use std::time::Instant;
 """
     output += rng[rng.index("struct Rng") :]
@@ -102,7 +102,7 @@ use std::time::Instant;
         + """
 fn main(){
     for (i,name) in std::env::args().skip(1).enumerate(){
-        let model=edgesolver::mps::parse(&std::fs::read_to_string(name).unwrap()).unwrap();
+        let model=kortral::mps::parse(&std::fs::read_to_string(name).unwrap()).unwrap();
         let s=Instant::now();
         let end=s+std::time::Duration::from_secs(20);
         let build=if i==0 {elastic::build}else{chains::build};
@@ -127,7 +127,7 @@ def main():
                 "-O",
                 src,
                 "--extern",
-                "edgesolver=target/release/libedgesolver.rlib",
+                "kortral=target/release/libkortral.rlib",
                 "-L",
                 "dependency=target/release/deps",
                 "-o",

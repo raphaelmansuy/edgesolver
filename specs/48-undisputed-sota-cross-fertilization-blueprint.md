@@ -1,4 +1,4 @@
-# ZZ Solver — Undisputed #1 December 2026 SOTA Cross-Fertilization & DRY/SOLID Architecture Blueprint
+# Kortral — Undisputed #1 December 2026 SOTA Cross-Fertilization & DRY/SOLID Architecture Blueprint
 
 This blueprint synthesizes first-principles mathematical closures for **every remaining gap** against every December 2026 SOTA leader (**Gurobi 13, COPT 9.0, HiGHS 1.16, NVIDIA cuOpt 26.06, VRPSolver, PyVRP 0.14, Hexaly 16.0, OptalCP, OR-Tools CP-SAT 9.15, Huub, KNITRO 16, IPOPT/MA86, BARON 24, SCIP 9**) — emphasizing **cross-paradigm cross-fertilization** that single-paradigm commercial silos cannot easily replicate, organized under strict **DRY & SOLID** zero-duplication abstractions while preserving `#![forbid(unsafe_code)]` and zero external dependencies in root `Cargo.toml`.
 
@@ -83,4 +83,4 @@ To guarantee adding power **reduces** code duplication and maintenance complexit
 2. **Wave 2 (Core Unification — DRY/SOLID Foundation):** Extract `core::{matrix, clauses, tree, cuts, propagator}` so MILP + MINLP run on ONE deterministic `WorkEpochTree`, and `LinearLpTheory` + `SchedulingProofTheory` plug into ONE `CdclSolver`.
 3. **Wave 3 (Commercial Core Dominance):** Presolve 5.0 + PAMI minor-iteration LU + Full Saucy/Orbitopes (MILP `190–225/240`), Dynamic Bucket-Graph + `DNG` + Sparse `100+` `lm-R1C` + concurrent HGS-BPC triad (VRPSolver parity at 150–300 stops).
 4. **Wave 4 (Silicon & GPU Unfair Advantage):** Batched GPU `SpMM` for 64-probe strong branching & 256-LP OBBT, `TemplateBlock` 2nd-order HVP + 8×8 safe-SIMD supernodal $LDL^T$ + IPM→SQP crossover, and live Linux H100/B200 CUDA certification vs. cuOpt 26.06.
-5. **Wave 5 (Zero-Friction Production Polish):** Pre-built PyPI wheels (`zz-solver`), native Julia `MathOptInterface.jl`, stateful `SolverSession` warm-start persistence, lexicographic multi-objective API, and universal proof certification.
+5. **Wave 5 (Zero-Friction Production Polish):** Pre-built PyPI wheels (`kortral`), native Julia `MathOptInterface.jl`, stateful `SolverSession` warm-start persistence, lexicographic multi-objective API, and universal proof certification.

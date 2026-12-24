@@ -10,6 +10,7 @@
 //! # Ok::<(), String>(())
 //! ```
 #![forbid(unsafe_code)]
+pub mod agent;
 pub mod cert;
 pub mod cluster;
 pub mod fzn_fmt;
@@ -17,6 +18,10 @@ pub mod hxm;
 pub mod ir;
 pub mod lp_fmt;
 pub mod lsp;
+pub mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp_http;
+pub mod mcp_tasks;
 pub mod median;
 mod model;
 pub mod mps;

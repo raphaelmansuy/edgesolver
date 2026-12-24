@@ -6,7 +6,7 @@ December 20, 2026 · [Reproduction and raw data](general/README.md) · [Earlier 
 
 ## What was measured
 
-The baseline is the [published merge](https://github.com/raphaelmansuy/edgesolver/commit/f8220dec83f9a90fabcb5f85a8644f9364aef5f8). We reran 31 MPS instances on an M4 Max at a nominal two seconds with seeds 0 and 1, HiGHS 1.16.1 and SCIP 10.0.2. The general comparison excludes three models with specialized solvers, `markshare_4_0`, `p200x1188c` and `tr12-30`. All 31 remain in the raw data. The development set guided tuning, so the comparisons cannot establish a general ranking.
+The baseline is the [published merge](https://github.com/raphaelmansuy/kortral/commit/f8220dec83f9a90fabcb5f85a8644f9364aef5f8). We reran 31 MPS instances on an M4 Max at a nominal two seconds with seeds 0 and 1, HiGHS 1.16.1 and SCIP 10.0.2. The general comparison excludes three models with specialized solvers, `markshare_4_0`, `p200x1188c` and `tr12-30`. All 31 remain in the raw data. The development set guided tuning, so the comparisons cannot establish a general ranking.
 
 | Seed | Accepted out of 28, baseline / revised / HiGHS / SCIP | Shared cases | Baseline gap | Revised gap | HiGHS gap | SCIP gap |
 |---|---|---:|---:|---:|---:|---:|
@@ -47,7 +47,7 @@ The previous [Metal batching](55-measured-roadmap.md) change lost again in three
 
 ## Independent checks and regressions
 
-Every accepted MPS assignment was reordered by column name and replayed against the original matrix, costs, bounds and integrality in NumPy. Across both full runs the maximum accepted EdgeSolver error was 10⁻⁷. Every reported lower bound was checked for a contradiction against available feasible objectives and 29 published reference values. These comparisons cannot certify all dual bounds or all declarations of infeasibility.
+Every accepted MPS assignment was reordered by column name and replayed against the original matrix, costs, bounds and integrality in NumPy. Across both full runs the maximum accepted Kortral error was 10⁻⁷. Every reported lower bound was checked for a contradiction against available feasible objectives and 29 published reference values. These comparisons cannot certify all dual bounds or all declarations of infeasibility.
 
 For [120 generated models](general/dense-oracle.csv) with six to nine integer variables plus a continuous variable, the [independent oracle](general/oracle.py) enumerated every integer choice and solved the remaining interval using rational arithmetic. The revised engine returned 120 optimal statuses with primal and dual values agreeing within 10⁻⁶. SCIP also passed all 120. The baseline missed the strict absolute objective test twice on cases 28 and 67. HiGHS missed it on three boundary cases with discrepancies of approximately 10⁻⁶ and primal residuals below 10⁻⁶. Those three results are sensitive to the chosen threshold. The [VIPR proof](general/proof.json) independently established the exact objective of 1,201,500 on `flugpl` in 2,537 derivations.
 

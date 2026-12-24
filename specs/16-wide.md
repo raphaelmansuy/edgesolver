@@ -6,7 +6,7 @@
 
 ## What changed on real schedules
 
-On the 80 classical shops with more than 32 operations per machine, the revised Rust solver produced **41 shorter schedules, 37 ties and two longer schedules**. Mean excess over the December reference fell by 61.2% relative. The new compiler took 0.351 seconds to prepare those 80 models in aggregate, down from 2.731 seconds. These figures compare two local ZZ builds on the same unchanged Hexaly job-shop program.
+On the 80 classical shops with more than 32 operations per machine, the revised Rust solver produced **41 shorter schedules, 37 ties and two longer schedules**. Mean excess over the December reference fell by 61.2% relative. The new compiler took 0.351 seconds to prepare those 80 models in aggregate, down from 2.731 seconds. These figures compare two local Kortral builds on the same unchanged Hexaly job-shop program.
 
 | Group | Cases | Excess before → after | Optimal proofs | Reference hits | Median preparation, ms | Shorter / equal / longer |
 |---|---:|---:|---:|---:|---:|---:|
@@ -134,7 +134,7 @@ cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --offline --locked --release --example market --bin zz-solver --example certify
+cargo build --offline --locked --release --example market --bin kortral --example certify
 run=$(mktemp -d tmp/wide.XXXXXX)
 old="$run/base"
 mkdir -p "$old/examples"

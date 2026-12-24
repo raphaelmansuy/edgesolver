@@ -81,7 +81,7 @@ if __name__ == "__main__":
         path.write_text(text)
         for label, binary in [
             ("base", "tmp/68/base"),
-            ("edge", "target/release/edgesolver"),
+            ("edge", "target/release/kortral"),
         ]:
             r = json.loads(subprocess.check_output([binary, path, "hxTimeLimit=1"]))
             z = r["objective"]

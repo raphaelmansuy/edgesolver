@@ -1,8 +1,8 @@
 # 77 · A network optimum and a stronger timetable bound
 
-[Prior assessment](76-calendar-reductions.md) · [Verification and reproduction](assignment77/README.md) · [EdgeSolver](assignment77/edge.csv) · [Parent](assignment77/base.csv) · [HiGHS](assignment77/highs.csv) · [SCIP](assignment77/scip.csv)
+[Prior assessment](76-calendar-reductions.md) · [Verification and reproduction](assignment77/README.md) · [Kortral](assignment77/edge.csv) · [Parent](assignment77/base.csv) · [HiGHS](assignment77/highs.csv) · [SCIP](assignment77/scip.csv)
 
-**Decision.** Keep both methods. EdgeSolver proved **754** on beasleyC3 and reduced the ten-second seed-zero interval on uct-subprob from **[242, 361] to [274, 320]**. Both endpoints improved over the parent for all three seeds at both budgets. The timetable reference is 314. Our best assignment cost 317, and the lower bound leaves 40 units to prove even if we attain the reference.
+**Decision.** Keep both methods. Kortral proved **754** on beasleyC3 and reduced the ten-second seed-zero interval on uct-subprob from **[242, 361] to [274, 320]**. Both endpoints improved over the parent for all three seeds at both budgets. The timetable reference is 314. Our best assignment cost 317, and the lower bound leaves 40 units to prove even if we attain the reference.
 
 The development panel now has five verified optima at ten seconds. A separate historical panel still shows a primal loss against both peers, several bound losses and one small median bound regression against the parent. Neither panel measures general MILP leadership.
 
@@ -69,18 +69,18 @@ All six probe vectors passed independent matrix checks. Repeating the probe prod
 
 Each entry is the median incumbent / median lower bound across the same three seeds. Objectives are minimized. Higher lower bounds are better. An optimum requires both endpoints to match.
 
-| Target and seconds | Parent | EdgeSolver | HiGHS | SCIP |
+| Target and seconds | Parent | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|---:|
 | beasleyC3, 2 | 836 / 635 | **754 / 754** | 763 / 739 | 935 / 721.08 |
 | beasleyC3, 10 | 836 / 640 | **754 / 754** | 754 / 753 | 935 / 753.24 |
 | uct-subprob, 2 | 362 / 238.84 | **322 / 274** | 364 / 269 | 380 / 268.71 |
 | uct-subprob, 10 | 361 / 242 | **320 / 274** | 346 / 273 | 353 / 270.15 |
 
-HiGHS and SCIP each proved the network optimum on one ten-second seed. EdgeSolver proved it on all six original calls. The timetable seed-zero relative gap fell from 33.0% to 14.4% at ten seconds. Ten shuffled timetable calls returned costs of 317–325 with median 322.5 and bound 274 throughout.
+HiGHS and SCIP each proved the network optimum on one ten-second seed. Kortral proved it on all six original calls. The timetable seed-zero relative gap fell from 33.0% to 14.4% at ten seconds. Ten shuffled timetable calls returned costs of 317–325 with median 322.5 and bound 274 throughout.
 
 The first two-second timetable run took **3.16 seconds**. Its overrun remains in the data. A separate [serial test](assignment77/strict.csv) allowed 1.75 seconds internally and imposed a two-second external cutoff including launch and output. All six calls finished in time. The timetable costs were 321, 322 and 323 with bound 274, each in under 1.79 seconds. External deadline enforcement was tested on these two models only.
 
-| Seed-zero comparison, 12 development instances at ten seconds | Better | Tied | Worse | EdgeSolver only |
+| Seed-zero comparison, 12 development instances at ten seconds | Better | Tied | Worse | Kortral only |
 |---|---:|---:|---:|---:|
 | Primal vs parent | 2 | 10 | 0 | 0 |
 | Bound vs parent | 3 | 9 | 0 | 0 |
@@ -93,7 +93,7 @@ The third bound improvement over the parent occurred on mzzv11. Its algorithm di
 
 **Regression control.** With both binaries fixed, a [second panel](assignment77/control.csv) reused all twelve assessment 69 models at two seconds. Both builds returned twelve incumbents. The candidate had one better primal, eleven ties and one slightly weaker bound on rmatr100-p10. [Four serial pairs](assignment77/repeat.csv) returned 423 every time. The candidate bound won once, tied once and lost twice. Its median was 367.7521 against 367.7698. The small negative median remains unresolved. The new methods did not target that model. Against either peer the candidate lost one primal on nu25-pr12. It also lost four comparable bounds to HiGHS and three to SCIP. Prior use of these instances limits what this control can establish about generalization.
 
-**Evidence quality.** Two workers ran independent cases on a shared Apple M4 Max. Peers were requested to use four threads. EdgeSolver CLI times include input and output. Peer optimization times exclude model loading. The [replay](assignment77/README.md) verified **188 returned assignments from 210 measured calls** using SCIP on the original model and a separate HiGHS-reader/NumPy evaluation. This includes eight serial retests. The six fixed-work probe points are separate. Verification covers the two new lower bounds and the five development-panel optima. Other dual values are compared against feasible objectives for consistency. The Rust release suite passed 340 tests with three ignored. Clippy, Rust formatting and Ruff passed.
+**Evidence quality.** Two workers ran independent cases on a shared Apple M4 Max. Peers were requested to use four threads. Kortral CLI times include input and output. Peer optimization times exclude model loading. The [replay](assignment77/README.md) verified **188 returned assignments from 210 measured calls** using SCIP on the original model and a separate HiGHS-reader/NumPy evaluation. This includes eight serial retests. The six fixed-work probe points are separate. Verification covers the two new lower bounds and the five development-panel optima. Other dual values are compared against feasible objectives for consistency. The Rust release suite passed 340 tests with three ignored. Clippy, Rust formatting and Ruff passed.
 
 ## Next experiments, in order
 

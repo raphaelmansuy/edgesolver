@@ -9,7 +9,7 @@ Use the [assessment MPS caches and environment](../assessment/README.md#data-and
 ```sh
 mkdir -p tmp/general
 cargo build --release --locked
-cp target/release/edgesolver tmp/general/dense
+cp target/release/kortral tmp/general/dense
 export PYTHONPATH=tmp/roadmap/peer
 for seed in 0 1
 do
@@ -23,7 +23,7 @@ cargo clippy --all-targets --locked -- -D warnings
 python3 scripts/vendor.py --check-quality
 ```
 
-The benchmark reuses [the peer runner](../roadmap/campaign.py) and [the independent NumPy checker](../assessment/compare.py). For each instance it rotates the CLI builds and HiGHS, inserting SCIP second. Three independent instance jobs share the machine. Threads are capped at four for HiGHS and SCIP. EdgeSolver uses its default CLI settings. These are wall-clock budgets with process startup and output included in CLI elapsed time. Peer times cover the in-process solve call. Time limits, scheduling and different solver seed semantics limit repeatability.
+The benchmark reuses [the peer runner](../roadmap/campaign.py) and [the independent NumPy checker](../assessment/compare.py). For each instance it rotates the CLI builds and HiGHS, inserting SCIP second. Three independent instance jobs share the machine. Threads are capped at four for HiGHS and SCIP. Kortral uses its default CLI settings. These are wall-clock budgets with process startup and output included in CLI elapsed time. Peer times cover the in-process solve call. Time limits, scheduling and different solver seed semantics limit repeatability.
 
 ## Artifact key
 
@@ -48,7 +48,7 @@ Save the pre-guard library as `tmp/general/libpre.rlib` and retain its matching 
 
 ## Regression reruns
 
-`recheck.csv` reverses the two EdgeSolver labels and runs one instance job at a time on every seed-1 loss. The two `isolate` files include the intermediate binaries for the two losses that persisted. Other tests ran on the same host during these diagnostics. Treat them as sensitivity checks and keep the original paired scores.
+`recheck.csv` reverses the two Kortral labels and runs one instance job at a time on every seed-1 loss. The two `isolate` files include the intermediate binaries for the two losses that persisted. Other tests ran on the same host during these diagnostics. Treat them as sensitivity checks and keep the original paired scores.
 
 ```sh
 python3 specs/general/run.py dense base --jobs 1 --seconds 2 --seed 1 --only eil33-2 gen-ip054 gmu-35-40 gen-ip002 mik-250-20-75-4 qap10

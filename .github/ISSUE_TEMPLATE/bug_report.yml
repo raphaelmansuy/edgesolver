@@ -1,5 +1,5 @@
-name: Bug Report / Soundness Issue
-description: Report a crash, wrong answer, primal infeasibility, or unsound dual bound in Kortral.
+name: Something is wrong
+description: Report a crash, a wrong answer, or a plan that breaks a rule.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -23,14 +23,14 @@ body:
     attributes:
       label: Soundness / Correctness Flags
       options:
-        - label: Unsound dual bound (LB > known feasible UB for minimization)
-        - label: Primal violation > 1e-6 on a solution reported as Feasible/Optimal
-        - label: Crash / panic / hang
+        - label: The bound is wrong (a better plan exists than Kortral says is possible)
+        - label: The plan breaks a rule (violation above 0.000001) but is reported as Feasible or Optimal
+        - label: Crash, or it never stops
   - type: textarea
     id: repro
     attributes:
       label: Minimal Reproduction
-      description: Paste the smallest `.hxm`, `.mps`, `.lp`, `.fzn`, `.nl`, Rust, or Python snippet that triggers the issue, plus exact CLI flags.
+      description: The smallest model or program that shows the problem, and the exact command you ran.
       placeholder: |
         ./target/release/kortral model.mps hxTimeLimit=5
     validations:

@@ -13,10 +13,10 @@ This record verifies the full implementation and live empirical measurements of 
 
 ### Verified Before vs. After on 12 Blind Real MIPLIB 2017 Instances (5 s vs. 4-Thread HiGHS 1.16.0)
 
-| Real MIPLIB 2017 Instance | Pre-Wave A ZZ (Obj / LB) | **Post-Wave A ZZ (Obj / LB, 5 s)** | **4t HiGHS 1.16.0 (5 s)** | Measured Impact |
+| Real MIPLIB 2017 Instance | Pre-Wave A Kortral (Obj / LB) | **Post-Wave A Kortral (Obj / LB, 5 s)** | **4t HiGHS 1.16.0 (5 s)** | Measured Impact |
 |---|---|---|---|---|
-| `eil33-2` (4,516 bins) | `None` / `814.38` | **`989.39`** / `835.52` | `1,004.12` (TL) | **ZZ beats 4t HiGHS by 1.5%!** (`None -> 989.39`) |
-| `gen-ip054` (gen-int) | `6,840.97` / `6,787.96` | **`6,862.58`** / `6,787.82` | `6,864.32` (TL) | **ZZ beats 4t HiGHS!** (34,665 nodes) |
+| `eil33-2` (4,516 bins) | `None` / `814.38` | **`989.39`** / `835.52` | `1,004.12` (TL) | **Kortral beats 4t HiGHS by 1.5%!** (`None -> 989.39`) |
+| `gen-ip054` (gen-int) | `6,840.97` / `6,787.96` | **`6,862.58`** / `6,787.82` | `6,864.32` (TL) | **Kortral beats 4t HiGHS!** (34,665 nodes) |
 | `binkar10_1` (network) | `7,147.55` / `6,685.10` | **`6,779.52`** / `6,683.69` | `6,746.76` (TL) | **`-368` better — within `0.48%` of 4t HiGHS!** |
 | `gmu-35-40` (mixed) | `None` / `-2,406,943` | **`-2,402,117.13`** / `-2,406,943` | `-2,405,414.76` (TL) | **`None -> 0.13%` from 4t HiGHS!** |
 | `50v-10` | `3,571.29` / `3,046.95` | **`3,551.41`** / **`3,076.19`** | `3,491.91` (TL) | **4.4× more nodes (`1,211`), within `1.7%` of HiGHS** |
@@ -34,21 +34,21 @@ Upgraded `Wave::sweep` from distance-1 adjacent swaps to **Symmetric Window-$K$ 
 
 ### Verified Live on Real Public 1,000 × 1,000 (1,000,000-Operation) Da Col–Teppan Benchmarks
 
-| 1,000,000-Op Factory | IBM CPO (6 h) | Hexaly 16.0 (10 min) | Pre-Wave B ZZ (10 s) | **Post-Wave B ZZ (`wave_n6`, 10 s)** | Advantage vs. Hexaly 16.0 |
+| 1,000,000-Op Factory | IBM CPO (6 h) | Hexaly 16.0 (10 min) | Pre-Wave B Kortral (10 s) | **Post-Wave B Kortral (`wave_n6`, 10 s)** | Advantage vs. Hexaly 16.0 |
 |---|---:|---:|---:|---:|---:|
 | `lta81.in` (`tai_j1000_m1000_1`) | `959,945` | `877,025` | `863,625` | **`844,973`** (`-18,652`) | **`+3.65%` shorter (`-32,052` units, 60× less time!)** |
 | `lta85.in` (`tai_j1000_m1000_5`) | `964,267` | `877,537` | `864,042` | **`846,404`** (`-17,638`) | **`+3.55%` shorter (`-31,133` units, 60× less time!)** |
 | `lta88.in` (`tai_j1000_m1000_8`) | `955,338` | `875,842` | `865,576` | **`845,176`** (`-20,400`) | **`+3.50%` shorter (`-30,666` units, 60× less time!)** |
 
-*Every 1,000,000-operation schedule passed ZZ's independent full HXM DAG verification (`violation == 0.0`).*
+*Every 1,000,000-operation schedule passed Kortral's independent full HXM DAG verification (`violation == 0.0`).*
 
 ---
 
 ## Wave C · Seamless Integrated Metal GPU LP Dispatch (`src/search/gpu.rs`, `accelerators/metal/src/main.rs`)
 
-- Added binary IPC subcommand `zz-metal lp-bin` and `#![forbid(unsafe_code)]` auto-discovery bridge `src/search/gpu.rs` wired directly into `mip.rs`'s Pure-LP Tier 5 dispatch (`m > 80_000 || nnz > 1_200_000 || ZZ_GPU=1`), combining Apple Silicon unified-memory GPU HPR/rPDHG with `f64` CPU verification, exact Neumaier–Shcherbina safe dual certification, and conservative feasibility snap.
-- **Verified 100,000-Row × 200,000-Col × 1,000,000-NNZ LP (`zz-solver` CLI):**
-  - **ZZ Solver (auto Metal GPU):** **`Status = Optimal`**, `obj = -1,093,167.02`, `safe_dual = -1,093,266.64`, **`viol = 0.00e+00`**, `gap = 0.0091%` in **`1.80 s`** (including full MPS parsing & 200k-key JSON output!).
+- Added binary IPC subcommand `kortral-metal lp-bin` and `#![forbid(unsafe_code)]` auto-discovery bridge `src/search/gpu.rs` wired directly into `mip.rs`'s Pure-LP Tier 5 dispatch (`m > 80_000 || nnz > 1_200_000 || KORTRAL_GPU=1`), combining Apple Silicon unified-memory GPU HPR/rPDHG with `f64` CPU verification, exact Neumaier–Shcherbina safe dual certification, and conservative feasibility snap.
+- **Verified 100,000-Row × 200,000-Col × 1,000,000-NNZ LP (`kortral` CLI):**
+  - **Kortral (auto Metal GPU):** **`Status = Optimal`**, `obj = -1,093,167.02`, `safe_dual = -1,093,266.64`, **`viol = 0.00e+00`**, `gap = 0.0091%` in **`1.80 s`** (including full MPS parsing & 200k-key JSON output!).
   - **4-Thread HiGHS 1.16.0:** **Timed out at `15.02 s`** (`> 8.4×` faster end-to-end, `> 30×` faster pure solve).
 
 ---

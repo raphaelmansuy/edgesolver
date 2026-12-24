@@ -69,7 +69,7 @@ The repair routine removes one or two columns and branches on the shortest uncov
 | [HiGHS](transfer72/panel-highs.csv) | 3,286,470,665 | 0 | 5,487,330 | 5,182,759 |
 | [SCIP](transfer72/panel-scip.csv) | — | 0 | 2,648,790,518 | 5,183,041 |
 
-Numbers are rounded to units. Time and load varied, and some changes were bundled. The measurements give no clear speed advantage to the mask or the refactor. The full campaign reduced the ten-second plan cost by 99.42% relative to the matched baseline. The plan remains 6.12% above the 5,189,487 reference and 0.36% above HiGHS. The ten-second bound is 0.157% below the reference. Replaying [independent rational prices](assessment71/box.py) gave 5,182,758.848055604, a stronger floor than every reported EdgeSolver bound on this instance. This certifies those numerical inequalities under the independent reader's decimal interpretation. The solver received no external prices, cutoff or solution.
+Numbers are rounded to units. Time and load varied, and some changes were bundled. The measurements give no clear speed advantage to the mask or the refactor. The full campaign reduced the ten-second plan cost by 99.42% relative to the matched baseline. The plan remains 6.12% above the 5,189,487 reference and 0.36% above HiGHS. The ten-second bound is 0.157% below the reference. Replaying [independent rational prices](assessment71/box.py) gave 5,182,758.848055604, a stronger floor than every reported Kortral bound on this instance. This certifies those numerical inequalities under the independent reader's decimal interpretation. The solver received no external prices, cutoff or solution.
 
 ### A control that changes the interpretation
 

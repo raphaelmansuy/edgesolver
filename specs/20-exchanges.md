@@ -4,15 +4,15 @@
 
 [Spec 21](21-relaxation.md) revisits these results with stronger bounds and square-shop search. To rebuild the historical version below, first reverse the [congestion delta](congestion/changes.patch), then the [relaxation delta](relaxation/changes.patch) in a scratch copy.
 
-**ZZ returned shorter schedules in all 30 comparisons with Hexaly 16.0.** A thousand jobs each require a thousand operations. We ran each of the ten public inputs with three seeds. Even the longest ZZ schedule for each input finished at least 1.56% earlier than the corresponding published schedule. The mean reduction across all 30 was 1.991%. No run proved optimality on this group.
+**Kortral returned shorter schedules in all 30 comparisons with Hexaly 16.0.** A thousand jobs each require a thousand operations. We ran each of the ten public inputs with three seeds. Even the longest Kortral schedule for each input finished at least 1.56% earlier than the corresponding published schedule. The mean reduction across all 30 was 1.991%. No run proved optimality on this group.
 
 ## What the comparison measures
 
 The target is the ten-minute column of [Hexaly’s published benchmark](https://www.hexaly.com/benchmarks/hexaly-vs-cp-optimizer-vs-or-tools-on-the-job-shop-scheduling-problem-jssp). Its hardware was an AMD Ryzen 7 7700 with 32 GB RAM. The [transcription](../scripts/compare-million.py) maps LTA81–90 to tai_j1000_m1000_1 through _10. We checked each value and used the original [Hexaly HXM template](https://www.hexaly.com/templates/job-shop-scheduling-problem-jssp) on the corresponding [Da Col–Teppan data](https://github.com/SchedulingLab/jsp-instances/tree/729a14c47a1cbe6aacbd2d75bdee069e566cbd95).
 
-The values below are the time at which the last operation finishes in the schedule. Smaller is better. The last column gives 100 × (1 − largest ZZ makespan / published makespan). Each of the 30 observations counts, including ties across seeds.
+The values below are the time at which the last operation finishes in the schedule. Smaller is better. The last column gives 100 × (1 − largest Kortral makespan / published makespan). Each of the 30 observations counts, including ties across seeds.
 
-| Input | Hexaly 16 | ZZ seed 1 | ZZ seed 17 | ZZ seed 43 | Smallest reduction |
+| Input | Hexaly 16 | Kortral seed 1 | Kortral seed 17 | Kortral seed 43 | Smallest reduction |
 |---|---:|---:|---:|---:|---:|
 | LTA81 | 877,025 | 857,220 | 859,351 | 859,762 | 1.968% |
 | LTA82 | 876,904 | 856,913 | 858,034 | 858,542 | 2.094% |
@@ -25,7 +25,7 @@ The values below are the time at which the last operation finishes in the schedu
 | LTA89 | 876,086 | 858,819 | 858,570 | 860,771 | 1.748% |
 | LTA90 | 875,021 | 858,119 | 858,899 | 860,906 | 1.613% |
 
-ZZ ran on a 16-core Apple M4 Max with 128 GB RAM. The ten-second budget is cooperative. For the 30 solves, average HXM preparation took 0.401 seconds, solving 10.306 seconds and output 0.395 seconds. The adapter process averaged **11.229 seconds** from launch to exit, including input reads, output writes, verification and teardown. The parent prepared files before timing and replayed outputs separately. The timing differences between machines preclude a speed ratio. No licensed Hexaly executable ran locally. We have a single published schedule length per input and no distribution of Hexaly outcomes.
+Kortral ran on a 16-core Apple M4 Max with 128 GB RAM. The ten-second budget is cooperative. For the 30 solves, average HXM preparation took 0.401 seconds, solving 10.306 seconds and output 0.395 seconds. The adapter process averaged **11.229 seconds** from launch to exit, including input reads, output writes, verification and teardown. The parent prepared files before timing and replayed outputs separately. The timing differences between machines preclude a speed ratio. No licensed Hexaly executable ran locally. We have a single published schedule length per input and no distribution of Hexaly outcomes.
 
 ## Matched local comparison
 
@@ -46,9 +46,9 @@ The ratio of mean setup times is **12.38×**. Mean process wall time fell 31.9%.
 
 ## All 332 inputs
 
-The other 322 instances have no corresponding entries in Hexaly’s ten-case table. This separate comparison uses the Hexaly **14.0** column throughout the [independent 332-case study](https://www.mdpi.com/2227-7390/14/12/2179) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark). The study used an Intel i7-10750H, 12 threads and a 600-second cap. Each percentage below averages 100 × (ZZ / published − 1). Each run is weighted equally. The [CSV](exchanges/summary.csv) also reports shapes and separate budgets. For these percentages a negative value indicates a shorter ZZ schedule.
+The other 322 instances have no corresponding entries in Hexaly’s ten-case table. This separate comparison uses the Hexaly **14.0** column throughout the [independent 332-case study](https://www.mdpi.com/2227-7390/14/12/2179) and [workbook](https://github.com/fjyuraszeck/CP-Benchmark). The study used an Intel i7-10750H, 12 threads and a 600-second cap. Each percentage below averages 100 × (Kortral / published − 1). Each run is weighted equally. The [CSV](exchanges/summary.csv) also reports shapes and separate budgets. For these percentages a negative value indicates a shorter Kortral schedule.
 
-| Seed | Shorter | Equal | Longer | Mean difference | ZZ proofs |
+| Seed | Shorter | Equal | Longer | Mean difference | Kortral proofs |
 |---|---:|---:|---:|---:|---:|
 | 1 | 179 | 125 | 28 | −0.732% | 146 |
 | 17 | 163 | 125 | 44 | −0.604% | 143 |
@@ -106,7 +106,7 @@ cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
 cargo test --locked --offline --release
-cargo build --release --locked --offline --example industrial --bin zz-solver
+cargo build --release --locked --offline --example industrial --bin kortral
 python3 -B scripts/vendor.py --check-quality
 python3 -B scripts/exchanges.py specs/exchanges
 python3 -B scripts/guide-check.py specs/exchanges | diff - specs/exchanges/guide.csv

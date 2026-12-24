@@ -1,7 +1,7 @@
 //! Reverse-Mode Automatic Differentiation (AD) + Augmented-Lagrangian Spectral
 //! Projected Gradient (Barzilai-Borwein) + Coordinate/Simplex Polish for continuous NLPs.
 //!
-//! Operates directly on ZZ's compiled expression DAG with zero external dependencies.
+//! Operates directly on Kortral's compiled expression DAG with zero external dependencies.
 use super::*;
 use crate::model::{Id, Op, OpCode};
 

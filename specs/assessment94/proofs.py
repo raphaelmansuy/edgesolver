@@ -18,7 +18,7 @@ for row in csv.DictReader((HERE / "runs.csv").open()):
         output = Path(td) / "out.json"
         p = subprocess.run(
             [
-                "target/release/edgesolver",
+                "target/release/kortral",
                 source(n),
                 "hxTimeLimit=5",
                 "hxSeed=0",

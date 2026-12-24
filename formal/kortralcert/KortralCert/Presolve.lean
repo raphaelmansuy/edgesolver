@@ -1,8 +1,10 @@
+import KortralCert.Farkas
+
 /-!
   KortralCert.Presolve: Zero-Dependency Pure Lean 4 Machine-Checked Soundness Proofs
   for Waves 5–7 Universal First-Principles MILP Reductions (Specs 97–99)
 
-  Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
+  Contains zero external Mathlib dependencies and zero unproven obligations — compiles in < 2 seconds
   under Lean 4 core (`Init`), formally proving:
     1. One-Sided `>=` Binary Big-M Coefficient Tightening (`ge_bigm_pos_tighten_sound`, `ge_bigm_neg_tighten_sound`)
     2. SOS1 Clique-Aware Binary Fixing (`sos1_clique_fix_zero_sound`)
@@ -11,8 +13,6 @@
     5. Fundamental Integer Split Disjunction / GMI Cut Basis (`split_disjunction_cut_sound`)
     6. RINS Restricted Sub-MIP Primal Feasibility & Objective Preservation (`rins_submip_primal_sound`)
 -/
-import KortralCert.Farkas
-
 namespace KortralCert
 
 /-- **Theorem 5 (`ge_bigm_pos_tighten_sound`):**
@@ -166,7 +166,7 @@ theorem fourier_motzkin_deg2_elim_sound
     (hfeas_up : x_e ≤ f_up) :
     (lx_e ≤ f_up ∧ f_up ≤ ux_e ∧ f_lo ≤ f_up) ∧ c_e * f_up ≤ c_e * x_e := by
   refine ⟨⟨himp_lo, himp_hi, hcomb⟩, ?_⟩
-  exact Int.mul_le_mul_of_nonpos_left hfeas_up hc
+  exact Int.mul_le_mul_of_nonpos_left hc hfeas_up
 
 /-- **Theorem 17 (`dual_record_monotone_sound`):**
     Formalizes `DualRecord::observe` / `DualRecord::retain` across Barrier, Simplex, and rPDHG
@@ -246,7 +246,7 @@ theorem dual_forced_binary_subst_sound
     (hlo : f_lo ≤ y) :
     (0 ≤ w ∧ w ≤ 1 ∧ f_lo ≤ w) ∧ c_y * w ≤ c_y * y := by
   refine ⟨⟨hw0, hw1, by omega⟩, ?_⟩
-  exact Int.mul_le_mul_of_nonpos_left hup hcy
+  exact Int.mul_le_mul_of_nonpos_left hcy hup
 
 /-- **Theorem 22 (`probed_bigm_tighten_sound`):**
     Formalizes `src/search/presolve/probing.rs` Wave 16A Probing-Guided Implied-Bound Coefficient
@@ -392,6 +392,14 @@ theorem balas_disjunctive_cut_sound
       omega
     · omega
 
+/-- A square is never negative. Lean core has no such lemma for `Int`. -/
+theorem sq_nonneg (a : Int) : 0 ≤ a * a := by
+  rcases Int.le_total 0 a with h | h
+  · exact Int.mul_nonneg h h
+  · have hn : 0 ≤ -a := by omega
+    have := Int.mul_nonneg hn hn
+    rwa [Int.neg_mul_neg] at this
+
 /-- **Theorem 31 (`perspective_cut_sound`):**
     Formalizes `src/search/minlp.rs::separate_perspective_cut` (Wave 19G-29, Günlük & Linderoth 2010):
     For `t >= 0`, `y in {0, 1}` with `y = 0 -> x = 0` and `y = 1 -> t >= x * x`, clearing the
@@ -407,12 +415,12 @@ theorem perspective_cut_sound
   rcases hy with rfl | rfl
   · have hx := h0 rfl
     subst hx
-    have hsq : 0 ≤ yb * yb := Int.mul_self_nonneg yb
+    have hsq : 0 ≤ yb * yb := sq_nonneg yb
     have hprod : 0 ≤ yb * yb * t := Int.mul_nonneg hsq ht
     simp only [Int.mul_zero, Int.sub_zero]
     exact hprod
   · have hxt := h1 rfl
-    have hsq_nonneg : 0 ≤ (yb * x - xb) * (yb * x - xb) := Int.mul_self_nonneg (yb * x - xb)
+    have hsq_nonneg : 0 ≤ (yb * x - xb) * (yb * x - xb) := sq_nonneg (yb * x - xb)
     have hexp : (yb * x - xb) * (yb * x - xb) = yb * yb * (x * x) - 2 * xb * yb * x + xb * xb := by
       simp only [Int.sub_mul, Int.mul_sub, Int.mul_assoc]
       have hcomm1 : xb * (yb * x) = yb * (x * xb) := by
@@ -422,7 +430,7 @@ theorem perspective_cut_sound
       rw [hcomm1, hcomm2]
       omega
     have hmono : yb * yb * (x * x) ≤ yb * yb * t :=
-      Int.mul_le_mul_of_nonneg_left hxt (Int.mul_self_nonneg yb)
+      Int.mul_le_mul_of_nonneg_left hxt (sq_nonneg yb)
     simp only [Int.mul_one]
     omega
 

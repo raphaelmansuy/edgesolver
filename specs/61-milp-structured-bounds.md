@@ -4,20 +4,20 @@
 
 ## Result
 
-The mean positive shortfall in EdgeSolver's lower bound relative to HiGHS fell from **0.30752% to 0.000768%** on 52 paired observations with a reference objective. The benchmark reran commit `4024694` alongside the candidate. For each eligible run we compute
+The mean positive shortfall in Kortral's lower bound relative to HiGHS fell from **0.30752% to 0.000768%** on 52 paired observations with a reference objective. The benchmark reran commit `4024694` alongside the candidate. For each eligible run we compute
 
 ```text
-100 max(0, HiGHS lower bound − EdgeSolver lower bound) / max(1, |reference objective|)
+100 max(0, HiGHS lower bound − Kortral lower bound) / max(1, |reference objective|)
 ```
 
-This statistic measures how far EdgeSolver trails. A lead contributes zero. It says nothing about how close either solver is to optimality. The count includes both seeds and excludes models without a reference or without finite bounds for all three builds. In particular, the large gain on `k16x240b` contributes nothing to this mean.
+This statistic measures how far Kortral trails. A lead contributes zero. It says nothing about how close either solver is to optimality. The count includes both seeds and excludes models without a reference or without finite bounds for all three builds. In particular, the large gain on `k16x240b` contributes nothing to this mean.
 
 There were 31 models, including the three previously designated structured controls. The general panel contains 28 models with two seeds and a nominal two-second budget. The paired bound comparison against HiGHS gave **37 wins, 14 ties and 5 losses** at relative and absolute tolerances of 1e-6. Against SCIP it gave 30 wins, 13 ties and 13 losses. The objective comparison against HiGHS was 19 wins, 8 ties and 20 losses on the 47 pairs with both incumbents. This development set guided the changes. It cannot establish a general solver ranking.
 
 | Solver | Feasible incumbents / 56 | Optimal reports / 56 | Median gap on 42 common observations |
 |---|---:|---:|---:|
-| Prior EdgeSolver | 52 | 6 | 4.421% |
-| Revised EdgeSolver | 54 | 14 | 3.220% |
+| Prior Kortral | 52 | 6 | 4.421% |
+| Revised Kortral | 54 | 14 | 3.220% |
 | HiGHS 1.16.1 | 47 | 2 | 4.941% |
 | SCIP 10.0.2 | 50 | 4 | 19.900% |
 
@@ -72,6 +72,6 @@ In the full timed panel the new build lost one incumbent comparison on `binkar10
 
 In the [serial seed 0](prices/repeat0.csv) and [seed 1](prices/repeat1.csv) reruns, only the first seed of `ran14x18-disj-8` still had a weaker bound. The revised build processed 71 nodes to the previous 75. At [both node limits](prices/endpoints.csv) the builds agreed on the incumbent, bound and LP iteration count. These checks isolate search work. They do not guarantee equal throughput.
 
-The residual HiGHS bound losses above tolerance were on `gmu-35-40` and `pg5_34` for both seeds and `neos-3083819-nubu` for seed 1. The shortfall statistic also counts smaller numerical differences, including `glass4`. The raw files retain the timing variation. In the final general panel the largest measured times were 2.10 seconds for EdgeSolver and 3.08 seconds for HiGHS. The time limit is cooperative. EdgeSolver includes CLI startup while the peers time their optimizer calls.
+The residual HiGHS bound losses above tolerance were on `gmu-35-40` and `pg5_34` for both seeds and `neos-3083819-nubu` for seed 1. The shortfall statistic also counts smaller numerical differences, including `glass4`. The raw files retain the timing variation. In the final general panel the largest measured times were 2.10 seconds for Kortral and 3.08 seconds for HiGHS. The time limit is cooperative. Kortral includes CLI startup while the peers time their optimizer calls.
 
 All 120 [enumerated models](prices/exact.csv) agreed with both native builds and SCIP. The strict oracle flagged HiGHS cases 38, 52 and 62. These are tolerance-sensitive discrepancies. Independent MPS replay checked bounds, integrality, rows and objectives of returned incumbents. [Numerical checks](prices/relax.json) and [problem-specific certificates](prices/witness.json) cover the seven targeted models. The separate [VIPR replay](prices/proof.json) concerns only `flugpl`. No claim of a formal proof for the entire panel follows from these tests.

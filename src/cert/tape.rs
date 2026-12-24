@@ -248,15 +248,15 @@ impl ProofTape {
             })
             .collect();
         format!(
-            "/-! Auto-generated KortralCert Lean 4 Certificate (`scale = 10^6`, steps = {}) -/\n\
-             import KortralCert\n\n\
+            "import KortralCert\n\n\
+             /-! Auto-generated KortralCert Lean 4 Certificate (`scale = 10^6`, steps = {}) -/\n\n\
              namespace KortralCert.Generated\n\n\
              def {safe_name}_lb : Int := {lb_i}\n\
              def {safe_name}_ub : Int := {ub_i}\n\n\
              theorem {safe_name}_interval_sound :\n\
-                 {safe_name}_lb ≤ {safe_name}_ub := by\n\
-               unfold {safe_name}_lb {safe_name}_ub\n\
-               omega\n\n\
+             \x20   {safe_name}_lb ≤ {safe_name}_ub := by\n\
+             \x20 unfold {safe_name}_lb {safe_name}_ub\n\
+             \x20 omega\n\n\
              end KortralCert.Generated\n",
             self.steps.len()
         )

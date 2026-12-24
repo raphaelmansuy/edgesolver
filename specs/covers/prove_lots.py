@@ -1,6 +1,6 @@
 """Independent integer exclusion check for the tr12-30 witness.
 
-No EdgeSolver code, stored tree, floating point LP results or reference
+No Kortral code, stored tree, floating point LP results or reference
 optimum are required. Use Python with the original MPS and points.json.
 """
 

@@ -1,4 +1,4 @@
-"""Replay ZZ on the market inputs and independently check every incumbent."""
+"""Replay Kortral on the market inputs and independently check every incumbent."""
 
 import csv
 from pathlib import Path

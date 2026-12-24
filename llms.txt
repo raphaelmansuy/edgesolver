@@ -1,0 +1,25 @@
+# Kortral
+
+> Kortral finds the best plan when there are too many plans to check: routes, schedules, mixes, budgets, prices, rotas. You describe the decisions, the goal and the rules. It returns a plan and says whether it is proven to be the best. Free and open source (AGPL or commercial), written in safe Rust. Runs in a web page (WebAssembly), on the command line, from Python, and as an MCP server for AI assistants.
+
+## For AI agents
+- [Agent skill](skills/kortral/SKILL.md): which tool to use, how to write a model, how to check the answer.
+- [Tool inputs and outputs](skills/kortral/references/schemas.md): every field of the seven tools, for MCP and the command line.
+- [HXM and FlatZinc guide](skills/kortral/references/hxm-guide.md): models with curves, schedules and rosters.
+- [AI agent guide](docs/ai-agents.md): settings for Claude, Cursor, VS Code, Codex and OpenCode, safe instructions, a Python example, a shared server.
+- [Five days with an AI agent and Kortral](docs/ai-agent-scenarios.md): five realistic business requests with clarifying questions, formulation, solved results and replies. Model files in `examples/agents/`.
+- [AGENTS.md](AGENTS.md): rules for changing this repository.
+
+## Understand
+- [README](README.md): what Kortral does, how to start, how it compares.
+- [Business problems in plain English](docs/business-problems.md): eleven worked problems with decisions, goal, rules, model text and pitfalls. Playable at https://raphaelmansuy.github.io/kortral/
+- [How Kortral compares](docs/comparison.md): results against HiGHS, SCIP, CP-SAT and PyVRP as of December 2026, and what was not tested.
+- [Can you trust the solver?](docs/articles/lean4-formally-verified-optimization-kortral.md): what is proven, what is tested, what is neither.
+- [AI agents that calculate instead of guess](docs/articles/neuro-symbolic-ai-agents-with-kortral.md): why to pair a language model with a solver.
+
+## Build
+- [Tutorials](docs/tutorials.md): command line, Python, routing, scheduling, curves, graphics cards, Rust, C, browser.
+- [WebAssembly guide](bindings/wasm/README.md): put Kortral in a web page.
+- [Architecture](docs/architecture.md): the engines and where the code lives.
+- [Benchmarks](docs/benchmarks.md): detailed measurements.
+- [Licensing](LICENSING.md): AGPL or commercial.

@@ -1,4 +1,4 @@
-# ZZ Solver — Beyond-SOTA Q1 Execution Results (`specs/40` Part II)
+# Kortral — Beyond-SOTA Q1 Execution Results (`specs/40` Part II)
 
 All four Q1 First-Principles Beyond-SOTA sprints from `specs/40-beyond-sota-2027-blueprint.md` have been architected with strict DRY/SOLID separation, zero new Cargo dependencies in root `Cargo.toml`, `#![forbid(unsafe_code)]`, and verified end-to-end (`tests/phase16_beyond_sota_q1.rs`).
 
@@ -26,11 +26,11 @@ All four Q1 First-Principles Beyond-SOTA sprints from `specs/40-beyond-sota-2027
 - **`.hxm` Auto-Dispatch to `MegaFjsp` (`src/search/fjsp.rs`):** Flexible Job-Shop `.hxm` models with `>= 800` operations automatically dispatch into our flat-SoA `solve_mega_fjsp_wave` engine and verify against the full `.hxm` DAG.
 
 ### Sprint 3 · Full Nonlinear AMPL `.nl` Expression-Tree Compiler + Complete FlatZinc 2.x + 8-Thread CP-SAT / CP-LNS Portfolio (`nl_fmt.rs`, `fzn_fmt.rs`, `cdcl.rs`)
-- **Full Nonlinear AMPL `.nl` Compiler (`src/nl_fmt.rs`):** Parses AMPL prefix expression trees (`o0..o70`, `V` CSE defined vars, `x` initial guesses, `C`/`O`/`r`/`b`/`J`/`G`) straight into native ZZ `Model` DAGs (`NlProgram::Nonlinear(Model)`), dispatching nonlinear `.nl` models straight to Wächter–Biegler Sparse $LDL^T$ `ipopt_nlp` / Global `minlp` (**`viol = 0.00e+00`** on nonlinear trig equality `.nl` CLI test!).
+- **Full Nonlinear AMPL `.nl` Compiler (`src/nl_fmt.rs`):** Parses AMPL prefix expression trees (`o0..o70`, `V` CSE defined vars, `x` initial guesses, `C`/`O`/`r`/`b`/`J`/`G`) straight into native Kortral `Model` DAGs (`NlProgram::Nonlinear(Model)`), dispatching nonlinear `.nl` models straight to Wächter–Biegler Sparse $LDL^T$ `ipopt_nlp` / Global `minlp` (**`viol = 0.00e+00`** on nonlinear trig equality `.nl` CLI test!).
 - **Complete FlatZinc 2.x + Universal Lazy Globals + 8-Thread CP-LNS (`src/fzn_fmt.rs`, `src/search/cdcl.rs`):**
   - Added **`Circuit(succ)`** (Tarjan/DFS Subtour-Elimination Lazy Nogood LCG), **`Disjunctive`** (Time-Table + Energetic Edge-Finding), **`ReifLinearLe`** (`b == 1 => sum a x <= rhs` with bidirectional LCG explanations), **`BoolClause`**, and **`Element`**!
   - Added **`solve_cp_portfolio` (8-Thread Heterogeneous CP-SAT + Parallel CP-LNS over `BoundBus`)** running exact CDCL+LCG concurrently alongside parallel block/uniform-ruin CP-LNS neighborhood workers!
-  - Verified CLI `zz-solver circ.fzn` (`fzn_circuit` + `array_int_element`) → **`Status = Optimal`**, `obj = [20.0]`, `viol = 0.0`.
+  - Verified CLI `kortral circ.fzn` (`fzn_circuit` + `array_int_element`) → **`Status = Optimal`**, `obj = [20.0]`, `viol = 0.0`.
 
 ### Sprint 4 · Bidirectional Meet-in-the-Middle $ng$-Route Pricing (`src/search/vrp_cg.rs`)
 - Added exact **`NgTable::bidir_compatible`** and $O(1)$ prefix-minimum `bwd_mask_c` half-capacity DP joins for large-capacity symmetric CVRPs (`cap >= 110`) while preserving exact `0.00%` optimal proofs on real CVRPLIB Set A (`A-n32-k5 = 784` in **`0.11 s`**!).

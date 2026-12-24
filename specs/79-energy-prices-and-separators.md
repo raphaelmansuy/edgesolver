@@ -2,7 +2,7 @@
 
 [Previous report](78-elasticity-and-site-prices.md) · [Reproduction](transfer79/README.md) · [Final comparison](transfer79/shipping.txt) · [Hard deadline trials](transfer79/strict.csv)
 
-**Decision.** Keep the three structural methods, the bound-card parser fix and the proof replays. Generalization remains the main weakness. On the seven misses from experiment 78 the final build recovered three solutions. On seven untouched families it recovered zero additional solutions. In a ten-second test on the old misses, EdgeSolver and HiGHS each found three incumbents on completely disjoint sets of models. Complementary strengths explain more of the evidence than a ranking does.
+**Decision.** Keep the three structural methods, the bound-card parser fix and the proof replays. Generalization remains the main weakness. On the seven misses from experiment 78 the final build recovered three solutions. On seven untouched families it recovered zero additional solutions. In a ten-second test on the old misses, Kortral and HiGHS each found three incumbents on completely disjoint sets of models. Complementary strengths explain more of the evidence than a ranking does.
 
 ## Start from the contradiction
 
@@ -69,20 +69,20 @@ The independent checker uses rational arithmetic on the parsed binary64 data. Mi
 
 [Final rows](transfer79/shipping.csv) · [Comparison rows](transfer79/peers.csv) · [Initial run](transfer79/summary.txt) · [Final run](transfer79/shipping.txt)
 
-The two-second panel combines 32 previously studied models with eight additional families. All 40 count in the table, including the failed parent parse. One seed per model, two worker processes per batch and four requested threads per external solver. EdgeSolver's time includes CLI startup. Peer timers start after loading. The builds ran in separate batches on a shared machine, with other verification or diagnostic work overlapping portions of the runs. This is a short-budget quality comparison. It cannot establish equal-resource speed leadership.
+The two-second panel combines 32 previously studied models with eight additional families. All 40 count in the table, including the failed parent parse. One seed per model, two worker processes per batch and four requested threads per external solver. Kortral's time includes CLI startup. Peer timers start after loading. The builds ran in separate batches on a shared machine, with other verification or diagnostic work overlapping portions of the runs. This is a short-budget quality comparison. It cannot establish equal-resource speed leadership.
 
 | Solver | Feasible points | Reported optimal with reference agreement | Finite bounds | Primal within 1% | Dual within 1% | Solve time over 2.2 s |
 |---|---:|---:|---:|---:|---:|---:|
-| Final EdgeSolver | 32 | 10 | 40 | 15 | 15 | 3 |
+| Final Kortral | 32 | 10 | 40 | 15 | 15 | 3 |
 | Parent d670e44 | 28 | 9 | 39 | 12 | 14 | 2 |
 | HiGHS 1.16.1 | 23 | 0 | 34 | 2 | 5 | 6 |
 | SCIP 10.0.2 | 19 | 0 | 29 | 1 | 4 | 2 |
 
 Distances use the absolute difference divided by max(1, absolute reference). HiGHS reported native optimal status on nu25-pr12 at 53,905 against 53,900. Its stopping tolerance permits that gap. The archive preserves the raw status and the comparison counts it as a gap stop. The original-space checker accepts every reported point. It tests generic bounds against upper limits. Independent mathematical proof in this experiment covers the three new floors only.
 
-The [parser](../src/mps.rs) now accepts unambiguous named BOUNDS records with canonical numeric padding on FR, MI, PL and BV cards. Wrong padding is rejected. The parent exited on leo2, so we inspected the input before the freeze of the implementation. The final build found a valid point at 1,070,486,463.04 against a reference of 404,077,441.12. Count this as restored coverage. On the **seven untouched models** EdgeSolver and its parent tied on every comparable result, with 3/7 incumbents each, versus 4/7 for each peer. No EdgeSolver incumbent there came within 10% of reference. This is the strongest reason to resist extrapolating the headline numbers.
+The [parser](../src/mps.rs) now accepts unambiguous named BOUNDS records with canonical numeric padding on FR, MI, PL and BV cards. Wrong padding is rejected. The parent exited on leo2, so we inspected the input before the freeze of the implementation. The final build found a valid point at 1,070,486,463.04 against a reference of 404,077,441.12. Count this as restored coverage. On the **seven untouched models** Kortral and its parent tied on every comparable result, with 3/7 incumbents each, versus 4/7 for each peer. No Kortral incumbent there came within 10% of reference. This is the strongest reason to resist extrapolating the headline numbers.
 
-Against HiGHS the final build won/tied/lost 19/1/2 comparable primals and 18/7/9 comparable duals. Edge alone had ten additional points and HiGHS alone had one. Against SCIP the analogous counts were 14/2/2 and 18/5/6 with fourteen Edge-only and one SCIP-only point. At ten seconds HiGHS found points on traininstance2, satellites2-60-fs and sing44. SCIP found one on sing44. EdgeSolver missed all three and dano3_3.
+Against HiGHS the final build won/tied/lost 19/1/2 comparable primals and 18/7/9 comparable duals. Kortral alone had ten additional points and HiGHS alone had one. Against SCIP the analogous counts were 14/2/2 and 18/5/6 with fourteen Kortral-only and one SCIP-only point. At ten seconds HiGHS found points on traininstance2, satellites2-60-fs and sing44. SCIP found one on sing44. Kortral missed all three and dano3_3.
 
 ### Timing, regression checks and evidence
 

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 // Same original operator, same iteration budget, alternate AB/BA.
-use edgesolver::mps;
+use kortral::mps;
 use std::time::Instant;
 #[path = "../../src/search/lp.rs"]
 mod candidate;

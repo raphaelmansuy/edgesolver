@@ -32,14 +32,14 @@ bench=specs/roadmap
 "$py" "$bench/campaign.py" mip --seconds 2 --jobs 2 > tmp/integrated.csv
 "$py" "$bench/campaign.py" mip --seconds 2 --seed 1 > tmp/replicate.csv
 "$py" "$bench/campaign.py" lp --seconds 2 > tmp/lp.csv
-EDGESOLVER_CRITICAL_PATHS=1 "$py" "$bench/campaign.py" shop --jobs 4 > tmp/shop.csv
+KORTRAL_CRITICAL_PATHS=1 "$py" "$bench/campaign.py" shop --jobs 4 > tmp/shop.csv
 "$py" "$bench/campaign.py" route --jobs 3 > tmp/route.csv
 "$py" "$bench/campaign.py" route --jobs 3 --fleet > tmp/fleet.csv
 "$py" "$bench/domains.py" > tmp/domains.csv
 sh "$bench/native.sh"
 "$py" "$bench/gpu.py" > tmp/gpu.csv
 "$py" specs/assessment/check_proof.py tmp/viprchk > tmp/proof.json
-EDGESOLVER_TRACE_MIP=1 target/release/edgesolver tmp/miplib2017/50v-10.mps hxTimeLimit=1 > tmp/solution.json 2> tmp/trace.log
+KORTRAL_TRACE_MIP=1 target/release/kortral tmp/miplib2017/50v-10.mps hxTimeLimit=1 > tmp/solution.json 2> tmp/trace.log
 ```
 
 The original `mip.csv` was an intermediate seed-zero run before production repair, with one job. The `integrated.csv` run includes repair and used two concurrent jobs. The seed-one `replicate.csv` used one job. The benchmark launches each job's solvers sequentially, reversing the original three-way order on alternate cases. SCIP enters in second position. HiGHS uses four threads and SCIP uses ordinary optimization with a maximum parallel thread setting of four. The Rust search chooses workers internally. Jobs and routes request one worker each. The calls are paired by input, without isolation or a common work counter. Rebuilding after a subsystem run can change wall-time search paths.

@@ -18,7 +18,7 @@ CASES = [
     (10, "istanbul-no-cutoff"),
     (10, "tbfp-network"),
 ]
-BINARIES = {"base": "tmp/70/v17", "edge": "target/release/edgesolver"}
+BINARIES = {"base": "tmp/70/v17", "edge": "target/release/kortral"}
 
 
 def repeat():

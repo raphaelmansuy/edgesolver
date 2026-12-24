@@ -104,7 +104,7 @@ if __name__ == "__main__":
         result = json.loads(
             subprocess.check_output(
                 [
-                    "target/release/edgesolver",
+                    "target/release/kortral",
                     str(src),
                     "hxTimeLimit=10",
                     "--proof",

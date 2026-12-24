@@ -19,14 +19,14 @@ Implemented, formally proven, verified (**434 / 434 tests PASS**, zero Clippy wa
 3. **Wave 15C — Multi-Pass Parallel Row Merging + In-Loop Binary Doubleton Equality Substitution + TRIZ Principle #15 Two-Phase Root Budget (`src/search/presolve.rs`, `src/search/presolve/strengthen.rs`, `src/search/mip.rs`):**
    * Re-runs $O(\text{nnz})$ `merge_parallel_rows` on Passes `0, 1, 3` (after Big-M tightening turns `-x + 2y <= 1` into `-x + y <= 0`, fusing with `x - y <= 0` into exact equality `x == y`), followed by in-loop `substitute_binary_equalities` cascading through FBBT.
    * Separates `lp_deadline` (`42%`, zero cost on fast LPs) from `root_deadline` (`28%` base + `min_burst` up to `260 ms` + dynamic extension up to `48%` on surging cuts), and bounds IPM crossover at `min(rem/2, 220 ms)` so degenerate crossovers never starve cut rounds.
-4. **Lean 4 Theorems 20 & 21 (`formal/edgecert/EdgeCert/{Presolve,Farkas}.lean`):**
+4. **Lean 4 Theorems 20 & 21 (`formal/kortralcert/KortralCert/{Presolve,Farkas}.lean`):**
    * `dual_forced_binary_subst_sound` (Thm 20) & `unbounded_dual_interior_bound_sound` (Thm 21) — **21 zero-`sorry`, zero-Mathlib Lean 4 core soundness theorems**.
 
 ---
 
 ## 2. Expanded 120-Model Frozen SOTA Benchmark (`scripts/frozen_sota_bench.py --expanded`, Binary SHA-256 `a195f7163dd3c9fc...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 15 (`434/434` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 15 (`434/434` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (`12` held-out)** | `5.0 s` | **`8/12` feas, `2` Opt, `0` overruns (`sgm=3.33 s`, `max=5.00 s`), `0` unsound** | `8/12` feas, `2` Opt, `8` overruns (`sgm=4.23 s`) | Primal **`4W/4T/4L`** · Dual `0W/4T/4L` (**`1.27×` faster SGM**) |
 | **`tmp86_coll_ind` (`12` coll.+ind.)** | `2.0 s` | **`8/12` feas, `2` Opt, `0` overruns (`max=2.02 s`), `0` unsound** | `6/12` feas, `2` Opt, `3` overruns, `4` `READ_ERR` | Primal **`4W/4T/4L`** · Dual `2W/2T/4L` |
@@ -37,7 +37,7 @@ Implemented, formally proven, verified (**434 / 434 tests PASS**, zero Clippy wa
 | **HONEST NON-DEV SUBSET (`89` MODELS)** | `2–5 s` | **`61/89` (`68.5%`) feas, `12` Opt, `0/89` overruns, `0/89` unsound** | `48/89` (`53.9%`) feas, `11` Opt, `38/89` overruns | **Primal `32W / 38T / 19L` (`1.68×` W/L) · Dual `9W / 26T / 30L`** |
 
 ### Medium-Horizon `15.0 s` Held-Out Benchmark (`specs94_heldout`, 12 models, SHA-256 `a195f7163dd3c9fc...`)
-* **EdgeSolver Wave 15:** **`9/12` feas, `2` Opt, `0/12` overruns (`max=15.00 s`, `sgm=9.27 s`), `0/12` unsound** (`ab51-40-100`: `-9.235B` vs HiGHS `-0.458B`, `20×` better primal; `satellites4-25`: LB `-42` beats HiGHS `-51`; `dale-cta`: LB `+0.07` beats HiGHS `0.00`; `gsvm2rl3`: `0.34` ties opt; `drayage-25-27`: `105,489 / 97,790`; `neos-827015`: LB `1.94` vs HiGHS `2.10`; `proteindesign`: LB `1,174` vs HiGHS `1,187`).
+* **Kortral Wave 15:** **`9/12` feas, `2` Opt, `0/12` overruns (`max=15.00 s`, `sgm=9.27 s`), `0/12` unsound** (`ab51-40-100`: `-9.235B` vs HiGHS `-0.458B`, `20×` better primal; `satellites4-25`: LB `-42` beats HiGHS `-51`; `dale-cta`: LB `+0.07` beats HiGHS `0.00`; `gsvm2rl3`: `0.34` ties opt; `drayage-25-27`: `105,489 / 97,790`; `neos-827015`: LB `1.94` vs HiGHS `2.10`; `proteindesign`: LB `1,174` vs HiGHS `1,187`).
 * **HiGHS 1.16.1 (4t):** `11/12` feas, `2` Opt, `8/12` overruns (`max=16.75 s`, `sgm=9.45 s`) — pulls ahead between `5 s` and `15 s` via periodic in-tree RINS/DINS/Local-Branching LNS sub-MIPs (`dale-cta 5.43`, `neos-827015 3.16`, `map14860-20 -832/-977`) and supernodal barrier on 164k-var grids, pinpointing Wave 16's exact engineering targets.
 
 ---
@@ -47,4 +47,4 @@ Implemented, formally proven, verified (**434 / 434 tests PASS**, zero Clippy wa
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **434 / 434 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **21 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **21 zero-`sorry` Lean 4 core theorems**

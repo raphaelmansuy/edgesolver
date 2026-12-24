@@ -8,7 +8,7 @@ Starting from 40d3f5d, remove the 31 previous models from the [MIPLIB 2017 bench
 
 The baseline found 6 of 8 incumbents. It lost twice to HiGHS and once to SCIP on comparable primals, and four times to HiGHS and twice to SCIP on duals. Both missing incumbents were timtab1. The final solver found 8 of 8. Each table entry lists the minimization objective followed by its lower bound. A single value in a field means both seeds agreed at the shown precision. Limits were two seconds.
 
-| Instance | Baseline before tuning | Final EdgeSolver | HiGHS 1.16.1 | SCIP 10.0.2 |
+| Instance | Baseline before tuning | Final Kortral | HiGHS 1.16.1 | SCIP 10.0.2 |
 |---|---:|---:|---:|---:|
 | markshare2 | 61 or 73 / 0 | **33 / 0** | 58 / 0 | 63 or 51 / 0 |
 | neos5 | 15 / 14 | **15 / 14** | 15 / 13.75 | 15 / 13.67 or 13.92 |
@@ -22,15 +22,15 @@ Wins / ties / losses compare only finite pairs, within relative or absolute tole
 | 2 seconds | 4 / 4 / 0 | 6 / 2 / 0 | 6 / 2 / 0 | 6 / 2 / 0 |
 | 1 second | 4 / 3 / 0 | 6 / 2 / 0 | 6 / 0 / 0 | 6 / 2 / 0 |
 
-The audit also checks the strongest peer endpoint recorded on each model and seed across the two-second development panels. EdgeSolver did not prove optimality on these four instances. In particular, the reference costs of 1 for markshare2 and 764,772 for timtab1 leave significant work. A [longer HiGHS solve](unseen/reference.json) confirmed the neos5 optimum of 15.
+The audit also checks the strongest peer endpoint recorded on each model and seed across the two-second development panels. Kortral did not prove optimality on these four instances. In particular, the reference costs of 1 for markshare2 and 764,772 for timtab1 leave significant work. A [longer HiGHS solve](unseen/reference.json) confirmed the neos5 optimum of 15.
 
 ## Regression panel
 
 [Seed 0](unseen/all0.csv) · [Seed 1](unseen/all1.csv) · [Matched nodes](unseen/repeat_nodes.csv)
 
-The final build delivered feasible points in 62 of 62 runs across the previous 31 cases. HiGHS delivered 53 and SCIP 56. Primal comparisons were 41 / 12 / 0 against HiGHS and 45 / 11 / 0 against SCIP. Dual comparisons were 50 / 12 / 0 and 52 / 10 / 0 respectively. On ns1208400, the two EdgeSolver times were 0.052 and 0.055 seconds. Neither peer produced a point on this case within the budget.
+The final build delivered feasible points in 62 of 62 runs across the previous 31 cases. HiGHS delivered 53 and SCIP 56. Primal comparisons were 41 / 12 / 0 against HiGHS and 45 / 11 / 0 against SCIP. Dual comparisons were 50 / 12 / 0 and 52 / 10 / 0 respectively. On ns1208400, the two Kortral times were 0.052 and 0.055 seconds. Neither peer produced a point on this case within the budget.
 
-The comparison against 40d3f5d includes one timed primal decline on neos-3083819-nubu seed 1 and three timed bound declines on mas74 both seeds and mas76 seed 1. The revised solver reached fewer nodes in each case. Replaying each at equal node limits tied both endpoints. This controls for node throughput and does not establish equal wall-clock speed. The maximum measured time on the final two-second regression panel was 2.070 seconds for EdgeSolver, 3.264 for HiGHS and 2.052 for SCIP. The four-model serial tests and three-worker regression panel are reported separately.
+The comparison against 40d3f5d includes one timed primal decline on neos-3083819-nubu seed 1 and three timed bound declines on mas74 both seeds and mas76 seed 1. The revised solver reached fewer nodes in each case. Replaying each at equal node limits tied both endpoints. This controls for node throughput and does not establish equal wall-clock speed. The maximum measured time on the final two-second regression panel was 2.070 seconds for Kortral, 3.264 for HiGHS and 2.052 for SCIP. The four-model serial tests and three-worker regression panel are reported separately.
 
 ## Why ns1208400 needs two interpretations
 

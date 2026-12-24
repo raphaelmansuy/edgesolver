@@ -1,6 +1,6 @@
 # Spec 111 · Wave 21 — Full WebAssembly (`wasm32-unknown-unknown`) Engine Portability, Browser SDK, Web Worker Solve App & Real V8 MIPLIB Verification (`bindings/wasm/`)
 
-Made the entire **EdgeSolver** multi-paradigm engine (**LP, MILP, MPS + `INDICATORS`, CPLEX `.lp`, AMPL `.nl`, FlatZinc `.fzn` CP-SAT, CVRP Routing, HXM, NLP/MINLP, and IIS Conflict Refiner**) **100% runtime-safe and verified in WebAssembly (`wasm32-unknown-unknown`)** while preserving `#![forbid(unsafe_code)]` in the root crate and zero new external Cargo dependencies.
+Made the entire **Kortral** multi-paradigm engine (**LP, MILP, MPS + `INDICATORS`, CPLEX `.lp`, AMPL `.nl`, FlatZinc `.fzn` CP-SAT, CVRP Routing, HXM, NLP/MINLP, and IIS Conflict Refiner**) **100% runtime-safe and verified in WebAssembly (`wasm32-unknown-unknown`)** while preserving `#![forbid(unsafe_code)]` in the root crate and zero new external Cargo dependencies.
 
 ---
 
@@ -8,20 +8,20 @@ Made the entire **EdgeSolver** multi-paradigm engine (**LP, MILP, MPS + `INDICAT
 
 1. **Portable Monotonic Clock (`src/time.rs`):**
    * On native targets: zero-cost re-export of `std::time::Instant`.
-   * On `wasm32-unknown-unknown`: eliminates every `std::time::Instant::now()` runtime panic across all 117 files via a zero-`unsafe` `OnceLock<fn() -> f64>` host clock hook (`edgesolver::time::install_clock`), wired by `bindings/wasm` to JS `performance.now()` (`env.edgesolver_now_ms`) with an automatic atomic monotonic fallback.
+   * On `wasm32-unknown-unknown`: eliminates every `std::time::Instant::now()` runtime panic across all 117 files via a zero-`unsafe` `OnceLock<fn() -> f64>` host clock hook (`kortral::time::install_clock`), wired by `bindings/wasm` to JS `performance.now()` (`env.kortral_now_ms`) with an automatic atomic monotonic fallback.
 2. **Portable Scoped Parallelism (`src/parallel.rs`):**
    * On native targets: zero-cost re-export of `std::thread::scope`.
    * On `wasm32-unknown-unknown`: executes all 17 fork-join parallel scopes cleanly on the WASM stack with zero thread-spawn panics, and disables cooperative multi-thread sleep loops (`cdcl`, `async_bc`) and OS subprocess GPU probes (`gpu.rs`).
 3. **Production WASM Crate, ESM/TS SDK & Zero-Backend Web Worker App (`bindings/wasm/`):**
-   * `bindings/wasm/src/lib.rs`: exports `edgesolver_wasm_alloc`, `edgesolver_wasm_free`, `edgesolver_wasm_version`, `edgesolver_wasm_solve_hxm`, `edgesolver_wasm_solve_mps`, `edgesolver_wasm_solve_lp`, `edgesolver_wasm_solve_nl`, `edgesolver_wasm_solve_fzn`, `edgesolver_wasm_solve_lp_json`, `edgesolver_wasm_compute_iis_json`, and `edgesolver_wasm_solve_vrp_json`.
-   * `bindings/wasm/edgesolver.js` + `edgesolver.d.ts`: universal zero-dependency ESM/TypeScript SDK for Chrome, Safari, Firefox, Edge, Web Workers, Node.js, and Deno.
+   * `bindings/wasm/src/lib.rs`: exports `kortral_wasm_alloc`, `kortral_wasm_free`, `kortral_wasm_version`, `kortral_wasm_solve_hxm`, `kortral_wasm_solve_mps`, `kortral_wasm_solve_lp`, `kortral_wasm_solve_nl`, `kortral_wasm_solve_fzn`, `kortral_wasm_solve_lp_json`, `kortral_wasm_compute_iis_json`, and `kortral_wasm_solve_vrp_json`.
+   * `bindings/wasm/kortral.js` + `kortral.d.ts`: universal zero-dependency ESM/TypeScript SDK for Chrome, Safari, Firefox, Edge, Web Workers, Node.js, and Deno.
    * `bindings/wasm/web/index.html` + `worker.js`: zero-backend Web Worker browser studio with presets, drag-and-drop file loading, live deadline control, and structured JSON output.
 
 ---
 
 ## 2. Verified Real V8 WebAssembly Test Results (`node bindings/wasm/test_wasm_node.mjs`)
 
-Built `target/wasm32-unknown-unknown/release/edgesolver_wasm.wasm` (**6.68 MB** release LTO binary, zero Clippy warnings on `wasm32-unknown-unknown`!) and verified end-to-end in Node.js V8:
+Built `target/wasm32-unknown-unknown/release/kortral_wasm.wasm` (**6.68 MB** release LTO binary, zero Clippy warnings on `wasm32-unknown-unknown`!) and verified end-to-end in Node.js V8:
 
 | Test Case (Executed Inside Real V8 WASM) | Status | Verified Result | WASM Wall Time |
 |---|---|---|---:|

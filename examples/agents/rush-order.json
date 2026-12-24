@@ -1,0 +1,22 @@
+{
+  "variables": [
+    {"name": "brackets_week1", "type": "continuous", "lb": 0},
+    {"name": "brackets_week2", "type": "continuous", "lb": 0},
+    {"name": "housings_week1", "type": "continuous", "lb": 0},
+    {"name": "housings_week2", "type": "continuous", "lb": 0},
+    {"name": "rush_week1", "type": "continuous", "lb": 0},
+    {"name": "rush_week2", "type": "continuous", "lb": 0}
+  ],
+  "constraints": [
+    {"name": "brackets_due_week1", "terms": {"brackets_week1": 1}, "sense": ">=", "rhs": 700},
+    {"name": "brackets_due_by_week2", "terms": {"brackets_week1": 1, "brackets_week2": 1}, "sense": ">=", "rhs": 1500},
+    {"name": "housings_due_week1", "terms": {"housings_week1": 1}, "sense": ">=", "rhs": 300},
+    {"name": "housings_due_by_week2", "terms": {"housings_week1": 1, "housings_week2": 1}, "sense": ">=", "rhs": 630},
+    {"name": "rush_order_acme", "terms": {"rush_week1": 1, "rush_week2": 1}, "sense": ">=", "rhs": 500},
+    {"name": "press_hours_week1", "terms": {"brackets_week1": 0.05, "housings_week1": 0.12, "rush_week1": 0.05}, "sense": "<=", "rhs": 80},
+    {"name": "assembly_hours_week1", "terms": {"brackets_week1": 0.03, "housings_week1": 0.1, "rush_week1": 0.03}, "sense": "<=", "rhs": 75},
+    {"name": "press_hours_week2", "terms": {"brackets_week2": 0.05, "housings_week2": 0.12, "rush_week2": 0.05}, "sense": "<=", "rhs": 80},
+    {"name": "assembly_hours_week2", "terms": {"brackets_week2": 0.03, "housings_week2": 0.1, "rush_week2": 0.03}, "sense": "<=", "rhs": 75}
+  ],
+  "objective": {"sense": "min", "terms": {"rush_week1": 1}}
+}

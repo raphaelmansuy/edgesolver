@@ -36,7 +36,7 @@ Reproduced via `tmp/market-env/bin/python -B scripts/phase13-sota-bench.py`:
 
 ### Priority 1 & 2A — MILP Stack vs. 4-Thread HiGHS 1.16.0
 
-| Benchmark | Rows × Cols | ZZ Status | Obj (Exact Match) | ZZ Nodes | ZZ Wall | 4t HiGHS 1.16 Wall | Speedup |
+| Benchmark | Rows × Cols | Kortral Status | Obj (Exact Match) | Kortral Nodes | Kortral Wall | 4t HiGHS 1.16 Wall | Speedup |
 |---|---:|---|---:|---:|---:|---:|---:|
 | `nonred_dense_mkp_15x90` (0% presolve) | 15 × 90 | `Optimal` | `-3052.0` | 2,149 | **65.4 ms** | 475.7 ms | **7.28× faster** |
 | `coupled_50500_cfl_milp` | 50,500 × 50,500 | `Optimal` | `227970.0` | 1 | **84.9 ms** | 521.9 ms | **6.15× faster** |
@@ -45,7 +45,7 @@ Reproduced via `tmp/market-env/bin/python -B scripts/phase13-sota-bench.py`:
 
 ### Priority 2B — Hybrid CDCL + Embedded Dual Simplex LP vs. 4-Thread OR-Tools CP-SAT 9.15.6755
 
-| Benchmark | ZZ Status | Obj | ZZ Wall | 4t CP-SAT 9.15 Wall | Speedup |
+| Benchmark | Kortral Status | Obj | Kortral Wall | 4t CP-SAT 9.15 Wall | Speedup |
 |---|---|---:|---:|---:|---:|
 | `hardest_sudoku_inkala` | `Optimal` | — | **15.7 ms** | 52.4 ms | **3.33× faster** |
 | `nqueens_50` | `Optimal` | — | **13.8 ms** | 50.7 ms | **3.66× faster** |
@@ -71,7 +71,7 @@ Reproduced via `tmp/market-env/bin/python -B scripts/phase13-sota-bench.py`:
 
 ### Priority 4B — Real CVRPLIB Augerat Instances via Exact Branch-Price-and-Cut (`vrp_cg.rs`)
 
-| CVRPLIB Instance | Known BKS | ZZ Status | ZZ UB | ZZ Certified LB | Certified Gap | Wall Time |
+| CVRPLIB Instance | Known BKS | Kortral Status | Kortral UB | Kortral Certified LB | Certified Gap | Wall Time |
 |---|---:|---|---:|---:|---:|---:|
 | `A-n32-k5` | 784 | **`Optimal`** | **784** | **784** | **`0.00%`** | **0.32 s** |
 | `A-n37-k5` | 669 | **`Optimal`** | **669** | **669** | **`0.00%`** | **0.64 s** |
@@ -85,6 +85,6 @@ Reproduced via `tmp/market-env/bin/python -B scripts/phase13-sota-bench.py`:
 - `cargo fmt --check`: **PASS**
 - `cargo clippy --locked --all-targets -- -D warnings`: **PASS** (zero warnings)
 - `cargo test --locked --release`: **173 / 173 PASS** (60 unit + 112 integration including `tests/phase13.rs` + 1 doc-test)
-- `bindings/c-abi` (`libzz_capi.dylib`) & `accelerators/metal` (`zz-metal`): **BOTH BUILD CLEANLY**
+- `bindings/c-abi` (`libkortral_capi.dylib`) & `accelerators/metal` (`kortral-metal`): **BOTH BUILD CLEANLY**
 - `python3 scripts/vendor.py --check-quality`: **33 / 33 PASS**
 - Root crate invariants preserved: `#![forbid(unsafe_code)]`, **zero external Cargo dependencies** (`Cargo.toml` untouched).

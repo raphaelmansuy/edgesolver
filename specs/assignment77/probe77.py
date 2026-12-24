@@ -49,7 +49,7 @@ def program():
     )
     return (
         """
-use edgesolver::{lp::LinearProgram,mip::eval_primal};
+use kortral::{lp::LinearProgram,mip::eval_primal};
 use std::time::Instant;
 """
         + rng[rng.index("struct Rng") :]
@@ -82,7 +82,7 @@ pub fn probe(lp:&LinearProgram){
     assert!(Instant::now()<end);
 }
 }
-fn main(){let lp=edgesolver::mps::parse(&std::fs::read_to_string("tmp/71/uct-subprob.mps").unwrap()).unwrap().lp;test::probe(&lp)}
+fn main(){let lp=kortral::mps::parse(&std::fs::read_to_string("tmp/71/uct-subprob.mps").unwrap()).unwrap().lp;test::probe(&lp)}
 """
     )
 
@@ -100,7 +100,7 @@ def main():
                 "-Awarnings",
                 "-O",
                 "--extern",
-                "edgesolver=target/release/libedgesolver.rlib",
+                "kortral=target/release/libkortral.rlib",
                 "-L",
                 "dependency=target/release/deps",
                 str(path),

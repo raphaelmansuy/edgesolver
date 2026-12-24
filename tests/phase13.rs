@@ -135,7 +135,7 @@ fn priority4b_exact_branch_price_and_cut_certifies_zero_percent_cvrp_optimality(
     let demand = vec![8, 9, 7, 10, 8, 9, 11, 7, 8, 9, 10, 6, 8, 9]; // sum = 119, cap = 35 => >= 4 routes!
     let cap = 35i32;
 
-    // First find primal solution via ZZ's CVRP solver (in HXM), then certify with BPC!
+    // First find primal solution via Kortral's CVRP solver (in HXM), then certify with BPC!
     let mut lines = String::from("function input() {\n");
     lines.push_str(&format!("    N = {n}; K = 5; Q = {cap};\n"));
     for (i, &d) in demand.iter().enumerate() {

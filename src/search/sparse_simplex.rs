@@ -743,7 +743,6 @@ impl SparseBasis {
     /// Precondition: `work` and `out` are ALL ZERO on entry; `work` is restored to ALL ZERO on exit,
     /// and `nz_out` lists every nonzero index in `out` (caller clears `out[i] = 0.0` for `&i in nz_out`).
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn btran_unit(
         &self,
         leave_r: usize,

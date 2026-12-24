@@ -1,6 +1,6 @@
-# Reproduce the EdgeSolver audit
+# Reproduce the Kortral audit
 
-[Assessment](../67-edgesolver-assessment.md) · [Frozen sample](panel.csv) · [Main results](results.csv) · [Serial checks](serial.csv) · [Permutations](order.csv) · [MPS probes](probes.csv) · [Sparse solutions](witnesses.json)
+[Assessment](../67-kortral-assessment.md) · [Frozen sample](panel.csv) · [Main results](results.csv) · [Serial checks](serial.csv) · [Permutations](order.csv) · [MPS probes](probes.csv) · [Sparse solutions](witnesses.json)
 
 Run from the project root with Python assertions enabled. The historical comparisons and new score tables can be recomputed offline with no solver libraries.
 
@@ -10,7 +10,7 @@ python3 specs/unseen/review.py
 python3 specs/covers/review.py
 ```
 
-Paired fields print EdgeSolver wins / ties / losses / EdgeSolver only / peer only / neither. For each order comparison the first solver is the permuted run. Finite minimization objectives favor smaller values and finite lower bounds favor larger values. Ties use Python math.isclose with both tolerances 1e−6. Reference proximity uses absolute difference divided by max(1, absolute reference). An absent solution earns no hit. Lower bound checks compare against all accepted objectives for the same run and the available reference. A noncontradiction check cannot certify a bound.
+Paired fields print Kortral wins / ties / losses / Kortral only / peer only / neither. For each order comparison the first solver is the permuted run. Finite minimization objectives favor smaller values and finite lower bounds favor larger values. Ties use Python math.isclose with both tolerances 1e−6. Reference proximity uses absolute difference divided by max(1, absolute reference). An absent solution earns no hit. Lower bound checks compare against all accepted objectives for the same run and the available reference. A noncontradiction check cannot certify a bound.
 
 ## Environment and selection
 
@@ -50,6 +50,6 @@ python3 specs/audit67/serial.py > tmp/audit67/serial.csv
 
 The first command replays the archived 73 + 34 + 26 assignments against original MPS files read by SCIP, checking input hashes, original-space feasibility and objective. Missing entries in a sparse assignment are zero. The live runner first checks domains, integrality, row activities and objective using the HiGHS matrix and NumPy. Maximum violation is 1e−6 and objective agreement uses relative 1e−8 or absolute 1e−6. This gives each solver a check through a different parser. The probe files intentionally test parser disagreements and are scored analytically, outside this archive.
 
-The main run rotates solver order with three concurrent processes. EdgeSolver time covers the CLI. Peer time covers optimization after import. HiGHS threads and SCIP parallel/maxnthreads are set to four. The latter does not force concurrent SCIP. EdgeSolver's tree uses at most four workers. Actual CPU use is unmatched. The serial check runs one solver at a time on the same models with seed zero at two seconds. The permutation test shuffles constraint definitions and intact column blocks within marker segments, leaving the objective and variable names intact. It verifies the named matrices, domains, sense, costs and offset for equality via HiGHS. Seeds 67 and 68 select permutations only. Solver seed stays zero.
+The main run rotates solver order with three concurrent processes. Kortral time covers the CLI. Peer time covers optimization after import. HiGHS threads and SCIP parallel/maxnthreads are set to four. The latter does not force concurrent SCIP. Kortral's tree uses at most four workers. Actual CPU use is unmatched. The serial check runs one solver at a time on the same models with seed zero at two seconds. The permutation test shuffles constraint definitions and intact column blocks within marker segments, leaving the objective and variable names intact. It verifies the named matrices, domains, sense, costs and offset for equality via HiGHS. Seeds 67 and 68 select permutations only. Solver seed stays zero.
 
 The last three commands deliberately leave the recorded CSVs unchanged. To archive another run, work in a separate copy of this directory under specs, replace the three CSVs there with the fresh outputs and run that copy's replay.py with --pack immediately after all runs, followed by score.py. The pack option reads per-run temporary vectors and replaces that copy's witnesses.json. Wall-clock runs can change with system load. The MPS probe test records observed failures so corrected versions should differ.

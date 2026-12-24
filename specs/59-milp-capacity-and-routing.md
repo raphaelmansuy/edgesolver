@@ -2,13 +2,13 @@
 
 [Reproduce the experiments](capacity/README.md) · [Previous study](58-milp-dual-progress.md) · [Final seed 0](capacity/final0.csv) · [Final seed 1](capacity/final1.csv)
 
-The main result is on `n5-3`. EdgeSolver found an objective of **8,325** and a lower bound of **7,975.28** on both seeds. The remaining gap was **4.20%**. HiGHS returned bounds of 7,832.32 and 7,791.54 and objectives of 11,140 and 12,325 in the paired runs. The [reference objective](assessment/reference.csv) is 8,105. The [saved plan](capacity/network.json) is feasible and costs 220 more than that reference.
+The main result is on `n5-3`. Kortral found an objective of **8,325** and a lower bound of **7,975.28** on both seeds. The remaining gap was **4.20%**. HiGHS returned bounds of 7,832.32 and 7,791.54 and objectives of 11,140 and 12,325 in the paired runs. The [reference objective](assessment/reference.csv) is 8,105. The [saved plan](capacity/network.json) is feasible and costs 220 more than that reference.
 
 General MILP performance still trails HiGHS. On a fixed subset of 21 models with reference values and complete results across both seeds, the pooled median gap decreased from **10.14% to 6.81%**. HiGHS achieved **4.94%** and SCIP **19.90%**.
 
 ## What the paired runs measure
 
-The baseline is `903f6fb`, [merged into main](https://github.com/raphaelmansuy/edgesolver/commit/74c5a108f7fbfe48700fb88258fef2c7e02790d3). All four solvers ran on the same 31 MPS files on an Apple M4 Max, with a nominal two-second limit per solver and three concurrent instance jobs. As in the earlier study, the general panel excludes `markshare_4_0`, `tr12-30` and `p200x1188c`. These are development results on a small, reused panel. Seed variation and competition for CPU time matter. Some benchmark jobs overlapped separate diagnostic runs on the host.
+The baseline is `903f6fb`, [merged into main](https://github.com/raphaelmansuy/kortral/commit/74c5a108f7fbfe48700fb88258fef2c7e02790d3). All four solvers ran on the same 31 MPS files on an Apple M4 Max, with a nominal two-second limit per solver and three concurrent instance jobs. As in the earlier study, the general panel excludes `markshare_4_0`, `tr12-30` and `p200x1188c`. These are development results on a small, reused panel. Seed variation and competition for CPU time matter. Some benchmark jobs overlapped separate diagnostic runs on the host.
 
 | Measure on the 28 general cases | Seed 0 | Seed 1 |
 |---|---:|---:|

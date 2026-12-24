@@ -1,5 +1,5 @@
 //! Diagnostic with a five-second internal budget and the same node cap in both builds.
-use edgesolver::{mip::solve_mip, mps::parse};
+use kortral::{mip::solve_mip, mps::parse};
 use std::time::Instant;
 
 fn main() {

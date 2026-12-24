@@ -1,5 +1,5 @@
 // Compiled with the production propagation routine and clique generator by proof81.py.
-use edgesolver::{
+use kortral::{
     crossover::ipm_crossover_to_basis,
     ipm::solve_ipm,
     lp::LinearProgram,

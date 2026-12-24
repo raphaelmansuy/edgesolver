@@ -7,9 +7,9 @@
 
 ## Executive Summary
 
-Phase 11 implements the **three highest-leverage architectural upgrades** identified in our first-principles SOTA gap analysis—every benchmark below compares ZZ Solver (cold CLI subprocess) head-to-head against **in-process 4-thread C++ HiGHS 1.16** and **in-process 4-thread C++ Google OR-Tools CP-SAT 9.15**:
+Phase 11 implements the **three highest-leverage architectural upgrades** identified in our first-principles SOTA gap analysis—every benchmark below compares Kortral (cold CLI subprocess) head-to-head against **in-process 4-thread C++ HiGHS 1.16** and **in-process 4-thread C++ Google OR-Tools CP-SAT 9.15**:
 
-| Pillar | Benchmark Instance | Scale | ZZ Solver (Phase 11) | 4-Thread SOTA Baseline | Speedup / Verification |
+| Pillar | Benchmark Instance | Scale | Kortral (Phase 11) | 4-Thread SOTA Baseline | Speedup / Verification |
 |---|---|---|---|---|---|
 | **1A · Industrial Coupled MILP** | `coupled_2500_cfl_milp` | 2,500 rows · 2,500 cols · 100 binaries | **`Optimal` · 23.1 ms** (`22,425.0`, 51 nodes) | HiGHS 1.16 (4t): `41.9 ms` (`22,425.0`) | **1.81× faster than 4t HiGHS** (**273× faster** than Phase 10's `6,306 ms`!) |
 | **1B · Massive 50.5k Coupled MILP** | `coupled_50500_cfl_milp` | 50,500 rows · 50,500 cols · 500 binaries · 150.5k nnz | **`Optimal` · 186.9 ms** (`227,970.0`, 314 nodes) | HiGHS 1.16 (4t): `522.5 ms` (`227,970.0`) | **2.79× faster than 4t HiGHS**, exact proven optimum (`0.0%` gap) |
@@ -28,7 +28,7 @@ Phase 11 implements the **three highest-leverage architectural upgrades** identi
 
 ### 1. Pillar 1 — Gurobi/HiGHS-Class Industrial Presolve + Hypersparse Simplex (`src/search/presolve.rs`, `src/search/sparse_simplex.rs`, `src/search/cuts.rs`, `src/search/mip.rs`)
 - **Savelsbergh (1994) Fast Sparse 0-1 Binary Probing (`probe_binaries`)**: Runs $O(\text{local degree})$ BFS FBBT with $O(|\text{trail}|)$ zero-allocation undo on highest-degree binaries, automatically proving permanent binary fixings, cover clauses ($y_a + y_b \ge 1$), implications ($y_a \le y_b$), and cliques ($y_a + y_b \le 1$).
-- **Achterberg et al. (2020) Dual-Forced Equality Conversion + Zero-Fill Doubleton Continuous Substitution + Parallel Continuous Column & Matching Binary VUB Aggregation** (with exact reverse-replay `PostRule::Subst` and `PostRule::Split` postsolve): Collapses `coupled_2500_cfl_milp` from `2,500 × 2,500` to `200 × 200` in **1 millisecond** (matching HiGHS’s presolve reduction) and collapses `coupled_50500_cfl_milp` so ZZ beats 4-thread HiGHS by **2.79×** (`186.9 ms` vs. `522.5 ms`).
+- **Achterberg et al. (2020) Dual-Forced Equality Conversion + Zero-Fill Doubleton Continuous Substitution + Parallel Continuous Column & Matching Binary VUB Aggregation** (with exact reverse-replay `PostRule::Subst` and `PostRule::Split` postsolve): Collapses `coupled_2500_cfl_milp` from `2,500 × 2,500` to `200 × 200` in **1 millisecond** (matching HiGHS’s presolve reduction) and collapses `coupled_50500_cfl_milp` so Kortral beats 4-thread HiGHS by **2.79×** (`186.9 ms` vs. `522.5 ms`).
 - **Hypersparse `nz_alpha` Dual Simplex (`src/search/sparse_simplex.rs`)**: Tracks only the nonzero columns touched by `rho[i]`, shrinking both the Harris two-pass BFRT ratio test and dual reduced-cost update from $O(n + m)$ to $O(|\text{nnz}(\alpha)|)$.
 - **Disaggregated VUB Cuts (`separate_disaggregated_vub_cuts` in `src/search/cuts.rs`)**: Separates violated $x_j \le u_j y$ cuts directly from Big-M capacity rows, plus calibrated root `feasibility_jump` step budgets in `mip.rs`.
 

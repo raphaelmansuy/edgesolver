@@ -1,5 +1,5 @@
 //! Diagnostic example for matched node budgets without wall-time stopping.
-use edgesolver::{mip::solve_mip, mps};
+use kortral::{mip::solve_mip, mps};
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let model = mps::parse(&std::fs::read_to_string(&args[1]).unwrap()).unwrap();

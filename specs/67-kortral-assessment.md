@@ -1,4 +1,4 @@
-# How close is EdgeSolver to leading the field?
+# How close is Kortral to leading the field?
 
 **21 December 2026 · v0.2.0 · main at 8b68a0f · local audit of the unchanged release binary, with separate checkers**
 
@@ -6,12 +6,12 @@
 
 ## Decision
 
-**EdgeSolver has a credible opportunity to lead in large fixed-route job-shop scheduling. General optimization leadership is far away.** I would fund a supervised scheduling pilot, keep routing in comparative trials, and block unattended use of arbitrary MPS files until two reproducible wrong answers are fixed. I would stop using zero losses on the development panel as a release objective.
+**Kortral has a credible opportunity to lead in large fixed-route job-shop scheduling. General optimization leadership is far away.** I would fund a supervised scheduling pilot, keep routing in comparative trials, and block unattended use of arbitrary MPS files until two reproducible wrong answers are fixed. I would stop using zero losses on the development panel as a release objective.
 
 The strongest asset is the ability to exploit structure to make a large decision cheap. The largest risk is confusing success on a recognized representation with success on its underlying problem. Three observations changed my assessment.
 
 1. Two tiny MPS models produced incorrect `Optimal` results with zero reported gap and zero reported violation. One even fooled the usual comparison solver.
-2. The prior development results are real. On a fresh sample, EdgeSolver went from finding points in every development run to finding them on seven of twelve feasible models. Five times the budget improved objectives and bounds on some models but did not recover any of the five missing plans.
+2. The prior development results are real. On a fresh sample, Kortral went from finding points in every development run to finding them on seven of twelve feasible models. Five times the budget improved objectives and bounds on some models but did not recover any of the five missing plans.
 3. Simply permuting columns took a recent headline result from a 47 ms numerical optimum to no incumbent in two seconds. A different specialized method survived both permutations and retained its proof. These are different engineering outcomes and should be rewarded differently.
 
 ## 1. Define the ambition so it can be tested
@@ -26,7 +26,7 @@ Even for one fully specified minimization model, the customer might value the fi
 
 I used the [published MPS grammar for objective sense and named bounds](https://docs.gurobi.com/projects/optimizer/en/current/reference/fileformats/modelformats.html). Both answers follow directly from the variable domains. The [four files](audit67/probes/) differ within each pair by a line break or a bound-set name. All twelve solver calls reported optimality.
 
-| Input | Mathematical optimum | EdgeSolver | HiGHS 1.16.1 | SCIP 10.0.2 |
+| Input | Mathematical optimum | Kortral | HiGHS 1.16.1 | SCIP 10.0.2 |
 |---|---:|---:|---:|---:|
 | [Inline OBJSENSE MAX](audit67/probes/inline.mps) | 7 | **0** | 7 | 7 |
 | [MAX on following line](audit67/probes/split.mps) | 7 | 7 | 7 | 7 |
@@ -45,20 +45,20 @@ I used the [published MPS grammar for objective sense and named bounds](https://
 
 I rescored [the previous 31 models](unseen/all0.csv) and [the next four](unseen/check20.csv) across both seeds using the final swap66 columns, before the last Clippy edit. All 35 had informed development. The two experiments used different concurrency. The pooled numbers describe development outcomes.
 
-| Two seconds × two seeds | EdgeSolver | HiGHS | SCIP |
+| Two seconds × two seeds | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|
 | Accepted incumbents | 70/70 | 61/70 | 64/70 |
 | Solver-reported optimal | 26/70 | 4/70 | 4/70 |
 | Reference objective matches where available | 41/66 | 14/66 | 11/66 |
 | Within 1% of reference | 51/66 | 30/66 | 22/66 |
 
-On shared finite objectives, EdgeSolver scored 45 wins, 16 ties and zero losses against HiGHS, and 51/13/0 against SCIP. Lower bounds scored 56/14/0 and 58/12/0. Two models lacked references in this comparison. Seeds repeat models. A better incumbent than both peers can still be far from optimal, as on markshare2 with 33 against a reference of 1. On the positive side, I reran the [independent lot-sizing calculation](covers/prove_lots.py) for tr12-30 and the [schedule and cut checks](unseen/verify.py). Those results have mathematical substance.
+On shared finite objectives, Kortral scored 45 wins, 16 ties and zero losses against HiGHS, and 51/13/0 against SCIP. Lower bounds scored 56/14/0 and 58/12/0. Two models lacked references in this comparison. Seeds repeat models. A better incumbent than both peers can still be far from optimal, as on markshare2 with 33 against a reference of 1. On the positive side, I reran the [independent lot-sizing calculation](covers/prove_lots.py) for tr12-30 and the [schedule and cut checks](unseen/verify.py). Those results have mathematical substance.
 
 ### What transferred
 
 I froze [14 additional inputs](audit67/panel.csv) from the [240-model MIPLIB benchmark](https://miplib.zib.de/index.html) by deterministic hash and nonzero-count strata before running this comparison. Twelve have finite references and two are infeasible. The size cap was 150,000 nonzeros. All finite cases carry MIPLIB's easy label. Some are related to development families. This is a test of new files, with no assurance of family independence. The sample can disprove a universal claim. It cannot estimate a population win rate or isolate the effect of tuning from differences in difficulty.
 
-| Fresh feasible models, out of 12 | EdgeSolver | HiGHS | SCIP |
+| Fresh feasible models, out of 12 | Kortral | HiGHS | SCIP |
 |---|---:|---:|---:|
 | Feasible at 2 s, seeds 0 / 1 | 7 / 7 | 9 / 9 | 8 / 7 |
 | Feasible at 2 s, serial repeat of seed 0 | 7 | 9 | 8 |
@@ -69,9 +69,9 @@ I froze [14 additional inputs](audit67/panel.csv) from the [240-model MIPLIB ben
 | Reported optimal at 10 s | 2 | 3 | 2 |
 | Lower bound within 1% of reference at 10 s | 5 | 7 | 7 |
 
-At ten seconds EdgeSolver tied HiGHS twice and lost five times on the seven shared points. HiGHS alone found four more. Neither found a point on elvire. Against SCIP the record was two wins, one tie, four losses, one SCIP-only solution and four joint misses. On twelve finite lower-bound pairs EdgeSolver scored **1/7/4 against HiGHS and 2/5/5 against SCIP**. In each two-second seed it won two shared primals against HiGHS. The short-budget lead on those cases did not survive the longer comparison.
+At ten seconds Kortral tied HiGHS twice and lost five times on the seven shared points. HiGHS alone found four more. Neither found a point on elvire. Against SCIP the record was two wins, one tie, four losses, one SCIP-only solution and four joint misses. On twelve finite lower-bound pairs Kortral scored **1/7/4 against HiGHS and 2/5/5 against SCIP**. In each two-second seed it won two shared primals against HiGHS. The short-budget lead on those cases did not survive the longer comparison.
 
-| Model, 10 s | Reference | EdgeSolver U / L | HiGHS U / L | SCIP U / L |
+| Model, 10 s | Reference | Kortral U / L | HiGHS U / L | SCIP U / L |
 |---|---:|---:|---:|---:|
 | mc11 | 11689 | 12112 / 9875 | 11689 / 11551 | 11698 / 11570.79 |
 | neos-5075914-elvire | 323.84 | — / 278.79 | — / 277.82 | — / 280.48 |
@@ -88,9 +88,9 @@ At ten seconds EdgeSolver tied HiGHS twice and lost five times on the seven shar
 
 U is an accepted feasible objective, L is a reported lower bound and a dash is a missing plan. Values above are rounded for reading. [Full precision](audit67/results.csv) determines scoring. The proximity denominator is max(1, |reference|), including negative objectives. Reference matches and optimal statuses count separately.
 
-**Infeasibility is a separate product capability.** On neos859080 the ten-second run ended Unknown for EdgeSolver after 13,803 nodes. HiGHS and SCIP reported infeasible in 0.077 and 0.346 seconds. All three left fhnw-binpack4-4 unresolved. Unknown is an honest outcome. A customer trying to diagnose an impossible plan still has no answer.
+**Infeasibility is a separate product capability.** On neos859080 the ten-second run ended Unknown for Kortral after 13,803 nodes. HiGHS and SCIP reported infeasible in 0.077 and 0.346 seconds. All three left fhnw-binpack4-4 unresolved. Unknown is an honest outcome. A customer trying to diagnose an impossible plan still has no answer.
 
-**Evidence limits.** The audit used an Apple M4 Max, three simultaneous jobs, rotating order, native solver defaults with up to four workers requested or allowed, and no pinned cores. CLI time includes launch and serialization while peers time their solve calls. The [serial cross-check](audit67/serial.csv) limits one source of bias. The worst two-second EdgeSolver elapsed time was 2.705 s in the main runs and 2.092 s in the serial run. These data support deadline-quality comparisons under the stated harness. They cannot establish CPU efficiency, hard deadline compliance, energy consumption or commercial parity.
+**Evidence limits.** The audit used an Apple M4 Max, three simultaneous jobs, rotating order, native solver defaults with up to four workers requested or allowed, and no pinned cores. CLI time includes launch and serialization while peers time their solve calls. The [serial cross-check](audit67/serial.csv) limits one source of bias. The worst two-second Kortral elapsed time was 2.705 s in the main runs and 2.092 s in the serial run. These data support deadline-quality comparisons under the stated harness. They cannot establish CPU efficiency, hard deadline compliance, energy consumption or commercial parity.
 
 I checked all **133 returned benchmark assignments** across the main, ordering and serial experiments with a HiGHS matrix plus NumPy and an original-model SCIP replay. All passed. No fresh finite lower bound exceeded a reference or a competing feasible value beyond tolerance. None of those screens proves the search tree, every bound, or infeasibility. The four deliberately constructed parser probes are separate. [Checks, versions and hashes](audit67/README.md).
 
@@ -123,7 +123,7 @@ These are earlier repository measurements except for the new MILP and MPS tests.
 |---|---|---|
 | Fixed-route job shop | [Ten million-operation schedules](assessment/large.csv) independently replayed, mean makespan 3.55% shorter than published Hexaly 16 values on different hardware. In the [242-case one-second experiment](roadmap/shop.csv), both the prior build and the opt-in critical-path experiment beat one-worker CP-SAT 216 times and tied 26. Median elapsed 0.438–0.439 s versus 1.000 s. | **Strongest candidate.** Same 216 wins for both builds means that headline gives no evidence for the incremental change. The experiment's mean change was −0.087%, with its family interval crossing zero. Compare OptalCP, CP Optimizer, Hexaly and CP-SAT at matched horizons, including proof quality. |
 | Flexible scheduling and general CP | [48 generated difference models](roadmap/domains.csv) agreed with enumeration and CP-SAT. A large flexible-shop scale test ran. | Narrow validation. Measure alternative machines, calendars, setups, optional tasks, satisfaction and proof on held-out models. The [2026 MiniZinc results](https://www.minizinc.org/challenge/2026/results/) place CP-SAT first in four categories and QiuQi-MIXSolver first in local search. |
-| Heuristic routing | [100 Set X cases](roadmap/route.csv) scored 73/1/26 versus PyVRP. Mean distance difference −0.13% with paired interval −0.56% to +0.51%. Median elapsed 1.212 versus 1.017 s, EdgeSolver maximum 4.804 s at a nominal second. | Competitive. The win count conceals loss magnitude and time. Match elapsed, fleet semantics, capacities, rounding and vehicle penalties. Compare PyVRP, HGS and Hexaly on distance, then fleet-first and time windows separately. |
+| Heuristic routing | [100 Set X cases](roadmap/route.csv) scored 73/1/26 versus PyVRP. Mean distance difference −0.13% with paired interval −0.56% to +0.51%. Median elapsed 1.212 versus 1.017 s, Kortral maximum 4.804 s at a nominal second. | Competitive. The win count conceals loss magnitude and time. Match elapsed, fleet semantics, capacities, rounding and vehicle penalties. Compare PyVRP, HGS and Hexaly on distance, then fleet-first and time windows separately. |
 | Exact routing | [20 cases with 4–7 customers](roadmap/exact.csv) matched enumeration. [27 Augerat runs](roadmap/augerat.csv) used best-known cutoffs. | Good small-case checks. Require cold starts, retained feasible routes and independently verified pricing bounds on larger instances against an exact branch-price-and-cut solver. |
 | Continuous LP | [31 relaxations](roadmap/lp.csv) were feasible, 29 optimal statuses agreed with HiGHS. Median 20.02 ms CLI versus 3.91 ms in process. | Insufficient scale and unmatched interfaces. Use sparse industrial models, degeneracy, badly scaled matrices, warm reoptimization and explicit rays. The [Mittelmann LP feasibility benchmark](https://plato.asu.edu/ftp/lpfeas.html) also illustrates a distinct target from full optimization. |
 | NLP and energy systems | [Ten equality-constrained quadratics](roadmap/domains.csv) agreed with analytic solutions and SLSQP. | An optimum on a convex quadratic offers little evidence for a nonconvex grid model. Require CUTEst and PGLib-OPF, original residuals, complementarity, stationarity and restoration failures versus Ipopt and a second strong nonlinear solver. Separate local stationarity from global optimality. |

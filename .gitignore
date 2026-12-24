@@ -10,3 +10,5 @@ __pycache__/
 .github/skills/
 specs/**/*.jsonl.gz
 specs/**/*.json.gz
+site/dist/
+.lake/

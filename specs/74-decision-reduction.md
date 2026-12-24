@@ -1,6 +1,6 @@
 # Which decisions actually require search?
 
-[Previous assessment](73-paths-and-covers.md) · [Reproduce the campaign](circuits74/README.md) · [EdgeSolver](circuits74/edge.csv) · [Frozen parent](circuits74/base.csv) · [HiGHS](circuits74/highs.csv) · [SCIP](circuits74/scip.csv)
+[Previous assessment](73-paths-and-covers.md) · [Reproduce the campaign](circuits74/README.md) · [Kortral](circuits74/edge.csv) · [Frozen parent](circuits74/base.csv) · [HiGHS](circuits74/highs.csv) · [SCIP](circuits74/scip.csv)
 
 ## Starting hypothesis and decision
 
@@ -73,7 +73,7 @@ The [independent checker](circuits74/products.py) tabulates all local sign cases
 
 ## Latency, repeatability and verification
 
-At two seconds the incumbent / optimum counts were 10 / 3 for EdgeSolver, 7 / 0 for its parent, 10 / 0 for HiGHS and 8 / 0 for SCIP. No EdgeSolver run on the two- or ten-second panel exceeded the requested limit by more than 10%. This observation does not extend to very short requests.
+At two seconds the incumbent / optimum counts were 10 / 3 for Kortral, 7 / 0 for its parent, 10 / 0 for HiGHS and 8 / 0 for SCIP. No Kortral run on the two- or ten-second panel exceeded the requested limit by more than 10%. This observation does not extend to very short requests.
 
 The [sequential sweep](circuits74/limits.csv) used independent invocations with allowances of 50, 100, 250, 500 and 1,000 ms. Entries are the smallest tested allowance that returned the result, with measured CLI wall time in parentheses. These are sampled outcomes, not internal times to first discovery.
 

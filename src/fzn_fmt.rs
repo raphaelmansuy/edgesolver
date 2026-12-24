@@ -57,7 +57,7 @@ fn strip_annotations(s: &str) -> &str {
     s.split("::").next().unwrap_or(s).trim()
 }
 
-/// Parse a MiniZinc FlatZinc (`.fzn`) file into ZZ Solver's Lazy-Order-Literal `CpModel`!
+/// Parse a MiniZinc FlatZinc (`.fzn`) file into Kortral's Lazy-Order-Literal `CpModel`!
 pub fn parse(src: &str) -> Result<CpModel> {
     let mut names: Vec<String> = Vec::new();
     let mut lo: Vec<i64> = Vec::new();
@@ -671,7 +671,7 @@ pub fn parse(src: &str) -> Result<CpModel> {
     })
 }
 
-/// Solve a parsed FlatZinc `.fzn` model and return standard ZZ Solver `Solution` JSON!
+/// Solve a parsed FlatZinc `.fzn` model and return standard Kortral `Solution` JSON!
 pub fn solve(model: &CpModel, time_limit: Option<Duration>) -> Solution {
     let sol = solve_cp_portfolio(model, time_limit, 0);
     let mut decisions = BTreeMap::new();

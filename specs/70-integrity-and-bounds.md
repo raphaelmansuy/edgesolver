@@ -4,13 +4,13 @@
 
 ## What the evidence establishes
 
-At both two and ten seconds, EdgeSolver returned a checked solution on **12 of 12** models, up from five. Six match the reference and four have matching independently checked lower bounds. No competing solution was better in the last full comparison. Six ten-second bounds lose to HiGHS and seven to SCIP.
+At both two and ten seconds, Kortral returned a checked solution on **12 of 12** models, up from five. Six match the reference and four have matching independently checked lower bounds. No competing solution was better in the last full comparison. Six ten-second bounds lose to HiGHS and seven to SCIP.
 
 This is a development panel. We used these twelve models to guide the algorithms. All measurements below use the same input hashes as the earlier assessment. No model name, source hash, reference objective or external solver result enters the Rust solver. The results say little about how often the structural tests will fire on new models.
 
 ## 1. Check the submitted problem first
 
-Four of five original [LP probes](review69/probes.csv) previously returned 7 when the true optimum was 2. The integer probe even came with a valid proof for the wrong set of rows. The [new reader](../src/lp_fmt.rs) preserves inline section bodies, reads expressions across lines, parses signed and reversed bounds and rejects unsupported or incomplete input. Proof mode additionally rejects lossy decimal conversions, repeated terms and nonzero expression constants. The supported subset is documented in the [CLI guide](../README.md). All five [repeated probes](check70/probes.csv) now return 2 in EdgeSolver, HiGHS and SCIP.
+Four of five original [LP probes](review69/probes.csv) previously returned 7 when the true optimum was 2. The integer probe even came with a valid proof for the wrong set of rows. The [new reader](../src/lp_fmt.rs) preserves inline section bodies, reads expressions across lines, parses signed and reversed bounds and rejects unsupported or incomplete input. Proof mode additionally rejects lossy decimal conversions, repeated terms and nonzero expression constants. The supported subset is documented in the [CLI guide](../README.md). All five [repeated probes](check70/probes.csv) now return 2 in Kortral, HiGHS and SCIP.
 
 The solver includes the certificate's variable ordering in JSON. The [independent verifier](../scripts/check_vipr.py) uses HiGHS to read the source, compares the full multiset of constraint sides including variable bounds, compares integer domains and objective, evaluates the witness with fractions, reconciles the JSON and runs viprchk. It checks that the files did not change during verification. It works at the independent reader's shortest-decimal precision. This is an explicit checking step. A successful viprchk run alone says nothing about a row dropped before export.
 
@@ -20,29 +20,29 @@ The [proof exercise](check70/verify.py) generated and checked 32 models covering
 
 | Seconds | Solver | Points | Match reference | Optimal status | Finite lower bounds | Max elapsed (s) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 | EdgeSolver baseline | 5 | 1 | 0 | 12 | 2.115 |
-| 2 | EdgeSolver v15 | 12 | 6 | 4 | 12 | 2.323 |
+| 2 | Kortral baseline | 5 | 1 | 0 | 12 | 2.115 |
+| 2 | Kortral v15 | 12 | 6 | 4 | 12 | 2.323 |
 | 2 | HiGHS | 7 | 1 | 1 | 10 | 2.581 |
 | 2 | SCIP | 6 | 1 | 0 | 10 | 2.122 |
-| 10 | EdgeSolver baseline | 5 | 1 | 0 | 12 | 10.127 |
-| 10 | EdgeSolver v15 | 12 | 6 | 4 | 12 | 10.116 |
+| 10 | Kortral baseline | 5 | 1 | 0 | 12 | 10.127 |
+| 10 | Kortral v15 | 12 | 6 | 4 | 12 | 10.116 |
 | 10 | HiGHS | 9 | 3 | 1 | 11 | 10.454 |
 | 10 | SCIP | 8 | 2 | 2 | 12 | 10.11 |
 
-Each comparison reads **EdgeSolver wins / ties / losses / EdgeSolver only / opponent only / neither**. Smaller primal values and larger dual values win. Ties and reference matches use relative and absolute tolerances of 10⁻⁶. A match is distinct from a proof.
+Each comparison reads **Kortral wins / ties / losses / Kortral only / opponent only / neither**. Smaller primal values and larger dual values win. Ties and reference matches use relative and absolute tolerances of 10⁻⁶. A match is distinct from a proof.
 
 | Seconds | Compared with | Primal | Dual |
 | ---: | --- | --- | --- |
-| 2 | EdgeSolver baseline | 4/1/0/7/0/0 | 6/5/1/0/0/0 |
+| 2 | Kortral baseline | 4/1/0/7/0/0 | 6/5/1/0/0/0 |
 | 2 | HiGHS | 6/1/0/5/0/0 | 5/1/4/2/0/0 |
 | 2 | SCIP | 5/1/0/6/0/0 | 6/1/3/2/0/0 |
-| 10 | EdgeSolver baseline | 4/1/0/7/0/0 | 6/4/2/0/0/0 |
+| 10 | Kortral baseline | 4/1/0/7/0/0 | 6/4/2/0/0/0 |
 | 10 | HiGHS | 6/3/0/3/0/0 | 4/1/6/1/0/0 |
 | 10 | SCIP | 5/3/0/4/0/0 | 3/2/7/0/0/0 |
 
 Ten-second values below show **incumbent / lower bound**, rounded for display. The [CSV](milp70/final.csv) retains the original precision and elapsed times.
 
-| Model | EdgeSolver baseline | EdgeSolver v15 | HiGHS | SCIP |
+| Model | Kortral baseline | Kortral v15 | HiGHS | SCIP |
 | --- | ---: | ---: | ---: | ---: |
 | cvs16r128-89 | -72 / -128 | -97 / -128 | -87 / -128 | -67 / -127.60578 |
 | nu25-pr12 | 53905 / 53593 | 53905 / 53905 | 53905 / 53900 | 53905 / 53905 |
@@ -92,7 +92,7 @@ For the truss, member stiffness and area determine a positive definite reduced d
 
 Across four complete comparisons and 67 targeted calls, all **292 returned assignments from 451 calls** passed two checks. HiGHS read the original matrix for independent NumPy evaluation, then SCIP checked the saved point in the original model. Maximum allowed absolute constraint, domain or integrality violation was 10⁻⁶. Objective tolerances were 10⁻⁶ absolute and 10⁻⁸ relative. Every finite bound was checked for consistency against the best known reference and saved feasible points. These comparisons can detect contradictions. They do not prove the eight open lower bounds.
 
-The baseline, candidate and two opponents ran with seed zero on the same host under three rotating worker processes. The [adapters](audit67/run.py) set four threads for HiGHS 1.16.1 and a four-thread maximum for SCIP 10.0.2. EdgeSolver used the native release CLI defaults. Process startup, input and output are included for EdgeSolver, while peer timers cover optimization. The tables use nominal limits. The post-refactor two-second spot checks took up to 3.79 seconds end to end. Single-seed timings can vary, especially under contention. [Binary hashes](milp70/binaries.txt) identify all measured versions. The last full comparison used v15. The v16 guard refactor retained the objective and bound on each of the four affected models at both budgets.
+The baseline, candidate and two opponents ran with seed zero on the same host under three rotating worker processes. The [adapters](audit67/run.py) set four threads for HiGHS 1.16.1 and a four-thread maximum for SCIP 10.0.2. Kortral used the native release CLI defaults. Process startup, input and output are included for Kortral, while peer timers cover optimization. The tables use nominal limits. The post-refactor two-second spot checks took up to 3.79 seconds end to end. Single-seed timings can vary, especially under contention. [Binary hashes](milp70/binaries.txt) identify all measured versions. The last full comparison used v15. The v16 guard refactor retained the objective and bound on each of the four affected models at both budgets.
 
 **Regressions against the paired baseline.** At two seconds the rocII-5-11 bound fell from −13.59395 to −15.98867. At ten seconds the truss bound fell from 219,970.36 to 217,782.70, and atlanta-ip moved from 44.98935 to 44.98610. All three gained feasible points. These remain measured losses even though the isolated truss run went the other way.
 

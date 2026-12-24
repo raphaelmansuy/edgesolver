@@ -20,7 +20,7 @@ Build revision `903f6fb` in a separate checkout with `cargo build --release --lo
 ```sh
 mkdir -p tmp/general tmp/bounds
 cargo build --release --locked
-cp target/release/edgesolver tmp/general/paths
+cp target/release/kortral tmp/general/paths
 for seed in 0 1
 do
   python3 specs/general/run.py portfolio paths --seconds 2 --jobs 3 --seed "$seed" > "tmp/bounds/final$seed.csv"

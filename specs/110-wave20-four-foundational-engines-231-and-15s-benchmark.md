@@ -22,7 +22,7 @@ Implemented, wired end-to-end with strict SOLID/DRY modularity under `#![forbid(
 
 ## 2. All-Time Record 231-Model Frozen Real MIPLIB 2017 Benchmark (`scripts/frozen_sota_bench.py --expanded --all231`, Binary SHA-256 `bb9a0d1a48764bde...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver Wave 20 (`453/453` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Edge vs. HiGHS-4t`) |
+| Panel | Budget | Kortral Wave 20 (`453/453` tests) | HiGHS 1.16.1 (4t) | Head-to-Head (`Kortral vs. HiGHS-4t`) |
 |---|---:|---|---|---|
 | **`specs94_heldout` (`12` held-out)** | `5.0 s` | **`9/12` feas, `2` Opt, `0` overruns (`sgm=3.45 s`, `max=4.93 s`), `0` unsound** | `10/12` feas, `2` Opt, `5` overruns (`sgm=3.82 s`) | Primal `2W/4T/6L` · Dual `2W/3T/5L` (**`1.11×` faster SGM**) |
 | **`tmp86_coll_ind` (`12` coll.+ind.)** | `2.0 s` | **`7/12` feas, `2` Opt, `0` overruns (`max=1.95 s`), `0` unsound** | `7/12` feas, `2` Opt, `1` overrun, `4` `READ_ERR` | Primal `3W/5T/4L` · Dual `2W/3T/3L` |
@@ -51,4 +51,4 @@ Implemented, wired end-to-end with strict SOLID/DRY modularity under `#![forbid(
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **453 / 453 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **33 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **33 zero-`sorry` Lean 4 core theorems**

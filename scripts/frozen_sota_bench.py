@@ -179,7 +179,7 @@ def eval_panel(
     }
     print(
         f"[{name:16}] n={len(files):2} @{time_limit:.1f}s | "
-        f"Edge feas={e_feas:2}/{len(files)} opt={e_opt:2} over={e_over} uns={uns} sgm={summary['edge']['sgm_wall_s']:.2f}s max={summary['edge']['max_wall_s']:.2f}s | "
+        f"Kortral feas={e_feas:2}/{len(files)} opt={e_opt:2} over={e_over} uns={uns} sgm={summary['edge']['sgm_wall_s']:.2f}s max={summary['edge']['max_wall_s']:.2f}s | "
         f"HiGHS-{threads}t feas={h_feas:2}/{len(files)} opt={h_opt:2} over={h_over} sgm={summary['highs']['sgm_wall_s']:.2f}s | "
         f"Primal={pw}W/{pt}T/{pl}L Dual={dw}W/{dt_c}T/{dl}L"
     )

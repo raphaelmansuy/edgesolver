@@ -34,7 +34,7 @@ The first pass also showed an objective of 258.14 million on dg012142 against 22
 
 The eight [new instances](transfer93/panel.csv) were selected before tuning using four nonzero-count bands. Two had no detected family overlap with earlier panels. The first evaluation was blind to the candidate's outcomes. The retest reused the same models after seeing those outcomes. No production change branches on a filename, a known answer or a model hash.
 
-| Two-second calls at seed zero | Final Edge | Previous Edge | HiGHS 1.16.1 | SCIP 10.0.2 |
+| Two-second calls at seed zero | Final Kortral | Previous Kortral | HiGHS 1.16.1 | SCIP 10.0.2 |
 |---|---:|---:|---:|---:|
 | Feasible plans on eight fresh models | 6 | 6 | 3 | 3 |
 | Optimal within scoring tolerance on eight | 1 | 1 | 1 | 0 |
@@ -43,7 +43,7 @@ The eight [new instances](transfer93/panel.csv) were selected before tuning usin
 | Optimal within scoring tolerance on all 26 | 5 | 3 | 3 | 5 |
 | Finite lower bounds on all 26 | 26 | 26 | 18 | 17 |
 
-The common harness requests two seconds for each solver. Edge time includes executable startup through process exit. The peers use their internal limits and the recorded time covers the optimization API call. Both peers exceeded two seconds on 21 of 26 seed-zero calls. Their longest times were 13.400 seconds for HiGHS and 5.231 seconds for SCIP. These comparisons measure outcomes under nominal limits. They do not establish equal compute, population-wide leadership or a speed ratio. HiGHS gap stops on manna81 and blend2 are recorded separately under the tighter scoring tolerance. Five related nurse models make the overall panel especially sensitive to scheduling performance.
+The common harness requests two seconds for each solver. Kortral time includes executable startup through process exit. The peers use their internal limits and the recorded time covers the optimization API call. Both peers exceeded two seconds on 21 of 26 seed-zero calls. Their longest times were 13.400 seconds for HiGHS and 5.231 seconds for SCIP. These comparisons measure outcomes under nominal limits. They do not establish equal compute, population-wide leadership or a speed ratio. HiGHS gap stops on manna81 and blend2 are recorded separately under the tighter scoring tolerance. Five related nurse models make the overall panel especially sensitive to scheduling performance.
 
 ### Where the gains stop
 
@@ -51,7 +51,7 @@ The common harness requests two seconds for each solver. Edge time includes exec
 * **manna81** closed at −13,164 on all three seeds and both permutations. A separate integer check verified every coordinate and row. The seed-zero CLI took 0.126 seconds. The old build found the same objective but reported −13,293 as the lower bound.
 * **uccase8** improved from 16,051.89 / 0 to 11,476.86 / 11,039.74 at seed zero. Its lower bound still fell to zero after row permutation. The objective stayed within four units under both reorderings. On neos-820879 the reordered objectives were 26,546 and 27,070, with both lower bounds above 25,007.
 * Across the 40 two-second [paired calls](transfer93/paired.txt), four objectives improved, three new plans appeared and no incumbent got worse. Seventeen bounds improved. The one weaker bound was loopha13 at 5.465285 versus 5.475918. Neither build found a plan. On 42 shorter comparisons the candidate added eight plans but lost six objective comparisons on hidden09 and uccase8 and two dual comparisons on bmoipr2. The largest short-budget bound loss came at 250 ms on bmoipr2, from −46.66 million to −81.74 million.
-* Generalization was limited. The final build tied the parent on all six available fresh objectives and improved two bounds. HiGHS solved drayage-100-12 at 94,941.59 while Edge returned 283,200.40. On aflow40b Edge found a better plan than SCIP but a weaker bound than both peers. On lectsched-1 Edge closed at zero while neither peer returned a plan. No solver produced a plan on satellites2-25 or physiciansched6-1. triptim2 remains without an Edge incumbent.
+* Generalization was limited. The final build tied the parent on all six available fresh objectives and improved two bounds. HiGHS solved drayage-100-12 at 94,941.59 while Kortral returned 283,200.40. On aflow40b Kortral found a better plan than SCIP but a weaker bound than both peers. On lectsched-1 Kortral closed at zero while neither peer returned a plan. No solver produced a plan on satellites2-25 or physiciansched6-1. triptim2 remains without an Kortral incumbent.
 
 ## Verification and next work
 

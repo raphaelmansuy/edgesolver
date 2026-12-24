@@ -4,7 +4,7 @@
 
 ## Two-second results
 
-EdgeSolver returned a stronger lower bound than HiGHS on **all eight targeted comparisons**. No target was solved to proven optimality. On the existing 28-model general panel, EdgeSolver recorded **42 stronger bounds, 14 ties and zero losses** against HiGHS 1.16.1 at the existing relative or absolute tolerance of 1e−6. Against SCIP 10.0.2 the counts were 33, 13 and 10. The panel was used for development and is too small for a solver ranking.
+Kortral returned a stronger lower bound than HiGHS on **all eight targeted comparisons**. No target was solved to proven optimality. On the existing 28-model general panel, Kortral recorded **42 stronger bounds, 14 ties and zero losses** against HiGHS 1.16.1 at the existing relative or absolute tolerance of 1e−6. Against SCIP 10.0.2 the counts were 33, 13 and 10. The panel was used for development and is too small for a solver ranking.
 
 Each pair below gives seed 0 then seed 1. A single number means the results agree at the precision shown. Higher lower bounds are better.
 
@@ -15,7 +15,7 @@ Each pair below gives seed 0 then seed 1. A single number means the results agre
 | neos-3083819-nubu | 6,302,541 / 6,302,614 | 6,303,428 | 6,301,627 / 6,301,434 | 6,303,415.27 / 6,303,718.16 |
 | ran14x18-disj-8 | 3,491.12 / 3,488.01 | 3,675 | 3,469.99 / 3,470.63 | 3,467.23 / 3,466.71 |
 
-The revised incumbents matched the baseline on gmu and nubu. They improved from −14,127.15 to −14,301.83 on pg5 and from 4,093 to 3,810 on ran14 for both seeds. HiGHS found better incumbents on the first three models. Across the general panel, 47 runs had incumbents from both EdgeSolver and HiGHS. EdgeSolver won 20, tied 8 and lost 19.
+The revised incumbents matched the baseline on gmu and nubu. They improved from −14,127.15 to −14,301.83 on pg5 and from 4,093 to 3,810 on ran14 for both seeds. HiGHS found better incumbents on the first three models. Across the general panel, 47 runs had incumbents from both Kortral and HiGHS. Kortral won 20, tied 8 and lost 19.
 
 The mean positive shortfall relative to HiGHS fell from 0.0007376% to 0.00000139% across 52 reference-backed observations, using the [previous definition](61-milp-structured-bounds.md). The residual is almost entirely glass4, where the relative difference falls within the comparison tolerance. The three predesignated controls remain in the raw files. Including them would add two bound losses on tr12-30.
 
@@ -53,7 +53,7 @@ Duplicate each arc at its endpoints and split its cost equally. Add an amount-de
 
 The full panel showed three worse incumbent comparisons and four worse bound comparisons against the baseline. They involved 50v-10, binkar10_1, eil33-2, mas74 and mas76. The [initial fixed-work replay](residual/unreserved.csv) tied on both measures in those six model-seed cases. It also exposed a loss of 0.026 on pg5 when the main tree consumed the entire node limit. The final allocation leaves up to 20 pairs of nodes for pricing, using at most one quarter of the limit as a reservation. Actual work alone is charged.
 
-The [final seed 0](residual/budget0.csv) and [seed 1](residual/budget1.csv) reruns cover all four targets after that change. The full panel above predates the reservation. These reruns again beat HiGHS on all eight bounds. The smallest leads were 7.28 on gmu, 1.15 on pg5, 593 on nubu and 204.37 on ran14. On ran14 at the historical 71 and 75 node limits, the baseline produced 3,492.48 and 3,493.72. EdgeSolver reached 3,675 at both limits, improving the incumbent from 3,924 to 3,810.
+The [final seed 0](residual/budget0.csv) and [seed 1](residual/budget1.csv) reruns cover all four targets after that change. The full panel above predates the reservation. These reruns again beat HiGHS on all eight bounds. The smallest leads were 7.28 on gmu, 1.15 on pg5, 593 on nubu and 204.37 on ran14. On ran14 at the historical 71 and 75 node limits, the baseline produced 3,492.48 and 3,493.72. Kortral reached 3,675 at both limits, improving the incumbent from 3,924 to 3,810.
 
 The seed 0 cold launches of the final CLI took 3.15 seconds on gmu and 3.23 seconds on nubu. In a [serial rerun](residual/warm0.csv), they took 1.95 and 2.03 seconds, respectively. Both retained the advantage over HiGHS. The [final fixed-work replay](residual/matched.csv) had 10 stronger bounds and six ties, with six better incumbents and ten ties. There were no losses on either measure. Equal node limits do not imply equal CPU work.
 

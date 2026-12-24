@@ -19,7 +19,7 @@ from compare import check_lp, digest  # noqa: E402
 
 
 def solve(
-    job, source=None, prefix="", original=None, binary="target/release/edgesolver"
+    job, source=None, prefix="", original=None, binary="target/release/kortral"
 ):
     name, seed, sec, solver = job
     path = source or Path("tmp/audit67/data") / (name + ".mps")

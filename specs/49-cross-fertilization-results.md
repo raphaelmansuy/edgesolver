@@ -1,4 +1,4 @@
-# ZZ Solver — Cross-Fertilization & DRY/SOLID Waves A–E Verified Results (`specs/48`, `tests/phase22_cross_fertilization.rs`)
+# Kortral — Cross-Fertilization & DRY/SOLID Waves A–E Verified Results (`specs/48`, `tests/phase22_cross_fertilization.rs`)
 
 Implemented Waves A–E of `specs/48-undisputed-sota-cross-fertilization-blueprint.md` with strict DRY/SOLID modularity, `#![forbid(unsafe_code)]`, zero external crate additions to root `Cargo.toml` (`--locked`), and empirical before-vs-after verification across real public benchmarks and live Apple Silicon GPU hardware.
 
@@ -29,7 +29,7 @@ Implemented Waves A–E of `specs/48-undisputed-sota-cross-fertilization-bluepri
 * **Exact Liberti–Pantelides Analytical Odd-Monomial `x^3` Hull (`src/search/minlp.rs::NlOp::Cube`):** Exact convex & concave tangent-secant envelope on ANY signed interval `[L, U]` (`t = -L/2`, `s = -U/2`), verified certifying exact global `Optimal = -4.0` on mixed-sign `x ∈ [-2, 2]` cubic MINLP.
 * **Live Batched GPU `SpMM` Multi-Probe Compute Kernels (`accelerators/metal/shaders/hpr_lp.wgsl`, `accelerators/wgpu/`):**
   * Added `hpr_spmm_primal_batch` & `hpr_spmm_dual_batch` multiplying ONE shared sparse matrix `A` against `B = 64` simultaneous strong-branching/OBBT probes in parallel workgroups.
-  * **Measured live on Apple Silicon GPU (`zz-wgpu spmm-batch-bench 2000 4000 64 100`):** **64 simultaneous 2,000-row × 4,000-col LPs (100 HPR-LP iters each = 6,400 LP iters) in `17.34 ms` total = `0.271 ms per LP`!**
+  * **Measured live on Apple Silicon GPU (`kortral-wgpu spmm-batch-bench 2000 4000 64 100`):** **64 simultaneous 2,000-row × 4,000-col LPs (100 HPR-LP iters each = 6,400 LP iters) in `17.34 ms` total = `0.271 ms per LP`!**
 
 ---
 
@@ -37,5 +37,5 @@ Implemented Waves A–E of `specs/48-undisputed-sota-cross-fertilization-bluepri
 - `cargo fmt --check` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi` + `accelerators/wgpu`): **PASS**
 - `cargo test --locked --release`: **222 / 222 PASS** (60 unit + 161 integration including `tests/phase22_cross_fertilization.rs` + 1 doctest; 0 failed)
-- Release builds (`zz-solver`, `bindings/c-abi`, `accelerators/metal`, `accelerators/wgpu`): **ALL PASS**
+- Release builds (`kortral`, `bindings/c-abi`, `accelerators/metal`, `accelerators/wgpu`): **ALL PASS**
 - `python3 scripts/vendor.py --check-quality`: **33 / 33 PASS**

@@ -1,4 +1,4 @@
-# ZZ Solver — Brutally Honest Assessment (December 2026) & First-Principles Blueprint to Go **Beyond SOTA** (2027)
+# Kortral — Brutally Honest Assessment (December 2026) & First-Principles Blueprint to Go **Beyond SOTA** (2027)
 
 ---
 
@@ -6,13 +6,13 @@
 
 ### 1. Ground-Truth Codebase Audit (No Sugar-Coating)
 
-As of December 20, 2026, `zz-solver` is **~48,100 lines of 100% memory-safe Rust (`#![forbid(unsafe_code)]`)** with zero external Cargo dependencies beyond `serde`/`serde_json`, plus isolated Apple Silicon Metal (`accelerators/metal/`) and C-ABI (`bindings/c-abi/`) crates, passing **188/188 Rust tests** and **33/33 vendor `.hxm` checks**.
+As of December 20, 2026, `kortral` is **~48,100 lines of 100% memory-safe Rust (`#![forbid(unsafe_code)]`)** with zero external Cargo dependencies beyond `serde`/`serde_json`, plus isolated Apple Silicon Metal (`accelerators/metal/`) and C-ABI (`bindings/c-abi/`) crates, passing **188/188 Rust tests** and **33/33 vendor `.hxm` checks**.
 
 To beat the best optimization engines on Earth, we must draw a razor-sharp line between **(A) Verified Production SOTA Wins**, **(B) Genuine Mid-Tier Engines**, and **(C) Newly Built Foundations That Are Not Yet End-to-End Wired or Full-Suite Verified**:
 
-| Optimization Paradigm | Dec 2026 World SOTA Leaders | Honest ZZ Solver Grade Today | Hard Measured Evidence (Honest Wins & Losses) | Structural Truth in Code on Disk |
+| Optimization Paradigm | Dec 2026 World SOTA Leaders | Honest Kortral Grade Today | Hard Measured Evidence (Honest Wins & Losses) | Structural Truth in Code on Disk |
 |---|---|---|---|---|
-| **1. Mega-Scale Fixed-Machine Scheduling (JSSP)** | Hexaly 16.0, OptalCP, IBM CPO, OR-Tools CP-SAT | **A+ (Already Beyond SOTA)** | **8–0 sweep** vs. 4t CP-SAT on JSPLIB (up to **57.9× faster**). On **1,000,000-op** Da Col–Teppan factories (`LTA81/85/88`), ZZ achieves `844,973–846,404` in **10 s**, beating Hexaly 16.0's 10-min `875k–878k` by **`+3.50%–+3.65%`** (60× faster) and 6h IBM CPO by **`+12%`**. | Production-grade end-to-end in `src/search/shop/dense/wave.rs` (`wave_n6`). |
+| **1. Mega-Scale Fixed-Machine Scheduling (JSSP)** | Hexaly 16.0, OptalCP, IBM CPO, OR-Tools CP-SAT | **A+ (Already Beyond SOTA)** | **8–0 sweep** vs. 4t CP-SAT on JSPLIB (up to **57.9× faster**). On **1,000,000-op** Da Col–Teppan factories (`LTA81/85/88`), Kortral achieves `844,973–846,404` in **10 s**, beating Hexaly 16.0's 10-min `875k–878k` by **`+3.50%–+3.65%`** (60× faster) and 6h IBM CPO by **`+12%`**. | Production-grade end-to-end in `src/search/shop/dense/wave.rs` (`wave_n6`). |
 | **2. Flexible & Setup-Time Mega-Factories (FJSP-SDST)** | Hexaly 16.0, IBM CPO, OptalCP | **A− (Engine SOTA; Frontend Partially Wired)** | `solve_mega_fjsp_wave` solves **1,000,000-op FJSP-SDST** (`117,278 → 109,988`, −6.22%, 304k reroutes + 2.86M swaps) in **10.07 s**, `verified=true`. Small Brandimarte FJSP: 6/10 BKS. | `MegaFjsp` works cleanly via Rust API, **but `.hxm` `fjsp::search()` does NOT yet auto-dispatch large FJSP-SDST into it**, and `.hxm` still unrolls scalar DAG nodes. |
 | **3. Delivery Truck Routing (CVRP, VRPTW, PDPTW, Exact BPC)** | HGS-CVRP, PyVRP 0.14, Hexaly 16.0, AILS-II, VRPSolver | **A (Primal SOTA 30–1k; Exact BPC SOTA ≤45; 30k Prototype)** | Beats **PyVRP 0.14** on real CVRPLIB X-set (`+0.20%` vs `+0.42%` avg gap in 2 s). Hits **9/10 World BKS** on Li & Lim PDPTW. Exact Rank-1 SR BPC proves **4/8 real Augerat CVRPLIB instances to `0.00%` Optimal in `< 1 s`** (`A-n32-k5` in `0.11 s`, `A-n33-k5` `0.41 s`, `A-n36-k5` `0.78 s`, `A-n37-k5` `0.90 s`; `A-n45-k6: 0.42%`). `solve_mega_cvrp_kd` solves **30,000 stops in `0.65 s` (−22.87%)**. | **Fragmented across 5 files** (`vrp.rs`, `rich_vrp.rs`, `pdptw.rs`, `routes_local.rs`, `composite_vrp.rs`). `solve_mega_cvrp_kd` lacks HGS diversity, SISR ruin-recreate, Time Windows, and `.hxm` dispatch. Exact BPC above 60 stops still trails VRPSolver (needs bidirectional labeling + strong branching + limited-memory Rank-1 memory sets). |
 | **4. Massive Pure LP (CPU + GPU)** | COPT 9.0 / COPT-GPU, NVIDIA cuOpt 26.06, Gurobi 12/13, HiGHS 1.16 | **B+ (Apple GPU Beats CPU HiGHS; Behind COPT-GPU / Full Mittelmann)** | Auto Metal GPU HPR-LP solves **100k-row × 200k-col × 1M-NNZ LP** to `Optimal` (`viol = 0.0`, `gap = 0.01%`) in **`1.80–3.18 s`** vs 4t HiGHS `15 s` timeout. CPU Sparse IPM beats 4t HiGHS **1.48×** on 50k 8-OOM LP. | **No live Linux NVIDIA/AMD GPU runner yet** (`hpr_lp.wgsl` is shader-only, no `wgpu`/`cuda` host executor). Has NOT yet been benchmarked across all **49 public Mittelmann LPfeas/LPopt** instances. |
@@ -24,11 +24,11 @@ To beat the best optimization engines on Earth, we must draw a razor-sharp line 
 
 ---
 
-### 2. Why Do December 2026 SOTA Solvers STILL Beat ZZ in MILP, CP, NLP, & MINLP? (Root-Cause Physics)
+### 2. Why Do December 2026 SOTA Solvers STILL Beat Kortral in MILP, CP, NLP, & MINLP? (Root-Cause Physics)
 
 1. **In MILP (`COPT 9 / Gurobi 13 / HiGHS 1.16`):**
-   - **Presolve is 50% of modern MILP.** Gurobi runs 35+ interacting presolve passes (probing implications graph, clique table construction, two-column substitution, parallel row/column hashing, dual reductions, sparsification/row-cancellation, bound strengthening) that routinely shrink MIPLIB matrices by **50%–90%** before the root LP even begins. On `p200x1188c`, HiGHS closes the entire problem to `15,078` in **`0.31 s`** purely from stronger probing + cover/MIR + clique cuts; ZZ still sits at `LB = 12,515`.
-   - **LP Throughput at Large $m$:** On `neos-3083819-nubu` (4,725 rows), ZZ explores only 19 nodes in 5 s vs HiGHS solving to proven optimality in 4.06 s. Why? Commercial simplex kernels use **Hyper-Sparse Markowitz + Complete Bixby Crash + Dual Suboptimization (PAMI) + Exact Bound-Flipping Ratio Test (BFRT) + Cost Shifting + Block-LU Refactorization** that execute **5×–15× more pivots/sec** on 3,000–50,000 row bases.
+   - **Presolve is 50% of modern MILP.** Gurobi runs 35+ interacting presolve passes (probing implications graph, clique table construction, two-column substitution, parallel row/column hashing, dual reductions, sparsification/row-cancellation, bound strengthening) that routinely shrink MIPLIB matrices by **50%–90%** before the root LP even begins. On `p200x1188c`, HiGHS closes the entire problem to `15,078` in **`0.31 s`** purely from stronger probing + cover/MIR + clique cuts; Kortral still sits at `LB = 12,515`.
+   - **LP Throughput at Large $m$:** On `neos-3083819-nubu` (4,725 rows), Kortral explores only 19 nodes in 5 s vs HiGHS solving to proven optimality in 4.06 s. Why? Commercial simplex kernels use **Hyper-Sparse Markowitz + Complete Bixby Crash + Dual Suboptimization (PAMI) + Exact Bound-Flipping Ratio Test (BFRT) + Cost Shifting + Block-LU Refactorization** that execute **5×–15× more pivots/sec** on 3,000–50,000 row bases.
    - **Primal Heuristics Portfolio:** Gurobi/HiGHS run 15+ specialized primal heuristics continuously (Fractional/Guided/Coef/Vector-Length/Linesearch/Objective Diving, RINS, DINS, Crossover, Local Branching, Undercover, Feasibility Pump 2.0, Proximity Search, Zero-Objective Sub-MIP) so feasible incumbents drop early and trigger massive reduced-cost fixing.
 2. **In General CP (`OR-Tools CP-SAT 9.15 / Huub`):**
    - CP-SAT's #1 unfair advantage is NOT one propagator — it is a **16-thread heterogeneous portfolio** running **Pure SAT/LCG**, **LP-heavy cutting planes**, **No-LP fast restarts**, **Fixed Search**, and **10+ Parallel CP-LNS workers** sharing every unit literal, primal bound, and learned clause across threads!
@@ -42,7 +42,7 @@ To beat the best optimization engines on Earth, we must draw a razor-sharp line 
 
 ## PART II · DEEP FIRST-PRINCIPLES PLAN TO GO **BEYOND SOTA** ON EVERY ASPECT (2027)
 
-To merely *catch up* to 2026 SOTA is not enough — catching up takes years if you copy 1990s C++ architectures. To **LEAPFROG** Gurobi 13, COPT 9.0, Hexaly 16.0, OR-Tools CP-SAT 9.15, BARON 24, KNITRO 16, and NVIDIA cuOpt 26.06, ZZ Solver will exploit **7 Structural Blind Spots** that legacy solvers cannot easily fix without a ground-up rewrite:
+To merely *catch up* to 2026 SOTA is not enough — catching up takes years if you copy 1990s C++ architectures. To **LEAPFROG** Gurobi 13, COPT 9.0, Hexaly 16.0, OR-Tools CP-SAT 9.15, BARON 24, KNITRO 16, and NVIDIA cuOpt 26.06, Kortral will exploit **7 Structural Blind Spots** that legacy solvers cannot easily fix without a ground-up rewrite:
 
 ---
 
@@ -79,7 +79,7 @@ To merely *catch up* to 2026 SOTA is not enough — catching up takes years if y
 
 ### Pillar 3 · Universal Portable GPU Engine (`Metal` + `CUDA` + `WGPU`) & HPR-LP 2.0 (Beyond COPT-GPU & cuOpt 26.06)
 - **Host-Side Portable GPU Runner (`accelerators/wgpu/` + `accelerators/cuda/`):**
-  - Execute `hpr_lp.wgsl` natively across Linux/Windows/macOS (NVIDIA H100/B200, AMD MI300, Apple M-series) via a unified `GpuBackend` IPC bridge preserving `#![forbid(unsafe_code)]` in root `zz-solver`!
+  - Execute `hpr_lp.wgsl` natively across Linux/Windows/macOS (NVIDIA H100/B200, AMD MI300, Apple M-series) via a unified `GpuBackend` IPC bridge preserving `#![forbid(unsafe_code)]` in root `kortral`!
 - **Algorithmic Beyond-SOTA (`HPR-LP` 2.0 + Mixed-Precision Iterative Refinement):**
   - Full **Chen–Sun–Toh (2026) Halpern Peaceman–Rachford** with **Diagonal/Ruiz/Pock–Chambolle Adaptive Preconditioning**, **Mixed-Precision `f32` SpMV + `f64` Residual Correction / Defect Polishing** (achieving $10^{-10}$ exact KKT accuracy at $f32$ GPU memory bandwidth!), **GPU-Native Farkas Ray Extraction**, and **GPU-Warm-Started Sparse Crossover** for exact basis recovery!
 - **Benchmark Target:** Run and publish all **49 public Mittelmann LPfeas & LPopt** benchmarks beating CPU HiGHS by **10×–30×** and matching/beating COPT-GPU & NVIDIA cuOpt 26.06!
@@ -117,7 +117,7 @@ To merely *catch up* to 2026 SOTA is not enough — catching up takes years if y
 
 ### Pillar 6 · Multithreaded BLAS-3 Supernodal NLP + Exact-Hessian Active-Set SQP + Full AMPL `.nl` (`sparse_ldl.rs`, `ipopt_nlp.rs`, `nl_fmt.rs`)
 - **Full Nonlinear AMPL `.nl` Expression-Tree Compiler (`src/nl_fmt.rs`):**
-  - Parse all 80+ AMPL `.nl` nonlinear opcodes (`o0..o80`: `+`, `-`, `*`, `/`, `^`, `sin`, `cos`, `tan`, `exp`, `log`, `sqrt`, `abs`, `min`, `max`, `if-then-else`, `sum`) directly into ZZ's `Model` / `TemplateBlock` IR!
+  - Parse all 80+ AMPL `.nl` nonlinear opcodes (`o0..o80`: `+`, `-`, `*`, `/`, `^`, `sin`, `cos`, `tan`, `exp`, `log`, `sqrt`, `abs`, `min`, `max`, `if-then-else`, `sum`) directly into Kortral's `Model` / `TemplateBlock` IR!
 - **Multithreaded Supernodal Panel / Multifrontal $LDL^T$ (`sparse_ldl.rs` 2.0):**
   - Group contiguous elimination-tree supernodes into **dense panel blocks (`32×32`–`64×64`)** factored with cache-blocked register-tiled microkernels + **elimination-tree subtree parallelism across CPU cores** (matching HSL MA97 / PARDISO speeds on 3D PDEs and dense-core CUTEst NLPs in 100% safe Rust!).
 - **Exact-Hessian Active-Set SQP + Filter-IPM Hybrid (`ipopt_nlp.rs` 2.0):**
@@ -147,7 +147,7 @@ To merely *catch up* to 2026 SOTA is not enough — catching up takes years if y
 3. **End-to-End Streaming Machine-Checkable Proof Certificates (`--proof out.vipr` / `--proof out.drat`):**
    - Wire `ViprCertificate` directly into `mip.rs`'s B&C tree & presolve/cut generators (recording every GMI/MIR/cover/Farkas derivation + branching split!) and wire `DratCertificate` directly into `cdcl.rs` (including theory-lemma RUP/RAT justifications!), verified automatically by independent third-party checkers (`viprchk`, `drat-trim`)!
 4. **Universal Drop-In Ecosystem & Automated Public Blind CI (`scripts/sota-full-ci.py`):**
-   - One-line install drop-in drivers: **Python (`pip install zz-solver`, Pyomo & OR-Tools adapter)**, **Julia (`ZZSolver.jl` MathOptInterface for JuMP)**, **C/C++ (`libzz_capi`)**, and **WebAssembly (`zz-wasm`)**.
+   - One-line install drop-in drivers: **Python (`pip install kortral`, Pyomo & OR-Tools adapter)**, **Julia (`Kortral.jl` MathOptInterface for JuMP)**, **C/C++ (`libkortral_capi`)**, and **WebAssembly (`kortral-wasm`)**.
    - Weekly automated **Blind Full-Suite Benchmark Scorecard** on:
      - **240 MIPLIB 2017** (vs. HiGHS / COPT / Gurobi)
      - **49 Mittelmann LPfeas + LPopt** (vs. HiGHS / COPT-GPU / cuOpt)
@@ -166,4 +166,4 @@ To merely *catch up* to 2026 SOTA is not enough — catching up takes years if y
 | **Q1 · MILP & Architecture Unification** | Presolve 2.0 (implication graph, clique table, probing, row sparsification) + Full Bixby Crash + PAMI Simplex + Cut-Pool Manager + Proximity Search + Live `BoundBus` 2.0 in `src/search.rs` + Full `.hxm` wiring for `MegaFjsp`/`MegaCvrp` | Solve `p200x1188c` in `< 0.5 s`; win/tie **≥ 8/12** on our blind MIPLIB 12; solve **≥ 160/240** on full MIPLIB 2017; zero sequential specialization cliff. |
 | **Q2 · Universal GPU + Full `.nl`/`.fzn` + Multifrontal $LDL^T$** | Native `wgpu` + `cuda` HPR-LP 2.0 mixed-precision runner; full nonlinear AMPL `.nl` parser; multithreaded BLAS-3 supernodal $LDL^T$ + Exact-Hessian SQP; complete FlatZinc 2.x + 8-thread CP-SAT/CP-LNS portfolio | Run & beat CPU HiGHS **10×–30×** on all **49 Mittelmann LPs**; run all **47 Mittelmann AMPL-NLP**; run all **100 MiniZinc 2026 `.fzn`** matching/beating Huub & challenging CP-SAT. |
 | **Q3 · Unified Routing, Bidirectional Rank-1 BPC & Merged Spectral-SDP MINLP** | Consolidate 5 VRP engines → `Mega-HGS-SISR` (30k stops w/ TW); bidirectional `lm-R1C` BPC; merge `minlp.rs` into `mip.rs` + lazy Burer–Monteiro SDP cuts + full factorable DAG | Prove **20+/27 Augerat CVRPLIB Set A** & **100-stop X-instances** to `0.00%`; match/beat Hexaly 16 on **AGS 30k**; beat SCIP 9 & challenge BARON 24 on **200+ MINLPLib**. |
-| **Q4 · Beyond-SOTA Leapfrog (`TemplateBlock` IR, GPU Strong-Branching, Bandit/GNN Control, Streaming VIPR/DRAT, JuMP/Pyomo)** | Homomorphic SIMD/GPU `TemplateBlock` IR; GPU-batched 1,024-candidate Strong Branching; `< 50 µs` online bandit/GNN policies; end-to-end `viprchk`/`drat-trim` verified proofs; `ZZSolver.jl` + `Pyomo` + Public Blind CI | **≥ 200/240** MIPLIB 2017; **10×** faster 100k–1M var compile/eval; first multi-paradigm solver with **machine-checkable proofs** beating commercial incumbents across blind public leaderboards. |
+| **Q4 · Beyond-SOTA Leapfrog (`TemplateBlock` IR, GPU Strong-Branching, Bandit/GNN Control, Streaming VIPR/DRAT, JuMP/Pyomo)** | Homomorphic SIMD/GPU `TemplateBlock` IR; GPU-batched 1,024-candidate Strong Branching; `< 50 µs` online bandit/GNN policies; end-to-end `viprchk`/`drat-trim` verified proofs; `Kortral.jl` + `Pyomo` + Public Blind CI | **≥ 200/240** MIPLIB 2017; **10×** faster 100k–1M var compile/eval; first multi-paradigm solver with **machine-checkable proofs** beating commercial incumbents across blind public leaderboards. |

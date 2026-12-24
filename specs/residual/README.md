@@ -6,7 +6,7 @@ Run `python3 specs/residual/audit.py` from the repository root with assertions e
 
 ## New measurements
 
-Follow the [environment and benchmark instructions](../capacity/README.md). Build the CLI with `cargo build --release --locked` in separate checkouts of `ec41535` and this revision. Save the binaries as `tmp/general/forest` and `tmp/general/budget`, respectively. To reproduce the intermediate `isolated` panel, disable only the reservation for `Refinement::Pricing` in `solve_profiled` and build a second copy at `tmp/general/isolated`. Restore the final build before running the other checks. Leave the revised executable in `target/release/edgesolver` for the VIPR replay. The [matched-work harness](../capacity/README.md#compare-fixed-amounts-of-work) needs the same labels.
+Follow the [environment and benchmark instructions](../capacity/README.md). Build the CLI with `cargo build --release --locked` in separate checkouts of `ec41535` and this revision. Save the binaries as `tmp/general/forest` and `tmp/general/budget`, respectively. To reproduce the intermediate `isolated` panel, disable only the reservation for `Refinement::Pricing` in `solve_profiled` and build a second copy at `tmp/general/isolated`. Restore the final build before running the other checks. Leave the revised executable in `target/release/kortral` for the VIPR replay. The [matched-work harness](../capacity/README.md#compare-fixed-amounts-of-work) needs the same labels.
 
 ```sh
 for seed in 0 1

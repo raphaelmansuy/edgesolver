@@ -80,18 +80,18 @@ The checker recomputes the row constant and every reduced cost using rational ar
 
 ## What the comparison establishes
 
-The panel combines 40 previously studied models and eight new families selected by the [frozen rule](transfer80/panel.csv). The solver was frozen before inspecting the new results. One run per model at seed zero, nominal two-second limits, two simultaneous workers per batch and up to four threads per peer. EdgeSolver's timer includes CLI startup and peer timers start after loading. Batches ran separately on a shared machine with some overlapping development work. The comparison measures short-budget solution quality and does not establish speed leadership.
+The panel combines 40 previously studied models and eight new families selected by the [frozen rule](transfer80/panel.csv). The solver was frozen before inspecting the new results. One run per model at seed zero, nominal two-second limits, two simultaneous workers per batch and up to four threads per peer. Kortral's timer includes CLI startup and peer timers start after loading. Batches ran separately on a shared machine with some overlapping development work. The comparison measures short-budget solution quality and does not establish speed leadership.
 
 | Build | Feasible | Optimal status with reference agreement | Finite bounds | Primal within 1% | Dual within 1% |
 |---|---:|---:|---:|---:|---:|
-| EdgeSolver 80 | 42 | 14 | 48 | 19 | 19 |
+| Kortral 80 | 42 | 14 | 48 | 19 | 19 |
 | Parent 9143df0 | 37 | 10 | 48 | 14 | 16 |
 | HiGHS 1.16.1 | 29 | 1 | 40 | 3 | 7 |
 | SCIP 10.0.2 | 23 | 0 | 33 | 1 | 4 |
 
 Four additional incumbents came directly from the new methods. The fifth was blp-ic98, which has been sensitive to the time limit. Among comparable values, the candidate won/tied/lost 23/1/4 primals and 20/5/15 duals against HiGHS. Against SCIP these counts were 19/2/2 and 21/4/8. Missing incumbents and bounds are tabulated separately in the [summary](transfer80/summary.txt).
 
-**Untouched families.** EdgeSolver and its parent found seven points each, HiGHS six and SCIP five. Neither EdgeSolver build solved any of the eight to optimality. HiGHS proved drayage-25-23. Across the six common finite bounds HiGHS won six times. On h80x6320d the candidate returned 16,863.78 versus the parent's 8,236.32. Together these results argue against a broad performance claim. The new set becomes development data after this report.
+**Untouched families.** Kortral and its parent found seven points each, HiGHS six and SCIP five. Neither Kortral build solved any of the eight to optimality. HiGHS proved drayage-25-23. Across the six common finite bounds HiGHS won six times. On h80x6320d the candidate returned 16,863.78 versus the parent's 8,236.32. Together these results argue against a broad performance claim. The new set becomes development data after this report.
 
 **Regressions.** We alternated two pairs for each observed two-second loss against the parent. [Retest medians](transfer80/retests.txt) tied on the h80x6320d primal and satellites2-60-fs dual. The cost266-UUE dual improved from 21,486,696 to 21,492,870. The initial losses remain in the comparison. Two pairs do not establish an absence of regressions. Both builds missed leo2 during this panel despite an earlier success. The other missing points were momentum1, traininstance2, dano3_3, satellites2-60-fs and sing44.
 

@@ -51,11 +51,11 @@ The [binary hashes](binaries.txt) identify the parent from ab4a1a1, the unit-row
 
 ```sh
 cargo build --release --locked
-cp target/release/edgesolver tmp/83/scaled
+cp target/release/kortral tmp/83/scaled
 "$py" "$d/mechanisms.py" >"$d/controls.csv"
 tail -n +2 specs/transfer82/panel.csv | cut -d, -f1 | while read -r name
 do
-  EDGESOLVER_TRACE_MIP=1 tmp/82/release "tmp/82/$name.mps" hxTimeLimit=2 >"tmp/83/$name.json" 2>"$d/traces/$name.trace"
+  KORTRAL_TRACE_MIP=1 tmp/82/release "tmp/82/$name.mps" hxTimeLimit=2 >"tmp/83/$name.json" 2>"$d/traces/$name.trace"
 done
 "$py" "$d/run83.py" tmp/82/release base highs scip >"$d/peers.csv"
 "$py" "$d/run83.py" tmp/83/scaled edge >"$d/edge.csv"
@@ -71,6 +71,6 @@ cargo test --locked --release --no-fail-fast -- --test-threads=1
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Root controls run single-threaded. MIP controls use two seconds and a one-node ceiling, LP controls use up to 15 seconds. LP iteration counters and active row counts have solver-specific conventions. The main campaigns use two worker processes and the inherited [runner](../audit67/run.py) with four-thread limits on peers. Edge runs through its CLI. Peer solver clocks exclude model reading. The wall column also includes runner work such as validation. The peers and parent were collected before the candidate. Some diagnostics shared the machine, so use these results for objective comparisons at nominal limits. The serial loss retests use AB then BA order and can overlap the end of the main campaign. Strict calls alternate order and use process time including CLI input and output, with no peer comparison.
+Root controls run single-threaded. MIP controls use two seconds and a one-node ceiling, LP controls use up to 15 seconds. LP iteration counters and active row counts have solver-specific conventions. The main campaigns use two worker processes and the inherited [runner](../audit67/run.py) with four-thread limits on peers. Kortral runs through its CLI. Peer solver clocks exclude model reading. The wall column also includes runner work such as validation. The peers and parent were collected before the candidate. Some diagnostics shared the machine, so use these results for objective comparisons at nominal limits. The serial loss retests use AB then BA order and can overlap the end of the main campaign. Strict calls alternate order and use process time including CLI input and output, with no peer comparison.
 
-Each score line gives wins, ties, losses, Edge only, peer only and neither, in that order. The probe measures one uninstrumented call per parsed input. The separate instrumented copy has extra time for witness I/O and must reproduce the uninstrumented bound exactly. Transformations in layout.rs multiply rows by 1/4, 4, 8 or 1/8, rename columns, then optionally reverse either rows or columns. The equivalent representations are stress tests on selected positive results. They are not independent instances.
+Each score line gives wins, ties, losses, Kortral only, peer only and neither, in that order. The probe measures one uninstrumented call per parsed input. The separate instrumented copy has extra time for witness I/O and must reproduce the uninstrumented bound exactly. Transformations in layout.rs multiply rows by 1/4, 4, 8 or 1/8, rename columns, then optionally reverse either rows or columns. The equivalent representations are stress tests on selected positive results. They are not independent instances.

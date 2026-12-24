@@ -4,7 +4,7 @@ mod presolve;
 mod simplex;
 mod sparse_simplex;
 
-use edgesolver::{
+use kortral::{
     mps,
     presolve::{PresolveOutcome, presolve},
 };

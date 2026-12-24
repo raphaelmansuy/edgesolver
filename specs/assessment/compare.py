@@ -15,7 +15,7 @@ from pathlib import Path
 if not __debug__:
     raise RuntimeError("Validation requires Python assertions.")
 TMP = Path("tmp")
-BIN = "target/release/edgesolver"
+BIN = "target/release/kortral"
 
 
 def edge(model, seconds, seed=0, data=None, workers=4):

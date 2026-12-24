@@ -6,7 +6,7 @@
 
 The largest end-to-end improvement on an unchanged Hexaly template was **15.31×** on RBG443 at 1,000 probes. At 100,000 probes the same instance improved **1.48×** and the tour cost fell from 6,816 to 4,180 as the search budget increased. Both builds returned the same tour at each budget. The 100,000-item knapsack improved **12.72×** and retained the independently certified optimum of **40,686,622**.
 
-The baseline is the ZZ source after the [search and cache work](10-cache-performance.md). Both executables are independent Rust implementations of the supported HXM subset. The comparison measures the effect of this change within ZZ. It supplies no runtime comparison against the commercial Hexaly engine.
+The baseline is the Kortral source after the [search and cache work](10-cache-performance.md). Both executables are independent Rust implementations of the supported HXM subset. The comparison measures the effect of this change within Kortral. It supplies no runtime comparison against the commercial Hexaly engine.
 
 ### Unchanged scripts
 
@@ -79,7 +79,7 @@ Decision names occupy one text buffer with ranges. For one complete Boolean vect
 ## Library use
 
 ```rust
-use zz_solver::{hxm::Template, Result};
+use kortral::{hxm::Template, Result};
 
 fn main() -> Result<()> {
     let template = Template::parse(
@@ -98,7 +98,7 @@ fn main() -> Result<()> {
 }
 ```
 
-A template shares only parsed syntax on the calling thread. Each binding gets fresh data, options and mutable scopes. For delayed rendering, call `script.solve(&options)`, inspect `solved.solution()`, then consume it with `solved.finish()`. Use `result.solution.decisions.iter()` for borrowed names in declaration order. For multiple searches on one numeric model or an owned name map, the existing `hxm::compile` and `zz_solver::solve` functions remain available. The CLI measurements include a fresh parse on every invocation.
+A template shares only parsed syntax on the calling thread. Each binding gets fresh data, options and mutable scopes. For delayed rendering, call `script.solve(&options)`, inspect `solved.solution()`, then consume it with `solved.finish()`. Use `result.solution.decisions.iter()` for borrowed names in declaration order. For multiple searches on one numeric model or an owned name map, the existing `hxm::compile` and `kortral::solve` functions remain available. The CLI measurements include a fresh parse on every invocation.
 
 ## Reproduction
 

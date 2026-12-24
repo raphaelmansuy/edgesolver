@@ -20,7 +20,7 @@ curl -fsSL https://miplib.zib.de/WebData/instances/beavma.mps.gz | gzip -dc >tmp
 "$py" "$d/support.py" | diff -u "$d/support.csv" -
 ```
 
-The replay verifies schedules, model hashes, sparse assignment keys, original-space SCIP checks, independent numerical residuals and objectives, and screens lower bounds against reference values and incumbents. Gap stops are relabeled in memory and the CSV retains native status. Pair counts in contrast.txt are Edge wins, ties, losses on shared outputs, then Edge alone, peer alone and neither. Retrospective removal of late results cannot recreate what a timed interrupt would return.
+The replay verifies schedules, model hashes, sparse assignment keys, original-space SCIP checks, independent numerical residuals and objectives, and screens lower bounds against reference values and incumbents. Gap stops are relabeled in memory and the CSV retains native status. Pair counts in contrast.txt are Kortral wins, ties, losses on shared outputs, then Kortral alone, peer alone and neither. Retrospective removal of late results cannot recreate what a timed interrupt would return.
 
 The rounding test fixes each discrete decision to its nearest integer with continuous values unchanged. The separate beavma record checks a historical failure mode. For lower bounds, support.py applies [exact rational pricing](../transfer88/prove.py) to saved row multipliers and to the zero vector. With row intervals and variable boxes it minimizes each row multiplier times its row interval, then each reduced cost times its column interval, adding the objective offset. An integral objective permits rounding the resulting lower bound up. Exact arithmetic concerns the imported binary64 model. A blank support field means no finite reported bound. False means this witness did not establish the reported number.
 
@@ -30,8 +30,8 @@ Use a scratch copy to avoid replacing the archived evidence. The optional freeze
 
 ```sh
 "$py" "$d/freeze.py" | diff -u "$d/panel.csv" -
-cargo build --release --lib --bin edgesolver
-rustc --edition 2024 -O "$d/loaded.rs" --extern edgesolver=target/release/libedgesolver.rlib -L dependency=target/release/deps -o tmp/94/loaded
+cargo build --release --lib --bin kortral
+rustc --edition 2024 -O "$d/loaded.rs" --extern kortral=target/release/libkortral.rlib -L dependency=target/release/deps -o tmp/94/loaded
 "$py" "$d/audit.py" --run >"$d/runs.csv"
 "$py" "$d/audit.py" --pack >"$d/results.txt"
 "$py" "$d/audit.py" --long --run >"$d/runs-long.csv"

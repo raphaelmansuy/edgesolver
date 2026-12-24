@@ -13,7 +13,7 @@ export PYTHONPATH=tmp/roadmap/peer
 py=tmp/market-env/bin/python
 mkdir -p tmp/review69 tmp/audit67
 "$py" specs/review69/probes.py
-target/release/edgesolver specs/review69/probes/integer.lp hxTimeLimit=2 --proof tmp/review69/reproduced.vipr
+target/release/kortral specs/review69/probes/integer.lp hxTimeLimit=2 --proof tmp/review69/reproduced.vipr
 tmp/viprchk tmp/review69/reproduced.vipr
 ```
 
@@ -30,7 +30,7 @@ done
 "$py" specs/review69/replay.py --serial
 ```
 
-The [runner](../audit67/run.py) checks every vector with the HiGHS reader and separate NumPy arithmetic. The replay script checks sparse vectors using SCIP's original variables, constraints and objective. Pairwise fields are Edge wins / ties / losses / Edge only / peer only / neither. Reference proximity is absolute distance divided by max(1, absolute reference). Missing values score one in the capped mean and fail all proximity tests.
+The [runner](../audit67/run.py) checks every vector with the HiGHS reader and separate NumPy arithmetic. The replay script checks sparse vectors using SCIP's original variables, constraints and objective. Pairwise fields are Kortral wins / ties / losses / Kortral only / peer only / neither. Reference proximity is absolute distance divided by max(1, absolute reference). Missing values score one in the capped mean and fail all proximity tests.
 
 ## Fresh runs
 

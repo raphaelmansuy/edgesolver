@@ -95,7 +95,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("suite", choices=["shop", "route", "mip", "lp"])
     p.add_argument("--before", default="tmp/roadmap/before")
-    p.add_argument("--after", default="target/release/edgesolver")
+    p.add_argument("--after", default="target/release/kortral")
     p.add_argument("--seconds", type=int, default=1)
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--seed", type=int, default=0)

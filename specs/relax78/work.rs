@@ -1,5 +1,5 @@
 //! Fixed-node diagnostic for the two serial median dual losses.
-use edgesolver::{mip::solve_mip, mps::parse};
+use kortral::{mip::solve_mip, mps::parse};
 use std::time::Instant;
 
 fn main() {

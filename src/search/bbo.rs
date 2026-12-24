@@ -14,7 +14,7 @@ pub struct BlackBoxSolution {
     pub evals: usize,
 }
 
-/// Box-Muller standard normal N(0, 1) pair from ZZ's SplitMix64 RNG.
+/// Box-Muller standard normal N(0, 1) pair from Kortral's SplitMix64 RNG.
 #[inline]
 fn next_normal(rng: &mut Rng) -> (f64, f64) {
     let u1 = rng.unit().max(1e-15);

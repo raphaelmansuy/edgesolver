@@ -1,4 +1,4 @@
-"""Compare current ZZ with published objectives. See specs/12-published.md."""
+"""Compare current Kortral with published objectives. See specs/12-published.md."""
 
 import csv
 import hashlib

@@ -1,4 +1,4 @@
-# ZZ Solver — Beyond-SOTA Q2 Verified Execution Results (`specs/42` Revolutions 1–6)
+# Kortral — Beyond-SOTA Q2 Verified Execution Results (`specs/42` Revolutions 1–6)
 
 Five interlocking First-Principles Beyond-SOTA breakthroughs have been architected cleanly with strict DRY/SOLID separation, `#![forbid(unsafe_code)]`, zero new external dependencies in root `Cargo.toml`, and verified empirically (`tests/phase17_beyond_sota_q2.rs`).
 
@@ -28,7 +28,7 @@ Five interlocking First-Principles Beyond-SOTA breakthroughs have been architect
 - **Online Contextual UCB1 Multi-Armed Bandit (`src/search/policy.rs::BanditSelector`):** zero-dependency `< 100 ns` operator selector dynamically steering LP-Guided Diving modes in `mip.rs` and SISR ruin operators in `vrp.rs`!
 - **Live Streaming VIPR 1.0 Certification (`mip::solve_mip_with_vipr`):** emits independently machine-verified `ViprCertificate` proofs (`cert.verify(&lp, 1e-6)`).
 - **Measured on 12 Blind Real MIPLIB 2017 Benchmarks (5 s vs. 4-Thread HiGHS 1.16.0):**
-  - **ZZ Primal beats/ties 4t HiGHS on `4 / 12`** (`50v-10: 3,461.98 vs 3,491.91`, `eil33-2: 989.39 vs 1,004.12`, `gen-ip054: 6,858.26 vs 6,864.32`, `p200x1188c: 15,078.00 == 15,078.00` exact OPT) AND **ZZ Dual beats/ties 4t HiGHS on `4 / 12`** — **12/12 feasible, 0 crashes, 100% dual-sound!**
+  - **Kortral Primal beats/ties 4t HiGHS on `4 / 12`** (`50v-10: 3,461.98 vs 3,491.91`, `eil33-2: 989.39 vs 1,004.12`, `gen-ip054: 6,858.26 vs 6,864.32`, `p200x1188c: 15,078.00 == 15,078.00` exact OPT) AND **Kortral Dual beats/ties 4t HiGHS on `4 / 12`** — **12/12 feasible, 0 crashes, 100% dual-sound!**
 
 ### Breakthrough 5 · Bandit-Guided `Mega-HGS-SISR` 30k-Stop Routing & Complete FlatZinc 2.x (`vrp.rs`, `cdcl.rs`, `fzn_fmt.rs`)
 - **Bandit-Guided Christiaens–Vanden Berghe SISR Ruin-and-Recreate (`solve_mega_cvrp_kd`):** adapts 3 ruin operators (SISR spatial string removal, radial cluster removal, worst-detour removal) online via `BanditSelector` with $O(|\text{touched}|)$ instant rollback:

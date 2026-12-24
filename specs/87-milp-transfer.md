@@ -8,7 +8,7 @@
 
 For minimization a feasible point x supplies an upper bound U. A lower bound L must hold for every feasible integer assignment. The useful output at a deadline is the pair (U,L). A solver can discover an excellent plan and still have no useful proof of its quality. A score that only counts optima or the final relative gap hides which obligation failed.
 
-The previous assessment identifies three failure modes. Edge can spend its time without finding a first plan. An approximate LP solution can carry useful information while failing to certify a bound. A point can pass tolerance checks yet fail after a consumer rounds the discrete decisions. The engineering plan separated these effects and tested each with different evidence.
+The previous assessment identifies three failure modes. Kortral can spend its time without finding a first plan. An approximate LP solution can carry useful information while failing to certify a bound. A point can pass tolerance checks yet fail after a consumer rounds the discrete decisions. The engineering plan separated these effects and tested each with different evidence.
 
 | TRIZ principle and contradiction | Experiment and acceptance criterion | Decision |
 |---|---|---|
@@ -58,7 +58,7 @@ For each objective or dual value v, error is min(1, |v − reference| / max(1, |
 | Held out | HiGHS | 4/12 | 0 | 68.80% | 25.28% |
 | Held out | SCIP | 7/12 | 0 | 74.33% | 43.03% |
 
-HiGHS stopped beavma at a native relative gap of 0.000096, outside the common 10⁻⁶ comparison tolerance. On the four new cases with both an Edge and HiGHS incumbent, HiGHS won all four. Edge beat SCIP on four of five shared plans. SCIP returned two additional plans. HiGHS had nine strictly stronger dual bounds versus one for Edge among eleven comparable values. No Edge plan on the fresh panel reached 10% of the reference.
+HiGHS stopped beavma at a native relative gap of 0.000096, outside the common 10⁻⁶ comparison tolerance. On the four new cases with both an Kortral and HiGHS incumbent, HiGHS won all four. Kortral beat SCIP on four of five shared plans. SCIP returned two additional plans. HiGHS had nine strictly stronger dual bounds versus one for Kortral among eleven comparable values. No Kortral plan on the fresh panel reached 10% of the reference.
 
 ### Which changes survive controls?
 
@@ -66,7 +66,7 @@ HiGHS stopped beavma at a native relative gap of 0.000096, outside the common 10
 * **Exchange.** On ab69-40-100 the seed-zero objective improved from −2.764 billion to −8.837 billion. Yet the dual fell from −652.578 billion to −733.334 billion. Both dual errors are clipped to one. This tradeoff persisted on all three seeds. On 2club200v15p5scn the first plan worsened from −53 to −45 and on nsrand-ipx from 128,160 to 133,280. Both tied on repeats. Core2536-691 lost about ten dual units in two runs. The tests cannot assign every final change to a single cause because timing and incumbents affect the tree.
 * **Transfer sensitivity.** Across all 36 paired fresh runs, both builds returned 15 plans. Removing ab69-40-100 changes the primal result to 78.57% parent versus 78.90% candidate. The loss is small but reverses the claim. No positive general dual effect appeared.
 * **Rounding.** All three beavma parent plans violated a row by 0.00139078 after literal rounding. The repaired plans had zero rounded row error, cost 383,285 and bound 383,284.999096. This remains a tolerance-based optimum.
-* **Time.** On the fresh panel, driver time exceeded 2.2 seconds in one candidate and two parent runs. Treating late results as absent favors the candidate on both metrics but the dual comparison reverses when dropping core2536-691. Every ger50_17_trans driver call for both Edge builds exceeded 2.2 seconds. That improvement cannot be claimed as a hard two-second result.
+* **Time.** On the fresh panel, driver time exceeded 2.2 seconds in one candidate and two parent runs. Treating late results as absent favors the candidate on both metrics but the dual comparison reverses when dropping core2536-691. Every ger50_17_trans driver call for both Kortral builds exceeded 2.2 seconds. That improvement cannot be claimed as a hard two-second result.
 
 ### Independent checks and attribution
 

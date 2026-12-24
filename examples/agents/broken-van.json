@@ -1,0 +1,95 @@
+{
+ "depot": {
+  "name": "Depot",
+  "x": 50,
+  "y": 50
+ },
+ "capacity": 17,
+ "customers": [
+  {
+   "name": "Bakery Lund",
+   "x": 22,
+   "y": 71,
+   "demand": 4
+  },
+  {
+   "name": "School East",
+   "x": 78,
+   "y": 66,
+   "demand": 6
+  },
+  {
+   "name": "Clinic",
+   "x": 64,
+   "y": 82,
+   "demand": 3
+  },
+  {
+   "name": "Hotel Nord",
+   "x": 40,
+   "y": 90,
+   "demand": 5
+  },
+  {
+   "name": "Gym",
+   "x": 85,
+   "y": 40,
+   "demand": 3
+  },
+  {
+   "name": "Library",
+   "x": 15,
+   "y": 48,
+   "demand": 2
+  },
+  {
+   "name": "Cafe Rosa",
+   "x": 30,
+   "y": 60,
+   "demand": 3
+  },
+  {
+   "name": "Office Park",
+   "x": 70,
+   "y": 22,
+   "demand": 6
+  },
+  {
+   "name": "Vet",
+   "x": 48,
+   "y": 15,
+   "demand": 2
+  },
+  {
+   "name": "Museum",
+   "x": 25,
+   "y": 24,
+   "demand": 4
+  },
+  {
+   "name": "Cinema",
+   "x": 58,
+   "y": 60,
+   "demand": 3
+  },
+  {
+   "name": "Pharmacy",
+   "x": 90,
+   "y": 78,
+   "demand": 2
+  },
+  {
+   "name": "Pool",
+   "x": 10,
+   "y": 30,
+   "demand": 3
+  },
+  {
+   "name": "Bookshop",
+   "x": 36,
+   "y": 38,
+   "demand": 2
+  }
+ ],
+ "time_limit_ms": 500
+}

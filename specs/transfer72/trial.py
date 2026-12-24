@@ -21,7 +21,7 @@ def run(job):
         variant(name, mode),
         prefix=f"transfer72-{label}-{mode}-",
         original=original(name),
-        binary="tmp/70/v17" if label == "base" else "target/release/edgesolver",
+        binary="tmp/70/v17" if label == "base" else "target/release/kortral",
     )
     return dict(r, solver=label, layout=mode)
 

@@ -1,6 +1,6 @@
 # Experiment 88 · First feasibility and preservation of dual bounds
 
-**Verdict.** Edge found previously missing plans and recovered several named regressions. General MILP leadership remains unsupported. The main improvements come from two narrow effects. An accurate relaxation admits a discrete lift on one family of flow models. Repricing multiplies the strength of a very weak bound on one large model. Neither average gain survives excluding its strongest contributor on the new panel. The no-regressions criterion fails.
+**Verdict.** Kortral found previously missing plans and recovered several named regressions. General MILP leadership remains unsupported. The main improvements come from two narrow effects. An accurate relaxation admits a discrete lift on one family of flow models. Repricing multiplies the strength of a very weak bound on one large model. Neither average gain survives excluding its strongest contributor on the new panel. The no-regressions criterion fails.
 
 [Reproduction](transfer88/README.md) · [Initial runs](transfer88/runs.csv) · [Final retest](transfer88/final.txt) · [Raw losses](transfer88/regressions.txt) · [Reverse order](transfer88/recheck.txt) · [Independent bounds](transfer88/proof-final.txt)
 
@@ -27,7 +27,7 @@ The first frozen build missed transportmoment. A standalone diagnostic on the co
 
 ## What was measured
 
-The parent was the exact experiment 87 release binary. The [panel](transfer88/panel.csv) was selected before measurements. The screen found nine new names. One has strong structural overlap with a development case. The experiment uses two nominal seconds, one machine, three seeds for Edge and one for peers. References include best-known values. For a reported value z, error is min(1, |z − reference| / max(1, |reference|)). Missing values score one. Lower is better. This statistic saturates on severe losses, so consult the per-seed values too.
+The parent was the exact experiment 87 release binary. The [panel](transfer88/panel.csv) was selected before measurements. The screen found nine new names. One has strong structural overlap with a development case. The experiment uses two nominal seconds, one machine, three seeds for Kortral and one for peers. References include best-known values. For a reported value z, error is min(1, |z − reference| / max(1, |reference|)). Missing values score one. Lower is better. This statistic saturates on severe losses, so consult the per-seed values too.
 
 ### New models at seed zero
 
@@ -49,7 +49,7 @@ The [blind comparison](transfer88/results.txt) is the defensible peer test. HiGH
 | Locked | 21 | 47.24% | 28.84% |
 | Final follow-up | 24 | 36.11% | 28.79% |
 
-Without transportmoment, final primal error is 40.56% versus 40.48% for the parent. Without msc98-ip, dual error is 30.22% versus 30.19%. On msc98-ip the lower bound rose from 1.86 million to 16.40 million. Neither Edge build found a point. The final build returned 22 plans within 110% of driver time versus 19 for the parent. A fixed budget checks feasibility at a deadline. It does not measure the exact instant of first discovery.
+Without transportmoment, final primal error is 40.56% versus 40.48% for the parent. Without msc98-ip, dual error is 30.22% versus 30.19%. On msc98-ip the lower bound rose from 1.86 million to 16.40 million. Neither Kortral build found a point. The final build returned 22 plans within 110% of driver time versus 19 for the parent. A fixed budget checks feasibility at a deadline. It does not measure the exact instant of first discovery.
 
 ## Regression accounting
 

@@ -51,7 +51,7 @@ def measure(label):
             (name, 0, budget, "edge" if label == "base" else label),
             path,
             prefix=f"transfer72-{tag(label)}-",
-            binary="tmp/70/v17" if label == "base" else "target/release/edgesolver",
+            binary="tmp/70/v17" if label == "base" else "target/release/kortral",
         )
         r["solver"] = label
         if budget == 2:

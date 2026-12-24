@@ -14,14 +14,14 @@ Implemented, verified, and frozen-benchmarked **Wave 11** under `#![forbid(unsaf
 3. **Compact-Model Root Heuristic Budget Cap & Warm-Incumbent FJ Continuation (`src/search/mip.rs`):**
    * Caps combined root sub-MIP heuristics at `min(320 ms, rem/6)` on compact MILPs (`n <= 500 && m <= 400`) so high-throughput B&B gets 80%+ of the clock.
    * On large MILPs (`n >= 5_000`) once a feasible incumbent exists, warm-starts alternating `feasibility_jump` restarts directly from `best_x` so 100% of their steps execute Luteberget–Sartor objective-cutoff polish (`neos-827015` `68.79 → 47.16`; `map14860-20` `-56 → -62`).
-4. **Lean 4 Theorem 16 (`formal/edgecert/EdgeCert/Presolve.lean::fourier_motzkin_deg2_elim_sound`):**
+4. **Lean 4 Theorem 16 (`formal/kortralcert/KortralCert/Presolve.lean::fourier_motzkin_deg2_elim_sound`):**
    * Machine-checked zero-`sorry` proof of Fourier–Motzkin degree-2 continuous column elimination soundness (16 zero-`sorry` Lean 4 core theorems total).
 
 ---
 
 ## 2. Frozen Multi-Suite Benchmark (`scripts/frozen_sota_bench.py`, Binary SHA-256 `e41e7ec86559bfbf...`, Apple M4 Max)
 
-| Panel | Budget | EdgeSolver (`421/421` tests) | HiGHS 1.16.1 (4t) | Verified Head-to-Head & Highlights |
+| Panel | Budget | Kortral (`421/421` tests) | HiGHS 1.16.1 (4t) | Verified Head-to-Head & Highlights |
 |---|---:|---|---|---|
 | **`specs/94` Held-Out (12 models)** | `5.0 s` | `8/12` feas, `2` Opt, **`0` overruns (`sgm=3.47 s`, `max=4.94 s`)**, **`0` unsound** | `9/12` feas, `2` Opt, `6` overruns (`sgm=3.68 s`, `max=5.85 s`) | `drayage-25-27`: `108,503 / 96,631` (within `6.2%` of opt); `map14860-20`: **`-62.00`** (all-time best); `neos-827015`: **`47.16`**; `gsvm2rl3`: **`131` nodes (+32%)**; `sp97ic`: `512.0M` vs HiGHS `999.7M` |
 | **`tmp/86` Collection + Indicators (12 models)** | `2.0 s` | **`7/12` feas, `2` Opt (`beavma 0.45 s`, `qnet1 1.63 s`), `0` overruns (`max=2.01 s`), `0` unsound** | `6/12` feas, `2` Opt, `1` overrun, `4` `READ_ERR` | **`3W / 6T / 3L` Primal (even with HiGHS-4t!)**, `ger50_17_trans`: `9,498` (`6.1×` cheaper than HiGHS); `shipschedule3shipsi`: `-78,750`; `ghoulomb4-9-10i`: `65.0` |
@@ -34,4 +34,4 @@ Implemented, verified, and frozen-benchmarked **Wave 11** under `#![forbid(unsaf
 * `cargo clippy --locked --all-targets -- -D warnings` (root + `bindings/c-abi`): **PASS**
 * `cargo test --locked --release`: **421 / 421 PASS** (0 failed, 3 ignored)
 * `python3 scripts/vendor.py --check-quality`: **PASS**
-* `formal/edgecert/`: **16 zero-`sorry` Lean 4 core theorems**
+* `formal/kortralcert/`: **16 zero-`sorry` Lean 4 core theorems**

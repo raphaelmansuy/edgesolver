@@ -1,6 +1,6 @@
 // Compare the bound with the published cutoff and a computable singleton tour cutoff.
 // Input follows the same EUC_2D layout and last-index depot as tests/phase25*.
-use edgesolver::vrp_cg::cvrp_bpc_exact_bound;
+use kortral::vrp_cg::cvrp_bpc_exact_bound;
 use std::time::{Duration, Instant};
 
 fn main() {

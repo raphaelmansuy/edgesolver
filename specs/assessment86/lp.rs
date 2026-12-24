@@ -1,5 +1,5 @@
 // Time the same dispatch as mps::solve, excluding text conversion and result formatting.
-use edgesolver::{mip, mps};
+use kortral::{mip, mps};
 use std::{
     env, fs,
     time::{Duration, Instant},

@@ -1,13 +1,14 @@
 ## Summary
 
-- What does this PR change and why?
-- If algorithmic, include measured **before vs. after** benchmark results (primal UB, dual LB, time, nodes, soundness).
+- What does this change, and why?
+- If it changes how Kortral solves: results **before and after** (best plan, bound, time, correctness).
 
-## Verification Checklist
+## Checklist
 
-- [ ] Root crate remains `#![forbid(unsafe_code)]` with zero new external Cargo dependencies (`--locked`)
-- [ ] `cargo fmt --check` passes across root, `bindings/c-abi`, and `accelerators/wgpu`
-- [ ] `cargo clippy --locked --all-targets -- -D warnings` passes with zero warnings
-- [ ] `cargo test --locked --release` passes (`0` failures)
-- [ ] Dual bounds and primal feasibility independently verified (`0` unsound bounds)
-- [ ] Added/updated focused regression tests under `tests/`
+- [ ] The core still has `#![forbid(unsafe_code)]` and no new external packages (`--locked`)
+- [ ] `cargo fmt --check` passes for the root, `bindings/c-abi`, `bindings/wasm` and `accelerators/wgpu`
+- [ ] `cargo clippy --locked --all-targets -- -D warnings` passes
+- [ ] `cargo test --locked --release` passes
+- [ ] Plans and bounds were checked independently, and no bound is wrong
+- [ ] There is a test in `tests/` that fails without this change
+- [ ] Documents that describe the changed behaviour are up to date

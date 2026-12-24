@@ -25,7 +25,7 @@ The default interpreter is tmp/market-env/bin/python with PYTHONPATH set to tmp/
 
 The parent is experiment 91's final build. [change.patch](change.patch) records only the new Rust delta, including tests. To reconstruct the parent use a separate source copy and apply the patch in reverse there. Compile both copies with cargo build --locked --release. Put the previous binary at tmp/92/base and the current binary at tmp/92/edge. See [run.log](run.log) for measured hashes. No timed job requires a network connection once the models are present.
 
-Run in a disposable results copy because these commands replace the measurements. The 18 seed-zero models use all four solvers, with additional Edge comparisons at seeds one and two for the two targets. Model and seed rotate the order. Peer settings come from the common benchmark harness, with up to four threads requested for HiGHS and SCIP. Time-limited results and work counts can vary with load.
+Run in a disposable results copy because these commands replace the measurements. The 18 seed-zero models use all four solvers, with additional Kortral comparisons at seeds one and two for the two targets. Model and seed rotate the order. Peer settings come from the common benchmark harness, with up to four threads requested for HiGHS and SCIP. Time-limited results and work counts can vary with load.
 
 ```sh
 set -euo pipefail

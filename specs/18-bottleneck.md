@@ -32,7 +32,7 @@ Both local builds used the same unchanged [job-shop HXM](https://www.hexaly.com/
 
 Each row averages 100 × (finish − reference) / reference with equal weight per case. The [December reference](frontier/joined.csv) is the best recorded feasible schedule. Its optimum is known on 182 of 242 cases. Groups overlap. Wide cases account for all seven net extra proofs. Across the other 162, wall-clock variability still changed results. On the wide group total solve time fell from 58.31 to 44.76 seconds, largely because matching a bound permits early termination. The wide cases that lost a proof were DMU39 and TA66. None of the 60 open reference intervals closed.
 
-The [published study](https://www.mdpi.com/2227-7390/14/12/2179) used Hexaly 14.0 on an Intel i7-10750H with all threads and up to 600 seconds. In the [workbook](https://github.com/fjyuraszeck/CP-Benchmark), Hexaly proved 66 of the 242 cases. The new run produced 141 shorter schedules, 75 ties and 26 longer schedules. Averaging 100 × (ZZ − Hexaly) / Hexaly gives −0.796%. For the 80 wide cases the counts were 39 / 34 / 7 and proofs 41 versus 37. The only published proofs missing from this one-second classical run are DMU39, TA51 and TA71. Hexaly proved all ten 100 × 20 cases. ZZ proved nine, up from five. The [joined table](bottleneck/comparison.csv) preserves workbook identifiers and reported times. These measurements compare returned schedules across different machines, versions and budgets. They cannot establish a speed ratio or performance against Hexaly 15.0. No licensed binary ran here.
+The [published study](https://www.mdpi.com/2227-7390/14/12/2179) used Hexaly 14.0 on an Intel i7-10750H with all threads and up to 600 seconds. In the [workbook](https://github.com/fjyuraszeck/CP-Benchmark), Hexaly proved 66 of the 242 cases. The new run produced 141 shorter schedules, 75 ties and 26 longer schedules. Averaging 100 × (Kortral − Hexaly) / Hexaly gives −0.796%. For the 80 wide cases the counts were 39 / 34 / 7 and proofs 41 versus 37. The only published proofs missing from this one-second classical run are DMU39, TA51 and TA71. Hexaly proved all ten 100 × 20 cases. Kortral proved nine, up from five. The [joined table](bottleneck/comparison.csv) preserves workbook identifiers and reported times. These measurements compare returned schedules across different machines, versions and budgets. They cannot establish a speed ratio or performance against Hexaly 15.0. No licensed binary ran here.
 
 ## Reliability and control
 
@@ -106,7 +106,7 @@ cargo fmt --check
 cargo clippy --offline --locked --all-targets -- -D warnings
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --offline --locked --release --bin zz-solver --example market --example certify
+cargo build --offline --locked --release --bin kortral --example market --example certify
 run=$(mktemp -d tmp/bottleneck.XXXXXX)
 old="$run/base"
 mkdir -p "$old/examples"
