@@ -1,13 +1,13 @@
-# ZZ Solver — Hexaly Modeler (`.hxm`) IDE & LSP Support
+# Kortral — Hexaly Modeler (`.hxm`) IDE & LSP Support
 
-ZZ Solver ships a built-in, zero-dependency Language Server Protocol (LSP 3.17) server directly inside the main binary:
+Kortral ships a built-in, zero-dependency Language Server Protocol (LSP 3.17) server directly inside the main binary:
 
 ```bash
 kortral --lsp
 ```
 
 ## Capabilities
-- **Live Parse & Semantic Diagnostics** (`textDocument/publishDiagnostics`) directly from ZZ's real `.hxm` compiler (`src/hxm/`).
+- **Live Parse & Semantic Diagnostics** (`textDocument/publishDiagnostics`) directly from Kortral's `.hxm` compiler (`src/hxm/`).
 - **Hover Documentation** (`textDocument/hover`) for all decision types (`bool`, `int`, `float`, `list`, `set`, `interval`), lifted structural constraints (`partition`, `disjoint`, `cover`, `distinct`, `cumulative`), reductions, and standard modules (`math`, `json`, `string`, `io`).
 - **Autocompletion** (`textDocument/completion`) & **Document Symbols** (`textDocument/documentSymbol`) for `input()`, `model()`, `param()`, `output()`, and user helpers.
 

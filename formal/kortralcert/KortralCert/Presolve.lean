@@ -2,7 +2,7 @@
   KortralCert.Presolve: Zero-Dependency Pure Lean 4 Machine-Checked Soundness Proofs
   for Waves 5–7 Universal First-Principles MILP Reductions (Specs 97–99)
 
-  Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
+  Contains zero external Mathlib dependencies and zero unproven obligations — compiles in < 2 seconds
   under Lean 4 core (`Init`), formally proving:
     1. One-Sided `>=` Binary Big-M Coefficient Tightening (`ge_bigm_pos_tighten_sound`, `ge_bigm_neg_tighten_sound`)
     2. SOS1 Clique-Aware Binary Fixing (`sos1_clique_fix_zero_sound`)

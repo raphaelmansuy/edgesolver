@@ -36,6 +36,8 @@ Traditional optimization solvers (Gurobi, CPLEX, BARON, Hexaly, IPOPT) were engi
 | **Zero-Trust Verified Dual Bounds & VIPR Proofs** | Every primal solution is checked to tight feasibility tolerances (`<= 1e-7`) and every dual lower bound passes outward-rounded Neumaier–Shcherbina verification (`--proof` exports independently verifiable VIPR Branch-and-Bound certificates). |
 | **Built-In Minimal IIS (`--iis`) & Live LSP (`--lsp`)** | Instead of returning an opaque `"Infeasible"`, Kortral pinpoints the **exact minimal subset of conflicting rows and variable bounds**, turning dead ends into structured self-healing or human negotiation. |
 | **Zero-Copy Python NumPy CSR + `.hxm` DSL** | Agents can author concise 20-line `.hxm` models *or* stream millions of matrix nonzeros directly from NumPy/Pandas via `libkortral_capi` with zero text serialization. |
+| **Zero-Backend Browser WebAssembly (`bindings/wasm/`)** | Compiles to a `2.24 MB` gzipped `wasm32-unknown-unknown` binary with `performance.now()` hard deadlines and a Web Worker studio—so browser agents and interactive planning apps solve locally with zero server round-trips or data egress. |
+| **33 Machine-Checked Lean 4 Soundness Theorems (`formal/kortralcert/`)** | Core presolve reductions, Farkas bounds, cutting-plane validity, and `BoundBus` closure properties are formally proved in zero-Mathlib Lean 4 with zero `sorry`s. |
 
 ---
 

@@ -26,5 +26,5 @@ jobs:
         working-directory: formal/kortralcert
         run: |
           lake build
-          ! grep -rnw "sorry" KortralCert/ KortralCert.lean
+          ! grep -rnw -E "sorry|admit" KortralCert/ KortralCert.lean
           echo "All KortralCert Lean 4 theorems machine-checked with ZERO sorry!"

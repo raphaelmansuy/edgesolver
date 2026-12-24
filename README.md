@@ -1,71 +1,70 @@
 # Kortral
 
-**Kortral is a mathematical optimization engine with a safe Rust core and optional GPU accelerators.**
-
-See the [December 2026 assessment](specs/67-edgesolver-assessment.md) and [measured implementation plan](specs/68-measured-plan.md) for current limitations, reproducible comparisons and research priorities. The strongest measured use case is fixed-route job-shop scheduling.
+**Kortral is a multi-paradigm mathematical optimization engine written in pure safe Rust (`#![forbid(unsafe_code)]`)—running natively across multi-core CPUs, 100% locally in web browsers via WebAssembly (`wasm32-unknown-unknown`), and optionally on GPUs, backed by a zero-Mathlib Lean 4 formal soundness kernel (`KortralCert`).**
 
 [![CI](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml/badge.svg)](https://github.com/raphaelmansuy/kortral/actions/workflows/ci.yml)
+[![Lean 4](https://github.com/raphaelmansuy/kortral/actions/workflows/lean4.yml/badge.svg)](https://github.com/raphaelmansuy/kortral/actions/workflows/lean4.yml)
 [![Release](https://img.shields.io/github/v/release/raphaelmansuy/kortral)](https://github.com/raphaelmansuy/kortral/releases)
 [![License: AGPL v3 / Commercial](https://img.shields.io/badge/License-AGPL%20v3%20%7C%20Commercial-blue.svg)](LICENSING.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(edition%202024)-orange.svg)](Cargo.toml)
 [![Safe Rust](https://img.shields.io/badge/unsafe-forbid(unsafe__code)-brightgreen.svg)](src/lib.rs)
+[![WebAssembly](https://img.shields.io/badge/WASM-wasm32--unknown--unknown%20(2.24%20MB%20gz)-654FF0.svg)](bindings/wasm/README.md)
+[![Lean 4 Proofs](https://img.shields.io/badge/Lean%204%20KortralCert-33%20theorems%20%C2%B7%200%20sorry-informational.svg)](formal/kortralcert/)
+
+See the latest verified [**231-Model Frozen MIPLIB 2017 & 15 s Generalization Report (Wave 20 · Spec 110)**](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md), the [**Full WebAssembly & V8 Verification Report (Wave 21 · Spec 111)**](specs/111-wave21-full-wasm32-web-solver-app.md), and earlier baseline assessments ([Spec 67](specs/67-edgesolver-assessment.md), [Spec 70](specs/70-integrity-and-bounds.md)) for full methodology, reproducible comparisons, and limitations.
 
 ![Kortral: One Safe Rust Binary, Seven Optimization Worlds](docs/images/seven-paradigms-architecture.jpg)
 
 > **Featured Articles:**
-> - [**Neuro-Symbolic AI Agents: Combining LLMs with Kortral for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-kortral.md) — MCP servers, self-healing `--iis` loops, shadow-price co-pilots, and 10 high-leverage business verticals.
-> - [**Formally Verified Optimization: Pairing Kortral with Lean 4**](docs/articles/lean4-formally-verified-optimization-kortral.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md)) — Zero-trust VIPR/Farkas Lean 4 checkers, machine-checked cut/envelope proofs, `lean-kortral` C-ABI oracle tactics, and verified AI-agent policy guardrails.
+> - [**Neuro-Symbolic AI Agents: Combining LLMs with Kortral for Zero-Hallucination Business Decisions**](docs/articles/neuro-symbolic-ai-agents-with-kortral.md) — MCP servers, self-healing `--iis` loops, browser WASM agents, shadow-price co-pilots, and 10 high-leverage business verticals.
+> - [**Formally Verified Optimization: Pairing Kortral with Lean 4**](docs/articles/lean4-formally-verified-optimization-kortral.md) ([Execution Plan · Spec 57](specs/57-lean4-formal-verification-plan.md) · [`formal/kortralcert/`](formal/kortralcert/)) — Zero-Mathlib Lean 4 soundness proofs (33 machine-checked zero-`sorry` theorems), `ProofTape` emitters, VIPR/Farkas checkers, and verified AI-agent policy guardrails.
 
 Kortral brings **seven optimization worlds** into a single cohesive, cross-fertilized solver—without Fortran toolchains, BLAS/LAPACK/HSL installations, or license servers:
 
-1. **Linear Programming (LP)** — Dense & Hypersparse Gilbert–Peierls Forrest–Tomlin Dual/Primal Simplex with BFRT, Supernodal Sparse $LDL^T$ Mehrotra IPM + Vertex Crossover, and Halpern-Restarted rPDHG.
-2. **Mixed-Integer Linear Programming (MILP)** — Presolve 5.5, Deterministic Work-Epoch Parallel Branch-and-Cut, GMI / Aggregated c-MIR / Generalized Flow-Cover / Barany–Van Roy–Wolsey `(l, S)` Lot-Sizing / RLT-1 / Clique / Odd-Hole cuts, Saucy 1-WL Symmetry & Root Orbitopes, RENS / Crossover / CDCL-Feasibility heuristics, Minimal **IIS** Conflict Refiner (`--iis`), and **VIPR** Branch-and-Bound Proof Certificates (`--proof`).
+1. **Linear Programming (LP)** — Dense & Hypersparse Gilbert–Peierls Forrest–Tomlin Dual/Primal Simplex with BFRT & 106-bit Dekker–Knuth double-double iterative refinement, Thinned Nested-Dissection Supernodal Sparse $LDL^T$ Mehrotra + Ye–Todd–Mizuno HSD Barrier + Crossover Dual Push, Concurrent Root LP Portfolio Racing (`Simplex || Barrier`), and Halpern-Restarted rPDHG.
+2. **Mixed-Integer Linear Programming (MILP)** — Incremental PaPILO-style Event-Queue Presolve (`presolve/event_queue.rs` with 2-SAT Tarjan SCC, probing Big-M, shifted/subset row domination, multi-term eq aggregation, fill-canceling sparsification, monotone binary substitution), Asynchronous Work-Stealing Multi-Core Branch-and-Cut + Live ALNS/FP2/FJ worker (`mip/async_bc.rs`) + `ConcurrentMIP`, GMI / 2-Row Tableau GMI / Balas Lift-and-Project / 3–4-Row Aggregated c-MIR / Mixing-Set / GF(2) 0-1/2 / Implied-VUB / Flow-Cover / `(l, S)` Lot-Sizing / Automatic Benders / Günlük–Linderoth Perspective cuts, Global Dynamic Cut Pool, Mid-Tree Restarts, Saucy 1-WL Symmetry & Orbitopes, Minimal **IIS** Conflict Refiner (`--iis`), **VIPR** Branch-and-Bound Proof Certificates (`--proof`), and **ProofTape** + Lean 4 **`KortralCert`** verification.
 3. **Vehicle Routing (CVRP & VRPTW)** — Bandit-SISR / HGS large-scale heuristic routing (up to 30,000 stops) **and** Exact Branch-Price-and-Cut (Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, RCAF + A\* Route Enumeration → Set-Partitioning MILP, and concurrent `HGS ↔ BPC` triad).
 4. **Constraint Programming & Scheduling (CP / FlatZinc / JSSP)** — Lazy-domain CDCL / Lazy Clause Generation (LCG) with Hall-interval `AllDifferent`, Time-Table + Energetic `Cumulative`, `Disjunctive`, `Circuit`, `Diffn`, `Regular` (DFA), `LexLessEq`, `CountEq`, embedded 512-row `LinearLpTheory`, Galloping Core-Guided Lower-Bound Certifier, and `wave_n6` 1M-operation scheduling.
 5. **Continuous Nonlinear Programming (NLP & AC-OPF)** — Reverse-mode & compiled SIMD `TemplateBlock` 1st/2nd-order HVP automatic differentiation, 8-column register-tiled supernodal parallel-subtree $LDL^T$ Newton-KKT barrier solver, and Active-Set SQP crossover (solves 100k-variable AC-OPF in ~6.6 s).
 6. **Global Nonconvex MINLP** — Factorable McCormick, Meyer–Floudas trilinear `x·y·z`, odd-cube `x³`, even-quartic `x⁴/x⁶`, fractional `x/y`, trig `sin/cos`, Shor SDP spectral cuts, perspective cones, Ryoo–Sahinidis zero-cost Marginal Reduced-Cost Range Reduction, Batched GPU `SpMM` OBBT, and deterministic parallel spatial Branch-and-Cut.
-7. **Cross-Vendor GPU Acceleration (Optional)** — Isolated binary IPC accelerators (`kortral-cuda`, `kortral-wgpu`, `kortral-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM` with CPU bound evaluation and optional simplex crossover.
+7. **Zero-Backend WebAssembly (`wasm32-unknown-unknown`) & Optional GPU Acceleration** — Compiles cleanly to a `2.24 MB` gzipped browser WebAssembly module (`bindings/wasm/`) with `performance.now()` hard deadlines and a Web Worker Studio, alongside isolated binary IPC GPU accelerators (`kortral-cuda`, `kortral-wgpu`, `kortral-metal`) running fused HPR-LP 2.0 + Batched 64-LP `SpMM`.
 
 ---
 
 ## Why Kortral?
 
-Use a single model interface for scheduling, routing and numerical optimization. The engines share model data, search infrastructure and parts of the LP relaxation code. Each has its own conditions for accepting a result.
+Use a single safe-Rust engine across server CPUs, edge devices, Python/C++, and client-side web browsers. The engines share model IR, lock-free bound exchange (`BoundBus`), clause learning, presolve, and LP relaxations—with strict hard-deadline compliance and outward-rounded dual-bound certification.
 
-```
-                      ┌──────────────────────────────────────────┐
-                      │   Frontends & Bindings                   │
-                      │   .hxm · .mps · .lp · .nl · .fzn         │
-                      │   Rust API · Python NumPy CSR · C-ABI    │
-                      │   VS Code Language Server (--lsp)        │
-                      └────────────────────┬─────────────────────┘
-                                           ▼
+```text
+                ┌────────────────────────────────────────────────────┐
+                │   Frontends, Bindings & Runtimes                   │
+                │   .hxm · .mps (+INDICATORS) · .lp · .nl · .fzn     │
+                │   Rust Crate · C-ABI · Python NumPy CSR · Pyomo    │
+                │   Browser WebAssembly (wasm32 + Web Worker) · LSP  │
+                └─────────────────────────┬──────────────────────────┘
+                                          ▼
   ┌────────────────────────────────────────────────────────────────────────────────┐
-  │                       Shared Pure-Safe-Rust Core Kernel                        │
+  │                 Shared Pure-Safe-Rust Core (#![forbid(unsafe_code)])           │
   │  ┌──────────────┐ ┌────────────────┐ ┌─────────────────┐ ┌──────────────────┐  │
   │  │ BoundBus 3.0 │ │ WatchedClauseDb│ │  4-Tier Warm LP │ │  TemplateBlock   │  │
-  │  │ lock-free    │ │ 1-UIP Farkas   │ │  Dense / Sparse │ │  SIMD Jacobian & │  │
-  │  │ primal/dual/ │ │ conflict DB    │ │  IPM / rPDHG    │ │  2nd-order HVP   │  │
-  │  │ clause hub   │ │ (MILP & MINLP) │ │  + BasisState   │ │  (NLP & MINLP)   │  │
+  │  │ lock-free    │ │ 1-UIP Farkas   │ │  Simplex / HSD  │ │  SIMD Jacobian & │  │
+  │  │ primal/dual/ │ │ conflict DB    │ │  106-bit DD LDL │ │  2nd-order HVP   │  │
+  │  │ clause hub   │ │ + ProofTape    │ │  + Crossover    │ │  (NLP & MINLP)   │  │
   │  └──────────────┘ └────────────────┘ └─────────────────┘ └──────────────────┘  │
   └───────┬────────────────────┬────────────────────┬────────────────────┬─────────┘
           ▼                    ▼                    ▼                    ▼
    ┌─────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
    │  MILP B&C   │     │  Exact BPC & │     │  CDCL / LCG  │     │  Spatial     │
-   │  Presolve   │◄───►│  HGS / SISR  │◄───►│  CP-SAT &    │◄───►│  MINLP &     │
+   │  Event-Q    │◄───►│  HGS / SISR  │◄───►│  CP-SAT &    │◄───►│  MINLP &     │
    │  Cuts / IIS │     │  CVRP/VRPTW  │     │  Scheduling  │     │  IPOPT / SQP │
    │  VIPR Proof │     │  Bucket-Graph│     │  FlatZinc    │     │  AC-OPF      │
    └──────┬──────┘     └──────────────┘     └──────────────┘     └──────┬───────┘
           │                                                             │
-          └──────────────────────► Optional GPU IPC ◄───────────────────┘
-              kortral-cuda (NVIDIA FP64) · kortral-wgpu · kortral-metal
-              (HPR-LP 2.0 + Batched SpMM OBBT / Strong Branching + CPU f64 Cert)
+          ├────────────────► Lean 4 KortralCert (33 zero-sorry proofs) ─┤
+          └────────────────► Optional GPU IPC (CUDA · WebGPU · Metal)  ◄┘
 ```
 
-The LP bound evaluator encloses reduced costs and rounds sums downward. A numerical status still depends on parsing, presolve, relaxations and search. Use an independently checked proof for decisions requiring exact optimality. GPU status codes alone cannot certify infeasibility.
-
-The [LP integrity and twelve-model MILP report](specs/70-integrity-and-bounds.md) includes the corrected source-to-proof checks, independent solution replay, per-instance comparisons with HiGHS and SCIP, and remaining bound regressions.
-
+The LP bound evaluator encloses reduced costs and rounds sums downward using basis-BTRAN and projected dual-cone verification. For decisions requiring machine-checked optimality, combine `--proof` (VIPR 1.0 + `viprchk`) with `ProofTape` and the Lean 4 `KortralCert` kernel in `formal/kortralcert/`. GPU status codes alone never certify infeasibility.
 
 ---
 
@@ -73,9 +72,9 @@ The [LP integrity and twelve-model MILP report](specs/70-integrity-and-bounds.md
 
 ### Prerequisites
 - **Rust 1.88+** (edition 2024) — no external C/C++/Fortran libraries required.
-- Optional: **Python 3.10+ & NumPy** for Python bindings, **NVIDIA CUDA Toolkit (`nvcc`)** for `kortral-cuda`, or **Vulkan/Metal/DX12** GPU for `kortral-wgpu`.
+- Optional: **Rust `wasm32-unknown-unknown` target + Node.js 22+** for browser WebAssembly, **Python 3.10+ & NumPy** for native Python bindings, **Lean 4 (`elan`/`lake`)** for `formal/kortralcert/`, **NVIDIA CUDA (`nvcc`)** for `kortral-cuda`, or **Vulkan/Metal/DX12** for `kortral-wgpu`.
 
-### Build & Run in 30 Seconds
+### Build & Run Natively in 30 Seconds
 
 ```bash
 git clone https://github.com/raphaelmansuy/kortral.git
@@ -84,11 +83,25 @@ cd kortral
 # Build the pure safe Rust release binary
 cargo build --locked --release
 
-# Run the full verification suite (235+ unit, integration, and doc tests)
+# Run the full verification suite (453 unit, integration, and doc tests)
 cargo test --locked --release
 
 # Solve your first model (.hxm)
 ./target/release/kortral examples/packing.hxm inFileName=data/packing.txt
+```
+
+### Build & Run 100% In-Browser (WebAssembly)
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown --release
+cp target/wasm32-unknown-unknown/release/kortral_wasm.wasm bindings/wasm/web/
+
+# Verify all 10 formats (including real MIPLIB .mps) inside Node.js V8
+node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
+
+# Launch the zero-backend Browser Web Solve Studio at http://localhost:8080/web/
+python3 -m http.server 8080 --directory bindings/wasm
 ```
 
 ### Supported Input Formats & CLI Modes
@@ -115,14 +128,16 @@ Kortral natively compiles and solves `.hxm` models (a clean expression-based mod
 Create `knapsack.hxm`:
 
 ```text
-function model() {
+function input() {
     weights = {2, 3, 4, 5, 7};
     values  = {6, 8, 9, 12, 16};
+}
 
-    take[i in 0..5] <- bool();
+function model() {
+    for [i in 0...5] { take[i] <- bool(); }
 
-    constraint sum[i in 0..5](weights[i] * take[i]) <= 10;
-    maximize   sum[i in 0..5](values[i] * take[i]);
+    constraint sum[i in 0...5](weights[i] * take[i]) <= 10;
+    maximize   sum[i in 0...5](values[i] * take[i]);
 }
 ```
 
@@ -147,7 +162,7 @@ You can also try the built-in examples right away:
 
 ### Tutorial 2: Solving MILPs (`.mps` / `.lp`), Exporting VIPR Proofs & Finding Minimal IIS
 
-Kortral parses standard **MPS** and **CPLEX LP** files directly, outputs JSON with numerical primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
+Kortral parses standard **MPS** (including `INDICATORS`) and **CPLEX LP** files directly, outputs JSON with verified primal/dual bounds and feasibility residuals, and can emit independently verifiable **VIPR 1.0** Branch-and-Bound optimality certificates or compute **Minimal Irreducible Infeasible Subsets (IIS)** when a model is infeasible.
 
 #### 1. Solve a `.lp` file
 
@@ -172,30 +187,20 @@ End
 ./target/release/kortral production.lp hxTimeLimit=5
 ```
 
-#### 2. Export a Certified VIPR Proof (`.mps`)
+#### 2. Export a Certified VIPR Proof (`.mps` / `.lp`)
 
 ```bash
 ./target/release/kortral my_problem.mps hxTimeLimit=10 --proof certificate.vipr
 ```
 
-The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for export. Build with `--no-default-features` to omit these dependencies. The Rust method is now `cert.to_vipr_string(&lp) -> Result<String, String>`. Use `export_vipr(&lp, true)` when the parser negated a maximization objective.
+The default `vipr` feature uses pure Rust `num-bigint` and `num-rational` for exact rational reconstruction (build with `--no-default-features` to omit them). Verify the exported certificate independently against [viprchk](https://github.com/scipopt/vipr) and HiGHS using `scripts/check_vipr.py`:
 
-`--proof` requires a new output path. It solves once and attempts a bounded branch replay with the remaining solve budget. Rational reconstruction and writing add time. The exporter checks a primal witness, every linear combination and the complementary splits. It returns an error for incomplete proofs, nonzero objective offsets or failed rational reconstruction. The proof describes the **parsed model** with each finite coefficient interpreted as its shortest round-trip decimal. Compare that model to the source independently. Check the file with [viprchk](https://github.com/scipopt/vipr).
-
-An `Unbounded` result on the supported continuous LP path includes a feasible base point and an improving coordinate ray. General recession directions may remain unresolved. `Unknown` gives no feasible-solution guarantee. The C ABI uses status 4 for `Unbounded`.
-
-The linear LP reader accepts an objective, linear rows, one bound per line, general and binary variables and a final `End`. Inline section bodies and separated signs are supported. Unsupported syntax, conflicting bounds and unfinished expressions are errors. For proof export, supply one term per variable per expression, no nonzero expression constants and decimal coefficients that survive shortest-decimal conversion. The proof JSON includes `vipr_columns` in certificate order.
-
-For independent source verification, install highspy and viprchk. The following check compares the original model as read by HiGHS with all original VIPR sides, domains and objective, checks the solution and invokes viprchk. It prints SHA-256 digests of the three artifacts on success. Use it before accepting a proof. It requires both readers to agree under shortest-decimal semantics and rejects reader warnings. It cannot establish equivalence to unsupported file dialects or unrounded MPS numbers.
-
-```sh
-target/release/kortral input.lp --proof result.vipr > result.json
+```bash
+./target/release/kortral input.lp --proof result.vipr > result.json
 python3 scripts/check_vipr.py input.lp result.json result.vipr
 ```
 
 #### 3. Diagnose an Infeasible Model with Minimal IIS (`--iis`)
-
-When a customer model unexpectedly returns `Infeasible`, run `--iis` to look for conflicting rows and bounds. Check the returned conflict before relying on its minimality.
 
 ```bash
 ./target/release/kortral infeasible_model.mps --iis
@@ -203,9 +208,9 @@ When a customer model unexpectedly returns `Infeasible`, run `--iis` to look for
 
 ---
 
-### Tutorial 3: Native Python NumPy CSR Binding & Modeling SDK
+### Tutorial 3: Native Python NumPy CSR Binding, Modeling SDK & Pyomo
 
-Kortral ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/kortral`) that pass NumPy CSR pointers into Rust, which copies them into owned sparse model storage, alongside a high-level Pythonic modeling SDK (`python/kortral_sdk.py`) and Pyomo wrapper (`python/kortral_pyomo.py`).
+Kortral ships a native C-ABI library (`bindings/c-abi`) and Python package (`python/kortral`) that pass NumPy CSR pointers into Rust, alongside a high-level Pythonic modeling SDK (`python/kortral_sdk.py`) and Pyomo wrapper (`python/kortral_pyomo.py`).
 
 #### Build the Native Shared Library
 
@@ -213,7 +218,7 @@ Kortral ships a native C-ABI library (`bindings/c-abi`) and Python package (`pyt
 cargo build --locked --release --manifest-path bindings/c-abi/Cargo.toml
 ```
 
-#### Zero-Copy NumPy CSR LP / MILP & IIS in Python
+#### NumPy CSR LP / MILP & IIS in Python
 
 ```python
 import numpy as np
@@ -251,23 +256,24 @@ print("Conflicting rows & bounds:", iis)
 #### High-Level Python Modeling SDK
 
 ```python
-from python.kortral_sdk import EdgeModel
+from python.kortral_sdk import KortralModel
 
-m = EdgeModel()
+m = KortralModel()
 y = m.bool_var("open_plant")
 x = m.float_var(0.0, 10.0, "production")
 m.constraint(x <= 8.0 * y)
 m.maximize(12.0 * x - x * x - 15.0 * y)
 
 res = m.solve(time_limit=2)
-print(res["status"], res["objective"], res["decisions"])
+print(res["status"], res["objectives"], res["decisions"])
+# Optimal [21.0] {'open_plant': 1.0, 'production': 6.0}
 ```
 
 ---
 
 ### Tutorial 4: Exact & Heuristic Vehicle Routing (CVRP) in Rust
 
-Kortral provides both ultra-fast **Bandit-SISR / HGS** routing heuristics and an **Exact Branch-Price-and-Cut** engine (`cvrp_bpc_exact_bound` / `cvrp_bpc_with_hgs_triad`) combining Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, and Route Enumeration → Set-Partitioning MILP.
+Kortral provides both **Bandit-SISR / HGS** routing heuristics and an **Exact Branch-Price-and-Cut** engine (`cvrp_bpc_exact_bound` / `cvrp_bpc_with_hgs_triad`) combining Bidirectional Half-Way `Q/2` Bucket-Graph Pareto Labeling, Sparse Vertex-Local `lm-R1C` cuts, Dynamic `ng`-Set Augmentation, and Route Enumeration → Set-Partitioning MILP.
 
 ```rust
 use std::time::Duration;
@@ -307,7 +313,7 @@ fn main() {
 
 Kortral solves FlatZinc models directly from the CLI—including `alldifferent`, `cumulative`, `disjunctive`, `circuit`, `diffn`, `regular` (DFA), `lex_lesseq`, `count_eq`, and reified linear constraints—powered by a multi-threaded CDCL/LCG + Galloping Core-Guided LB + CP-LNS portfolio.
 
-Create `shifts.fzn` (5-day shift schedule maximizing Night=2 shifts while forbidding consecutive Nights using a `fzn_regular` DFA automaton):
+Create `shifts.fzn`:
 
 ```fzn
 var 1..2: d1; var 1..2: d2; var 1..2: d3; var 1..2: d4; var 1..2: d5;
@@ -350,7 +356,7 @@ assert_eq!(sol.objective, Some(20)); // x = [1, 2, 3, 4]
 
 ### Tutorial 6: Global Nonconvex MINLP & Smooth Nonlinear Optimization (NLP)
 
-Kortral automatically lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
+Kortral lifts nonconvex algebraic models (bilinear `x·y`, trilinear `x·y·z`, powers `x², x³, x⁴, x⁶`, division `x/y`, `exp`, `log`, `sin`, `cos`) into convex relaxations with Ryoo–Sahinidis Marginal RC Tightening, Shor SDP spectral cuts, and deterministic parallel spatial Branch-and-Cut.
 
 ```rust
 use std::{collections::BTreeMap, time::Duration};
@@ -392,8 +398,6 @@ For large smooth NLPs (e.g., AMPL `.nl` files or 100k-variable AC-OPF), pass `.n
 
 Root `kortral` stays 100% `#![forbid(unsafe_code)]` with zero GPU dependencies. Optional hardware accelerators live under `accelerators/` and connect automatically over raw binary IPC (`< 2 ms` serialization):
 
-#### 1. Build an Accelerator for Your Hardware
-
 ```bash
 # Cross-platform Vulkan / Metal / DX12 (macOS, Linux, Windows)
 cargo build --locked --release --manifest-path accelerators/wgpu/Cargo.toml
@@ -403,17 +407,8 @@ cargo build --locked --release --manifest-path accelerators/metal/Cargo.toml
 
 # Native Linux NVIDIA CUDA FP64 (H100 / B200 / A100 / L40S)
 make -C accelerators/cuda ARCH=sm_90
-```
 
-#### 2. Solve Large LPs on GPU (with Optional Exact `1e-12` Simplex Vertex Crossover)
-
-```bash
-# Run HPR-LP 2.0 on GPU + independent CPU f64 Neumaier-Shcherbina certification
-KORTRAL_GPU=1 \
-KORTRAL_GPU_BIN=./accelerators/wgpu/target/release/kortral-wgpu \
-  ./target/release/kortral large_lp.mps hxTimeLimit=15
-
-# Add KORTRAL_GPU_CROSSOVER=1 to request a simplex crossover attempt.
+# Run HPR-LP 2.0 on GPU + independent CPU f64 certification (+ optional crossover)
 KORTRAL_GPU=1 KORTRAL_GPU_CROSSOVER=1 \
 KORTRAL_GPU_BIN=./accelerators/wgpu/target/release/kortral-wgpu \
   ./target/release/kortral large_lp.mps hxTimeLimit=15
@@ -449,33 +444,92 @@ Kortral also supports **lazy-cut / user-cut callbacks** (`kortral::mip::solve_mi
 
 #### Native C / C++ ABI (`bindings/c-abi`)
 
-`libkortral_capi.{so,dylib,dll}` exports:
-- `kortral_version()`
-- `kortral_solve_csr_f64(...)` — native CSR LP/MILP solver
-- `kortral_compute_iis_csr_json(...)` — native IIS conflict refiner
-- `kortral_solve_hxm_json(...)` / `kortral_solve_mps_json(...)`
-- `kortral_free_string(ptr)`
+`libkortral_capi.{so,dylib,dll}` exports `kortral_version()`, `kortral_solve_csr_f64(...)`, `kortral_solve_lp_duals_csr_f64(...)`, `kortral_compute_iis_csr_json(...)`, `kortral_solve_hxm_json(...)`, `kortral_solve_mps_json(...)`, and `kortral_free_string(ptr)`.
 
-#### VS Code Language Server (`editors/vscode-hxm`)
+#### VS Code / Neovim / Helix LSP (`editors/vscode-hxm`)
 
-Kortral includes a built-in JSON-RPC 2.0 Language Server (`kortral --lsp`) providing live diagnostics, hover documentation, autocompletion, and document symbols for `.hxm` files. See [`editors/vscode-hxm/README.md`](editors/vscode-hxm/README.md) to install the companion VS Code extension.
+Kortral includes a built-in JSON-RPC 2.0 Language Server (`kortral --lsp`) providing live diagnostics, hover documentation, autocompletion, and document symbols for `.hxm` files. See [`editors/vscode-hxm/README.md`](editors/vscode-hxm/README.md).
 
 ---
 
-## Benchmark evidence · December 2026
+### Tutorial 9: Zero-Backend In-Browser WebAssembly (`bindings/wasm/`)
 
-The [roadmap measurements](specs/55-measured-roadmap.md) compare native MILP, routing, scheduling and numerical changes with HiGHS, SCIP, CP-SAT, PyVRP and SLSQP. The [paired data and replay guide](specs/roadmap/) include regressions and verification limits.
+Kortral compiles cleanly to pure `wasm32-unknown-unknown` (`6.67 MB` raw / **`2.24 MB` gzipped**) with a zero-dependency ES Module & TypeScript SDK ([`bindings/wasm/kortral.js`](bindings/wasm/kortral.js), [`kortral.d.ts`](bindings/wasm/kortral.d.ts)) and a ready-to-run Web Worker browser studio ([`bindings/wasm/web/index.html`](bindings/wasm/web/index.html)).
 
-The [baseline report](specs/53-first-principles-assessment.md) records the revision, CPU, time budgets, external references and six failures found during replay. The [follow-up](specs/54-result-integrity-and-frontier.md) separates corrected results from the original measurements. [Raw data and commands](specs/assessment/) support recalculation.
+```js
+import { Kortral } from "./bindings/wasm/kortral.js";
 
-| Workload | Evidence and limits |
-|---|---|
-| Fixed-route job shops | Independent feasibility and makespan replay on 15 small and medium cases and 10 million-operation cases. Published large-instance comparisons use different hardware. |
-| Routing | Seven Set X instances at three seeds. The comparison uses distance alone. Fleet-first models require a separate evaluation. |
-| LP and MILP | 31 cached MIPLIB inputs plus their continuous relaxations. Two seconds per solve measures early progress. |
-| CP, NLP, global MINLP and GPU | Regression cases exercise selected mechanisms. Broad competitive rankings remain unestablished. |
+const solver = await Kortral.load("./kortral_wasm.wasm");
 
-For HXM models with intervals and lists and no routes, an explicit time budget without an iteration cap now permits up to five million probes per second of budget, with a minimum of 100,000. Set `hxIterationLimit` to retain a specific work cap.
+const res = solver.solveLp(`
+Maximize
+ obj: 40 x1 + 55 x2 + 65 x3 + 80 x4
+Subject To
+ cap1: 2 x1 + 3 x2 + 4 x3 + 5 x4 <= 11
+ cap2: 1 x1 + 2 x2 + 1 x3 + 3 x4 <= 6
+Bounds
+ 0 <= x1 <= 3
+ 0 <= x2 <= 3
+General
+ x1 x2
+Binary
+ x3 x4
+End`, { timeLimitMs: 2000, seed: 0 });
+
+console.log(res.status, res.objective, res.wall_ms); // Optimal 200 ~36 ms
+```
+
+See [`bindings/wasm/README.md`](bindings/wasm/README.md) for the complete API (`solveHxm`, `solveMps`, `solveLp`, `solveNl`, `solveFzn`, `solveModel`, `computeIis`, `solveVrp`) and Web Worker deployment guide.
+
+---
+
+### Tutorial 10: Lean 4 Formal Soundness Kernel (`formal/kortralcert/`)
+
+Kortral's standalone, zero-Mathlib Lean 4 kernel (**`KortralCert`**, [`formal/kortralcert/`](formal/kortralcert/)) machine-checks **33 zero-`sorry` soundness theorems** covering Farkas LP dual lower bounds, presolve reductions (Big-M, SOS1 cliques, 2-SAT Tarjan SCC, row domination, multi-term substitution, sparsification, monotone binary substitution), cutting-plane validity (split disjunctions, Mixing-Set, GF(2) 0-1/2, Balas Lift-and-Project, Benders, Perspective cuts), `BoundBus` asynchronous work-stealing monotonicity, and `ProofTape` inductive composition.
+
+```bash
+cd formal/kortralcert
+lake build
+```
+
+In Rust, [`kortral::cert::tape::ProofTape`](src/cert/tape.rs) records auditable derivation steps, independently replays primal and dual witnesses against the unpresolved `LinearProgram`, and emits standalone Lean 4 certificates via `tape.to_lean4_certificate("my_solve")`.
+
+---
+
+## Benchmark Evidence · December 2026
+
+### 1. Frozen 231-Model MIPLIB 2017 Benchmark vs. 4-Thread HiGHS 1.16.1 (Wave 20 · [Spec 110](specs/110-wave20-four-foundational-engines-231-and-15s-benchmark.md))
+
+Measured on a SHA-256 frozen 231-model MIPLIB 2017 panel (`bb9a0d1a48764bde`, `scripts/frozen_sota_bench.py`) at a strict **2.0 s** wall-clock limit per model (4 threads), with independent primal feasibility and dual-bound soundness verification:
+
+| Panel & Budget | Metric | **Kortral (Wave 20, 4t)** | **HiGHS 1.16.1 (4t)** |
+|---|---|---:|---:|
+| **All 231 real MIPLIB models @ 2 s** | Feasible incumbent found | **`176 / 231` (`76.2%`)** | `133 / 231` (`57.6%`) |
+| | Proven optimal (`Opt`) | **`49` (`2.45×`)** | `20` |
+| | Hard-deadline overruns (`> 2.5 s`) | **`0 / 231`** | `69 / 231` |
+| | Unsound dual bounds | **`0 / 231`** | `0 / 231` |
+| | Head-to-head Primal (`W / T / L`) | **`109 W / 81 T / 41 L`** | — |
+| | Head-to-head Dual (`W / T / L`) | **`65 W / 57 T / 56 L` (`+9` net)** | — |
+| **200 strictly non-dev MIPLIB @ 2 s** | Feasible / Proven Optimal | **`145 / 200` (`72.5%`) · `36 Opt`** | `107 / 200` (`53.5%`) · `18 Opt` |
+| | Hard-deadline overruns | **`0 / 200`** | `62 / 200` |
+| **12 Held-Out Hard Models @ 15 s** | `sp97ic` / `drayage-25-27` / overruns | **`451.7M` / `104,125` (`1.9%` gap) / `0/12`** | `458.1M` / `—` / overruns |
+
+### 2. Real V8 WebAssembly Benchmark (`wasm32-unknown-unknown`, Wave 21 · [Spec 111](specs/111-wave21-full-wasm32-web-solver-app.md))
+
+Executed directly on the compiled `kortral_wasm.wasm` (`2.24 MB` gzipped) inside Node.js V8 (`node bindings/wasm/test_wasm_node.mjs`):
+
+| Workload (Executed in V8 WASM) | Status | Verified Result | WASM Wall Time |
+|---|---|---|---:|
+| HXM MILP Knapsack / HXM Nonlinear / FlatZinc CP-SAT | `Optimal` / `Feasible` / `Optimal` | `113.0` / `0.0000` / `5` | `6.3 ms` / `3.8 ms` / `4.2 ms` |
+| CPLEX `.lp` MILP / Structured JSON MILP / Minimal IIS | `Optimal` / `Optimal` / `Verified` | `200.0` / `43.0` / `minimal` | `36.8 ms` / `0.9 ms` / `< 1 ms` |
+| Real MIPLIB 2017 `opt1217.mps` | `Optimal` | `-16.0 / -16.0` | **`256.8 ms`** |
+| Real MIPLIB 2017 `haprp.mps` | `Optimal` | `3,673,280.68 / 3,673,280.68` | **`176.8 ms`** |
+| Real MIPLIB 2017 `drayage-25-27.mps` (11k vars) @ `1,000 ms` | `Feasible` (`0` overrun) | `115,534.88 / 96,339.13` | **`990.0 ms`** |
+
+### 3. Scope, Limitations & Additional Suites
+
+- **Short-horizon vs. long-horizon MILP:** The 231-model benchmark measures 2 s and 15 s real-time budgets where Kortral's fast root LP racing, incremental presolve, and hard-clock adherence shine. On multi-minute / multi-hour MIPLIB proofs, commercial leaders (Gurobi, COPT, Xpress) still maintain a wide advantage in long-tree node throughput and deep simplex/barrier linear algebra.
+- **Additional verified suites:** Fixed-route job shops (up to 10M-operation cases), CVRP Set A/X (`scripts/vendor.py --check-quality`), and earlier integrity/comparison audits are archived with raw scripts and CSVs in [`specs/README.md`](specs/README.md), [`specs/55-measured-roadmap.md`](specs/55-measured-roadmap.md), and [`specs/70-integrity-and-bounds.md`](specs/70-integrity-and-bounds.md).
 
 ---
 
@@ -483,56 +537,72 @@ For HXM models with intervals and lists and no routes, an explicit time budget w
 
 ```text
 kortral/
-├── src/                      # Pure safe Rust (#![forbid(unsafe_code)]) core library & CLI
-│   ├── ir.rs                 # Compact 1-byte OpCode DAG + TemplateBlock SIMD Jacobian & HVP
-│   ├── hxm/                  # .hxm lexer, parser, compiler, template cache
+├── src/                         # Pure safe Rust (#![forbid(unsafe_code)]) core library & CLI
+│   ├── time.rs, parallel.rs     # Portable clock (std / WASM performance.now) & scoped parallelism
+│   ├── ir.rs                    # Compact 1-byte OpCode DAG + TemplateBlock SIMD Jacobian & HVP
+│   ├── hxm/                     # .hxm lexer, parser, compiler, template cache
 │   ├── mps.rs, lp_fmt.rs, nl_fmt.rs, fzn_fmt.rs  # Standard file-format parsers
-│   ├── lsp.rs                # JSON-RPC 2.0 Language Server (`kortral --lsp`)
-│   └── search/               # Modular optimization engines:
-│       ├── mip.rs            # Parallel Deterministic B&C, Symmetry, VIPR, Callbacks
-│       ├── presolve.rs       # Presolve 5.5 (Probing, LinearSubst, Row Dominance, Cliques)
-│       ├── cuts.rs           # GMI, c-MIR, Generalized Flow-Cover, (l,S) Lot-Sizing, RLT-1
-│       ├── heuristics.rs     # RENS, Rothberg Crossover, CDCL↔MILP Feasibility
-│       ├── sparse_simplex.rs # Hypersparse Forrest–Tomlin Dual/Primal Simplex + BFRT
-│       ├── ipm.rs, crossover.rs, sparse_ldl.rs  # Supernodal LDL^T IPM + Vertex Crossover
-│       ├── iis.rs            # Minimal IIS Conflict Refiner
-│       ├── vrp.rs, vrp_cg.rs # Bandit-SISR / HGS + Exact Bucket-Graph BPC + lm-R1C + DNG
-│       ├── cdcl.rs           # Lazy-Domain CDCL/LCG, LinearLpTheory, Galloping Core LB
-│       ├── ipopt_nlp.rs, nlp.rs, minlp.rs  # Supernodal KKT NLP, SQP, Global Spatial MINLP
-│       ├── clauses.rs, bound_bus.rs, gpu.rs # Shared WatchedClauseDb, BoundBus 3.0, GPU IPC
-├── bindings/c-abi/           # Native C-ABI shared library (`kortral-capi`)
-├── python/                   # Zero-copy NumPy CSR package (`kortral`) + Modeling/Pyomo SDK
+│   ├── lsp.rs                   # JSON-RPC 2.0 Language Server (`kortral --lsp`)
+│   ├── cert/tape.rs             # Auditable ProofTape & Lean 4 KortralCert certificate emitter
+│   └── search/                  # Modular optimization engines:
+│       ├── mip.rs, mip/async_bc.rs     # Async work-stealing B&C, live ALNS, Symmetry, VIPR, Callbacks
+│       ├── presolve/, presolve/event_queue.rs # Incremental event-queue presolve, Tarjan SCC, probing
+│       ├── cuts.rs, benders.rs         # GMI, 2-row GMI, Balas LaP, c-MIR, Mixing, GF(2), Benders, Perspective
+│       ├── heuristics.rs               # ALNS, DINS, Local Branching, FP 2.0, RENS, Crossover, FJ
+│       ├── sparse_simplex.rs           # Hypersparse Forrest–Tomlin Simplex + 106-bit DD refinement
+│       ├── ipm.rs, hsd.rs, crossover.rs, sparse_ldl.rs # Thinned-ND LDL^T, HSD barrier, Dual Push
+│       ├── iis.rs                      # Minimal IIS Conflict Refiner
+│       ├── vrp.rs, vrp_cg.rs           # Bandit-SISR / HGS + Exact Bucket-Graph BPC + lm-R1C + DNG
+│       ├── cdcl.rs                     # Lazy-Domain CDCL/LCG, LinearLpTheory, Galloping Core LB
+│       ├── ipopt_nlp.rs, nlp.rs, minlp.rs # Supernodal KKT NLP, SQP, Global Spatial MINLP
+│       └── clauses.rs, bound_bus.rs, gpu.rs # Shared WatchedClauseDb, BoundBus 3.0, GPU IPC
+├── bindings/
+│   ├── wasm/                    # Pure WebAssembly (`kortral-wasm`), ESM/TS SDK & Web Worker Studio
+│   └── c-abi/                   # Native C-ABI shared library (`kortral-capi`)
+├── formal/kortralcert/          # Zero-Mathlib Lean 4 soundness kernel (33 zero-sorry theorems)
+├── python/                      # Zero-copy NumPy CSR package (`kortral`) + KortralModel / Pyomo SDK
 ├── accelerators/
-│   ├── wgpu/                 # Cross-platform Vulkan/Metal/DX12 WebGPU HPR-LP + Batched SpMM
-│   ├── metal/                # Native Apple Silicon Metal shaders & runner
-│   └── cuda/                 # Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM
-├── editors/vscode-hxm/       # VS Code syntax highlighting & LSP client extension
-├── examples/                 # Runnable .hxm and Rust examples
-├── tests/                    # 235+ unit, integration, soundness, and regression tests
-├── scripts/                  # Benchmark harnesses, vendor quality gate, Modal H100 runner
-└── specs/                    # Full architecture blueprints & verified phase-by-phase results
+│   ├── wgpu/                    # Cross-platform Vulkan/Metal/DX12 WebGPU HPR-LP + Batched SpMM
+│   ├── metal/                   # Native Apple Silicon Metal shaders & runner
+│   └── cuda/                    # Native Linux NVIDIA CUDA FP64 HPR-LP 2.0 + Batched SpMM
+├── editors/vscode-hxm/          # VS Code syntax highlighting & LSP client extension
+├── docs/articles/               # Deep-dive technical articles (Neuro-Symbolic AI & Lean 4 Verification)
+├── examples/                    # Runnable .hxm and Rust examples
+├── tests/                       # 453 unit, integration, soundness, and regression tests
+├── scripts/                     # Frozen 231-model benchmark harness, vendor quality gate, VIPR checker
+└── specs/                       # Full architecture blueprints & verified wave-by-wave results
 ```
 
 ---
 
 ## Development & Quality Gate
 
-Every change is verified against a strict zero-warning, zero-unsound gate:
+Every change is verified against a strict zero-warning, zero-unsound, cross-target gate:
 
 ```bash
-# Formatting & Clippy across all Rust crates
+# Formatting & Clippy across native, C-ABI, WebAssembly, and WebGPU crates
 cargo fmt --check
 cargo fmt --check --manifest-path bindings/c-abi/Cargo.toml
+cargo fmt --check --manifest-path bindings/wasm/Cargo.toml
 cargo fmt --check --manifest-path accelerators/wgpu/Cargo.toml
 
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked --manifest-path bindings/c-abi/Cargo.toml --all-targets -- -D warnings
+cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
+cargo clippy --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --manifest-path accelerators/wgpu/Cargo.toml --all-targets -- -D warnings
 
-# Full release test suite (235+ tests) & 33-case reference quality gate
+# Full release test suite (453 tests) & reference quality gate
 cargo test --locked --release
 cargo build --locked --release
 python3 scripts/vendor.py --check-quality
+
+# Real V8 WebAssembly end-to-end suite (10 tests including MIPLIB)
+cargo build --locked --release --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown
+node bindings/wasm/test_wasm_node.mjs target/wasm32-unknown-unknown/release/kortral_wasm.wasm
+
+# Lean 4 formal soundness kernel (33 zero-sorry theorems)
+(cd formal/kortralcert && lake build)
 ```
 
 ---
@@ -547,7 +617,7 @@ python3 scripts/vendor.py --check-quality
 ```bibtex
 @software{mansuy2026kortral,
   author  = {Mansuy, Raphael},
-  title   = {Kortral: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust},
+  title   = {Kortral: A Multi-Paradigm CPU, WebAssembly, and GPU Mathematical Optimization Engine in Pure Safe Rust with Formal Lean 4 Soundness Proofs},
   version = {0.2.0},
   year    = {2026},
   url     = {https://github.com/raphaelmansuy/kortral},
@@ -562,6 +632,6 @@ python3 scripts/vendor.py --check-quality
 Kortral is **dual-licensed** under:
 
 1. **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** — see [`LICENSE`](LICENSE) for the complete verbatim text. You are free to use, study, modify, and redistribute Kortral for open-source projects, academic research, evaluation, and AGPL-compatible network services.
-2. **Commercial License** — available for organizations embedding or hosting Kortral inside proprietary, closed-source products or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
+2. **Commercial License** — available for organizations embedding or hosting Kortral inside proprietary, closed-source products, web applications, or commercial cloud/SaaS platforms without AGPL-3.0 source-disclosure obligations.
 
 See [`LICENSING.md`](LICENSING.md) for full open-source vs. commercial licensing details and contact information.

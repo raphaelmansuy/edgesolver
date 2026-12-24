@@ -1,7 +1,7 @@
 /-!
   KortralCert: Zero-Dependency Pure Lean 4 Machine-Checked Verification Kernel (Spec 57)
 
-  Contains zero external Mathlib dependencies and zero `sorry`s — compiles in < 2 seconds
+  Contains zero external Mathlib dependencies and zero unproven obligations — compiles in < 2 seconds
   under Lean 4 core (`Init`), formally proving:
     1. Exact Integer-Scaled Farkas LP / MILP Dual Lower-Bound Soundness (`farkas_dual_sound`)
     2. `zero_dual_bound` Box Lower-Bound Soundness (`zero_dual_bound_sound`)

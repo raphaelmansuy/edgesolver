@@ -8,8 +8,8 @@
 
 ## Memory Safety & Architecture
 
-- The root `kortral` crate enforces `#![forbid(unsafe_code)]`, eliminating memory-safety vulnerabilities across all parsers (`.hxm`, `.mps`, `.lp`, `.nl`, `.fzn`), IR evaluation, simplex, IPM, branch-and-cut, routing, CDCL, and MINLP engines.
-- Minimal `unsafe` FFI code is strictly isolated inside `bindings/c-abi` (pointer boundary validation) and GPU accelerators under `accelerators/`.
+- The root `kortral` crate enforces `#![forbid(unsafe_code)]`, eliminating memory-safety vulnerabilities across all parsers (`.hxm`, `.mps`, `.lp`, `.nl`, `.fzn`), IR evaluation, simplex, IPM, branch-and-cut, routing, CDCL, and MINLP engines—both natively and inside WebAssembly (`wasm32-unknown-unknown`).
+- Minimal `unsafe` FFI code is strictly isolated inside `bindings/c-abi` (pointer boundary validation), `bindings/wasm` (linear-memory marshaling & `env.kortral_now_ms` host clock import), and GPU accelerators under `accelerators/`.
 
 ## Reporting a Vulnerability
 

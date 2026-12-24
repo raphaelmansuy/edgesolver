@@ -1,6 +1,8 @@
 # Formally Verified Optimization: Pairing Kortral with Lean 4 for Zero-Trust Certificates, Provably Sound Cuts, and AI-Agent Guardrails
 
-*Why the future of high-stakes mathematical optimization isn't rewriting solvers inside theorem provers—it's pairing a pure-safe-Rust CPU+GPU engine with a tiny, formally verified Lean 4 trusted kernel.*
+*Why the future of high-stakes mathematical optimization isn't rewriting solvers inside theorem provers—it's pairing a pure-safe-Rust CPU+WASM+GPU engine with a tiny, formally verified Lean 4 trusted kernel.*
+
+> **Implementation Status (December 2026):** The standalone zero-Mathlib Lean 4 soundness kernel **`KortralCert`** is live in [`formal/kortralcert/`](../../formal/kortralcert/) with **33 machine-checked, zero-`sorry` theorems** across [`Farkas.lean`](../../formal/kortralcert/KortralCert/Farkas.lean), [`Presolve.lean`](../../formal/kortralcert/KortralCert/Presolve.lean), and [`ProofTape.lean`](../../formal/kortralcert/KortralCert/ProofTape.lean), paired with Kortral's in-search [`ProofTape`](../../src/cert/tape.rs) certificate emitter and automated GitHub Actions verification (`.github/workflows/lean4.yml`).
 
 ---
 

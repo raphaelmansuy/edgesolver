@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use Kortral in research, benchmarks, or production systems, please cite it using the metadata below."
-title: "Kortral: A Multi-Paradigm CPU+GPU Mathematical Optimization Engine in Pure Safe Rust"
+title: "Kortral: A Multi-Paradigm CPU, WebAssembly, and GPU Mathematical Optimization Engine in Pure Safe Rust with Formal Lean 4 Soundness Proofs"
 version: 0.2.0
-date-released: 2026-12-20
+date-released: 2026-12-24
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/raphaelmansuy/kortral"
 url: "https://github.com/raphaelmansuy/kortral"
@@ -19,5 +19,8 @@ keywords:
   - nonlinear-optimization
   - minlp
   - branch-and-cut
+  - webassembly
+  - formal-verification
+  - lean4
   - rust
   - gpu

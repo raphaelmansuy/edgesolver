@@ -12,7 +12,7 @@
 The full verbatim text of the GNU Affero General Public License v3.0 is located in [`LICENSE`](LICENSE).
 
 Under AGPL-3.0, you may freely:
-- Use, study, benchmark, modify, and redistribute Kortral (including its Rust library, CLI, C-ABI, Python bindings, and GPU accelerators).
+- Use, study, benchmark, modify, and redistribute Kortral (including its Rust library, CLI, WebAssembly build, C-ABI, Python bindings, Lean 4 kernel, and GPU accelerators).
 - Run Kortral internally or in academic research and cite it via [`CITATION.cff`](CITATION.cff).
 - Deploy Kortral in open-source tools and network services whose complete corresponding source code is made available under AGPL-3.0.
 
@@ -23,7 +23,7 @@ Under AGPL-3.0, you may freely:
 ## 2. Commercial License (Closed-Source & Enterprise SaaS)
 
 If your organization wants to:
-- Embed `kortral` (via Rust crate, `libkortral_capi`, Python bindings, CLI, or GPU accelerators) into a **closed-source commercial product, appliance, or edge device**,
+- Embed `kortral` (via Rust crate, WebAssembly `kortral_wasm.wasm`, `libkortral_capi`, Python bindings, CLI, or GPU accelerators) into a **closed-source commercial product, web app, appliance, or edge device**,
 - Operate a **proprietary SaaS, AI agent platform, or commercial cloud optimization API** powered by Kortral without open-sourcing your application under AGPL-3.0, or
 - Obtain **dedicated enterprise SLA, priority benchmark tuning, custom solver paradigms, or indemnification**,
 

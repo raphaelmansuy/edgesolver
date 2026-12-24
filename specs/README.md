@@ -1,4 +1,6 @@
-# ZZ Solver 0.2 design record
+# Kortral 0.2 Design & Benchmark Record
+
+> **Historical Note:** Earlier design records (`01`–`111`) were written under the project's prior working names (*ZZ Solver* / *EdgeSolver*) and are preserved verbatim for benchmark reproducibility; the current brand, crate, WebAssembly SDK, Lean 4 kernel (`KortralCert`), and repository are **Kortral** (`https://github.com/raphaelmansuy/kortral`).
 
 [December 20, 2026 · EdgeSolver first-principles assessment](53-first-principles-assessment.md) compares the release with current solvers, documents six failures and links to the [measured results](assessment/).
 

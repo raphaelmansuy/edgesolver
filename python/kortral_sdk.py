@@ -1,7 +1,7 @@
 """Zero-dependency Enterprise Python Modeling SDK for Kortral (CPU + Apple Silicon Metal GPU).
 
 Provides:
-  1. `EdgeModel` & `Expr`: Full Hexaly-equivalent Pythonic expression-DAG modeling API
+  1. `KortralModel` & `Expr`: Full Hexaly-equivalent Pythonic expression-DAG modeling API
      supporting bool/int/float/list/interval variables, nonlinear math, routing partitions,
      scheduling, composite models, MINLP, and automatic HXM compilation.
   2. `Model`: Fast native MPS builder for large LP / MILP models (CPU Dual/Sparse Simplex,
@@ -13,8 +13,8 @@ Provides:
      Studio report (KPI cards, SVG route maps for VRP/PDPTW, SVG Gantt charts for scheduling).
 
 Example:
-    from python.kortral_sdk import EdgeModel
-    m = EdgeModel()
+    from python.kortral_sdk import KortralModel
+    m = KortralModel()
     y = m.bool_var("y")
     x = m.float_var(0.0, 10.0, "x")
     m.constraint(x <= 8.0 * y)
@@ -192,7 +192,7 @@ def solve_maxcut_gpu(
 
 
 # ---------------------------------------------------------------------------
-# Full Hexaly-Equivalent Pythonic Expression-DAG Modeling API (EdgeModel / Expr)
+# Full Hexaly-Equivalent Pythonic Expression-DAG Modeling API (KortralModel / Expr)
 # ---------------------------------------------------------------------------
 
 
@@ -274,7 +274,7 @@ class Expr:
         return Expr(f"({self.code} != {Expr.wrap(other).code})")
 
 
-class EdgeModel:
+class KortralModel:
     """Universal Pythonic optimization model builder (LP, MILP, NLP, MINLP, Routing, Scheduling, Composite)."""
 
     def __init__(self, name: str = "ZZMODEL") -> None:
