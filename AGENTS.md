@@ -4,8 +4,10 @@ This file gives coding and decision agents concise, exact guidance for **using K
 
 ## Using Kortral as an Optimization Tool
 
-- **Built-in MCP Server (December 2026 MCP `2026-07-28` Dual-Era):**
-  Run `./target/release/kortral --mcp` over stdio. Supports `server/discover` + stateless per-request `_meta` (`2026-07-28`) and legacy `initialize` (`2025-11-25`..`2024-11-05`).
+- **Built-in MCP Server (December 2026 MCP `2026-07-28` Dual-Era + Tasks):**
+  - Local stdio: `./target/release/kortral --mcp`
+  - Remote multi-tenant Streamable HTTP + SSE: `./target/release/kortral --mcp-http --bind 127.0.0.1:8080 --auth-token TOKEN`
+  - Supports `server/discover`, per-request `_meta`, `-32020 HeaderMismatch`, `-32022 UnsupportedProtocolVersion`, `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/update`, `tasks/cancel` for up to 60-min MIPLIB solves), and legacy `initialize`.
 - **7 MCP Tools:** `kortral_solve_model`, `kortral_diagnose_iis`, `kortral_pareto_sweep`, `kortral_solve_vrp`, `kortral_solve_text`, `kortral_check_hxm`, `kortral_capabilities`.
 - **Direct CLI JSON Pipe (no MCP required):**
   `./target/release/kortral --solve-json - [--iis] [--slacks] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]`

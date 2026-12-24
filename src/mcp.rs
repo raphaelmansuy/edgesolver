@@ -15,7 +15,7 @@
 //! - **Legacy handshake compatibility (`2025-11-25`..`2024-11-05`):**
 //!   - Supports `initialize`, `notifications/initialized`, and `ping` seamlessly on the same process.
 
-use crate::{Result, agent};
+use crate::{Result, agent, mcp_tasks};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 
@@ -59,7 +59,9 @@ fn server_capabilities() -> Value {
         "tools": { "listChanged": false },
         "resources": { "listChanged": false },
         "prompts": { "listChanged": false },
-        "extensions": {}
+        "extensions": {
+            "io.modelcontextprotocol/tasks": {}
+        }
     })
 }
 
@@ -182,6 +184,7 @@ fn tools_list() -> Value {
     solve_props.insert("compute_duals".into(), json!({ "type": "boolean" }));
     solve_props.insert("include_slacks".into(), json!({ "type": "boolean" }));
     solve_props.insert("emit_lean4_cert".into(), json!({ "type": "boolean" }));
+    solve_props.insert("async_task".into(), json!({ "type": "boolean" }));
 
     let mut iis_props = compact_model_props();
     iis_props.insert("time_limit_ms".into(), json!({ "type": "number" }));
@@ -311,7 +314,8 @@ fn tools_list() -> Value {
                         "time_limit_ms": { "type": "number" },
                         "seed": { "type": "integer" },
                         "diagnose_iis": { "type": "boolean" },
-                        "emit_vipr": { "type": "boolean" }
+                        "emit_vipr": { "type": "boolean" },
+                        "async_task": { "type": "boolean" }
                     }
                 },
                 "outputSchema": {
@@ -627,8 +631,45 @@ fn dispatch_tool(name: &str, args: Value) -> std::result::Result<Value, String> 
     }
 }
 
-/// Process a single incoming JSON-RPC 2.0 MCP message (Dual-Era: `2026-07-28` + legacy `initialize`).
+fn client_supports_tasks(params: &Value) -> bool {
+    params
+        .get("_meta")
+        .and_then(|m| m.get("io.modelcontextprotocol/clientCapabilities"))
+        .and_then(|c| c.get("extensions"))
+        .and_then(|e| e.get(mcp_tasks::TASKS_EXTENSION_ID))
+        .is_some()
+}
+
+fn is_async_eligible_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "kortral_solve_model"
+            | "kortral_diagnose_iis"
+            | "kortral_pareto_sweep"
+            | "kortral_solve_vrp"
+            | "kortral_solve_text"
+    )
+}
+
+fn should_spawn_task(name: &str, args: &Value, params: &Value) -> bool {
+    if !client_supports_tasks(params) || !is_async_eligible_tool(name) {
+        return false;
+    }
+    if args.get("async_task").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    args.get("time_limit_ms")
+        .and_then(Value::as_f64)
+        .is_some_and(|ms| ms > mcp_tasks::AUTO_TASK_THRESHOLD_MS)
+}
+
+/// Process a single incoming JSON-RPC 2.0 MCP message (Dual-Era: `2026-07-28` + Tasks + legacy `initialize`).
 pub fn handle_message(msg: &Value) -> Option<Value> {
+    handle_message_with_tenant(msg, None)
+}
+
+/// Process a single incoming JSON-RPC 2.0 MCP message scoped to an optional multi-tenant caller key.
+pub fn handle_message_with_tenant(msg: &Value, tenant: Option<&str>) -> Option<Value> {
     let req_id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -708,9 +749,73 @@ pub fn handle_message(msg: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if should_spawn_task(name, &args, &params) {
+                let tool_name = name.to_string();
+                let tl_hint = args
+                    .get("time_limit_ms")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(5_000.0);
+                let poll_ms = if tl_hint >= 60_000.0 {
+                    2_000
+                } else if tl_hint >= 10_000.0 {
+                    500
+                } else {
+                    100
+                };
+                let status_msg =
+                    format!("Executing {tool_name} asynchronously (budget {tl_hint:.0} ms)...");
+                let created = mcp_tasks::global().spawn_task(
+                    tenant,
+                    status_msg,
+                    poll_ms,
+                    server_info_meta(),
+                    move |_cancel| dispatch_tool(&tool_name, args).map_err(|m| (-32602, m)),
+                );
+                return ok_resp(created);
+            }
             match dispatch_tool(name, args) {
                 Ok(res) => ok_resp(res),
                 Err(unknown_msg) => err_resp(-32602, unknown_msg, None),
+            }
+        }
+        // Official MCP Tasks Extension (`io.modelcontextprotocol/tasks`, SEP-2663).
+        "tasks/get" => {
+            let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
+                return err_resp(
+                    -32602,
+                    "tasks/get requires string params.taskId".into(),
+                    None,
+                );
+            };
+            match mcp_tasks::global().get_task(task_id, tenant, server_info_meta()) {
+                Ok(res) => ok_resp(res),
+                Err(e) => err_resp(-32602, e, None),
+            }
+        }
+        "tasks/update" => {
+            let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
+                return err_resp(
+                    -32602,
+                    "tasks/update requires string params.taskId".into(),
+                    None,
+                );
+            };
+            match mcp_tasks::global().update_task(task_id, tenant, server_info_meta()) {
+                Ok(res) => ok_resp(res),
+                Err(e) => err_resp(-32602, e, None),
+            }
+        }
+        "tasks/cancel" => {
+            let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
+                return err_resp(
+                    -32602,
+                    "tasks/cancel requires string params.taskId".into(),
+                    None,
+                );
+            };
+            match mcp_tasks::global().cancel_task(task_id, tenant, server_info_meta()) {
+                Ok(res) => ok_resp(res),
+                Err(e) => err_resp(-32602, e, None),
             }
         }
         "resources/list" => ok_resp(resources_list()),

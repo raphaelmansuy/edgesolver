@@ -30,7 +30,7 @@ use std::{
 };
 
 const DEFAULT_TIME_LIMIT_MS: f64 = 5_000.0;
-const MAX_TIME_LIMIT_MS: f64 = 300_000.0;
+const MAX_TIME_LIMIT_MS: f64 = 3_600_000.0; // Up to 60 min for async MCP Tasks MIPLIB solves
 const DEFAULT_MAX_VALUES: usize = 500;
 const MAX_BINDING_REPORT: usize = 50;
 
@@ -1216,8 +1216,11 @@ pub fn capabilities_json() -> Value {
             "kortral_check_hxm",
             "kortral_capabilities"
         ],
+        "mcp_transports": ["stdio", "streamable-http"],
+        "mcp_extensions": ["io.modelcontextprotocol/tasks"],
         "cli_agent_flags": [
             "--mcp",
+            "--mcp-http",
             "--solve-json",
             "--pareto-json",
             "--solve-vrp",

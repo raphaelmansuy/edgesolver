@@ -118,6 +118,20 @@ Build once (`cargo build --locked --release`), then register the single binary:
 }
 ```
 
+### Remote Multi-Tenant Cloud Agents (Streamable HTTP + MCP Tasks)
+
+```bash
+# Start MCP 2026-07-28 Streamable HTTP server with Bearer Auth & Origin allowlist
+./target/release/kortral --mcp-http \
+  --bind 127.0.0.1:8080 \
+  --path /mcp \
+  --auth-token "$KORTRAL_API_TOKEN" \
+  --allow-origin https://app.example.com
+```
+
+- **MCP Tasks (`io.modelcontextprotocol/tasks`, SEP-2663):** When a client advertises `io.modelcontextprotocol/tasks`, solves with `time_limit_ms > 15000` (up to `3,600,000 ms` = 60 min for hard MIPLIB proofs) or `"async_task": true` immediately return `CreateTaskResult` (`resultType: "task"`, `taskId`), polled via `tasks/get` and cooperatively cancelled via `tasks/cancel`, with per-token tenant isolation.
+- **Health Check:** `GET /healthz` returns `200 OK` JSON for Kubernetes / Cloud Run readiness probes.
+
 ---
 
 ## 6. Reference Files (Load On Demand)

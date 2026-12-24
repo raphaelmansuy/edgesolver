@@ -18,6 +18,7 @@ kortral --pareto-json [FILE|-] [hxTimeLimit=SECONDS] [hxSeed=N]
 kortral --solve-vrp [FILE|-] [hxTimeLimit=SECONDS]
 kortral --check-hxm [FILE|-]
 kortral --mcp
+kortral --mcp-http [--bind 127.0.0.1:8080] [--path /mcp] [--allow-origin ORIGIN] [--auth-token TOKEN] [--max-body-bytes N]
 kortral --capabilities
 kortral --version
 kortral pmedian GRAPH [--seed N] [--starts N]
@@ -59,6 +60,43 @@ fn run() -> Result<()> {
     }
     if cmd == "--mcp" {
         return kortral::mcp::serve_stdio();
+    }
+    if cmd == "--mcp-http" {
+        let mut cfg = kortral::mcp_http::HttpConfig::default();
+        if let Ok(b) = env::var("KORTRAL_MCP_BIND")
+            && !b.trim().is_empty()
+        {
+            cfg.bind = b;
+        }
+        if let Ok(raw_toks) = env::var("KORTRAL_MCP_AUTH_TOKEN") {
+            cfg.auth_tokens.extend(
+                raw_toks
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+            );
+        }
+        if let Ok(raw_origs) = env::var("KORTRAL_MCP_ALLOW_ORIGINS") {
+            cfg.allowed_origins.extend(
+                raw_origs
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+            );
+        }
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--bind" => cfg.bind = args.next().ok_or(HELP)?,
+                "--path" => cfg.path = args.next().ok_or(HELP)?,
+                "--allow-origin" => cfg.allowed_origins.push(args.next().ok_or(HELP)?),
+                "--auth-token" => cfg.auth_tokens.push(args.next().ok_or(HELP)?),
+                "--max-body-bytes" => cfg.max_body_bytes = number(&args.next().ok_or(HELP)?)?,
+                _ => return Err(format!("unknown argument {arg}")),
+            }
+        }
+        return kortral::mcp_http::serve_http(cfg);
     }
     if cmd == "--lsp" {
         return kortral::lsp::serve_stdio();
