@@ -3,7 +3,7 @@
 //! capacity. Prices are heuristic, but every bound uses exact integer sums.
 mod frontier;
 use super::LinearProgram;
-use std::time::Instant;
+use crate::time::Instant;
 const Q: i128 = 4096;
 #[derive(Clone, Copy)]
 struct Period {

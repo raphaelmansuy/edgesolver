@@ -2,7 +2,7 @@
 //! The fractional cover in each group guides multiplier selection. Only
 //! an outward-rounded dual evaluation on the implied LP can raise a bound.
 use super::{LinearProgram, MipResult, Status};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Group {
     gate: usize,

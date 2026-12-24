@@ -2,7 +2,8 @@
 //! unavoidable transfers to the overloaded period and relax congestion
 //! at the receiving dates. This is a lower bound even for split demand.
 use super::{SCALE, Search};
-use std::{collections::HashMap, time::Instant};
+use crate::time::Instant;
+use std::collections::HashMap;
 
 const ITEMS: usize = 12;
 const FREE: usize = 8 * ITEMS;

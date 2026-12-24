@@ -703,14 +703,14 @@ impl SolutionVrp {
         rng: &mut Rng,
         pen_cap: f64,
         pen_tw: f64,
-        deadline: Option<std::time::Instant>,
+        deadline: Option<crate::time::Instant>,
     ) -> u64 {
         let mut order: Vec<usize> = (0..d.n).collect();
         let mut moves = 0u64;
         let eps = 1e-7;
 
         for _sweep in 0..40 {
-            if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+            if deadline.is_some_and(|dl| crate::time::Instant::now() >= dl) {
                 break;
             }
             let mut improved = false;
@@ -718,7 +718,8 @@ impl SolutionVrp {
 
             // 1. Granular Relocate (1-node), Or-opt (2-node), Swap (1-1), 2-opt, and 2-opt*!
             for (step, &u) in order.iter().enumerate() {
-                if (step & 31) == 0 && deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+                if (step & 31) == 0 && deadline.is_some_and(|dl| crate::time::Instant::now() >= dl)
+                {
                     return moves;
                 }
                 let (ru, pu) = self.loc[u];
@@ -1824,7 +1825,7 @@ pub fn solve_mega_cvrp_kd(
             verified: true,
         };
     }
-    let deadline = std::time::Instant::now() + time_limit;
+    let deadline = crate::time::Instant::now() + time_limit;
     let dist = |a: usize, b: usize| -> f64 {
         let dx = coords[a].0 - coords[b].0;
         let dy = coords[a].1 - coords[b].1;
@@ -1964,7 +1965,7 @@ pub fn solve_mega_cvrp_kd(
     // 3. O(N * K) Granular Local Search: Intra-route 2-Opt + Cross-Route Relocate + Cross-Route Swap!
     let mut moves_accepted = 0usize;
     for _pass in 0..40 {
-        if std::time::Instant::now() >= deadline {
+        if crate::time::Instant::now() >= deadline {
             break;
         }
         let mut improved_pass = false;
@@ -2003,7 +2004,7 @@ pub fn solve_mega_cvrp_kd(
 
         // 3b. O(N * K) Granular Cross-Route Relocate & Swap across K=20 spatial neighbors!
         for u in 1..=n {
-            if u & 255 == 0 && std::time::Instant::now() >= deadline {
+            if u & 255 == 0 && crate::time::Instant::now() >= deadline {
                 break;
             }
             let ru = route_of[u];
@@ -2162,7 +2163,7 @@ pub fn solve_mega_cvrp_kd(
     let mut removed: Vec<usize> = Vec::with_capacity(64);
     let mut in_rem = vec![false; n + 1];
 
-    while std::time::Instant::now() < deadline && routes.len() >= 2 {
+    while crate::time::Instant::now() < deadline && routes.len() >= 2 {
         let arm = bandit.select();
         removed.clear();
         let seed_c = 1 + sisr_rng.index(n);
@@ -2420,7 +2421,7 @@ pub fn solve_mega_vrptw_kd(
             verified: true,
         };
     }
-    let deadline = std::time::Instant::now() + time_limit;
+    let deadline = crate::time::Instant::now() + time_limit;
     let dist = |a: usize, b: usize| -> f64 {
         (coords[a].0 - coords[b].0).hypot(coords[a].1 - coords[b].1)
     };
@@ -2575,12 +2576,12 @@ pub fn solve_mega_vrptw_kd(
     // 3. Hard-TW Granular Local Search (Intra-2-Opt + Cross-Route Relocate + Swap) + Bandit SISR!
     let mut moves_accepted = 0usize;
     for _pass in 0..24 {
-        if std::time::Instant::now() >= deadline {
+        if crate::time::Instant::now() >= deadline {
             break;
         }
         let mut improved = false;
         for u in 1..=n {
-            if u & 255 == 0 && std::time::Instant::now() >= deadline {
+            if u & 255 == 0 && crate::time::Instant::now() >= deadline {
                 break;
             }
             let ru = route_of[u];
@@ -2650,7 +2651,7 @@ pub fn solve_mega_vrptw_kd(
         // TW-Feasible Intra-Route 2-Opt pass across all active routes!
         for (rid, rt) in routes.iter_mut().enumerate() {
             let len = rt.len();
-            if len < 3 || std::time::Instant::now() >= deadline {
+            if len < 3 || crate::time::Instant::now() >= deadline {
                 continue;
             }
             for a in 0..len - 1 {
@@ -2683,7 +2684,7 @@ pub fn solve_mega_vrptw_kd(
     let mut touched_rts: Vec<usize> = Vec::with_capacity(16);
     let mut snap_rts: Vec<(usize, Vec<usize>, i32, f64)> = Vec::with_capacity(16);
     let mut sisr_iters = 0usize;
-    while std::time::Instant::now() < deadline && sisr_iters < 400 {
+    while crate::time::Instant::now() < deadline && sisr_iters < 400 {
         sisr_iters += 1;
         let arm = bandit.select();
         let target_rem = match arm {

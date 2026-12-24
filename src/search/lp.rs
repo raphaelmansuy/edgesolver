@@ -8,7 +8,7 @@
 //!
 //! Based on Applegate et al. (PDLP, 2021-2025), Lu & Yang (cuPDLPx, 2024-2025),
 //! Chen et al. (HPR-LP, 2024-2025), and Neumaier & Shcherbina (safe dual bounds, 2004).
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct LinearProgram {
@@ -996,7 +996,7 @@ impl LinearProgram {
                     .map_or(1, usize::from)
                     .min(8);
                 let chunk = m.div_ceil(workers);
-                std::thread::scope(|sc| {
+                crate::parallel::scope(|sc| {
                     for (t, out_slice) in dst.chunks_mut(chunk).enumerate() {
                         let start = t * chunk;
                         let rp = &self.row_ptr;
@@ -1030,7 +1030,7 @@ impl LinearProgram {
                     .map_or(1, usize::from)
                     .min(8);
                 let chunk = n.div_ceil(workers);
-                std::thread::scope(|sc| {
+                crate::parallel::scope(|sc| {
                     for (t, out_slice) in dst.chunks_mut(chunk).enumerate() {
                         let start = t * chunk;
                         let cp = &self.col_ptr;

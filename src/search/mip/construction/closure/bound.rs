@@ -1,7 +1,7 @@
 //! Prove that no cheaper binary pattern exists in a relaxation obtained
 //! from one necessary implication per priced variable.
 use super::{Coverage, LinearProgram, incident, row, valid};
-use std::time::Instant;
+use crate::time::Instant;
 
 type Mask = Vec<u64>;
 struct Search {

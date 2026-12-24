@@ -3,7 +3,8 @@
 //! null-space moves. No assumption of total unimodularity is needed.
 use super::{LinearProgram, LpStatus, MipResult, solve_dual_simplex};
 use crate::Rng;
-use std::{collections::HashSet, time::Instant};
+use crate::time::Instant;
+use std::collections::HashSet;
 
 pub(super) struct System {
     rows: Vec<Vec<i32>>,

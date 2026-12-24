@@ -16,7 +16,7 @@ use super::{
     *,
 };
 use crate::model::{Id, Op, OpCode};
-use std::time::Instant;
+use crate::time::Instant;
 
 /// Local ancestor subgraph of a single constraint `c_i(x) = v[a] - v[b]` (or `v[b] - v[a]`)
 /// for O(deg) exact sparse Jacobian extraction!
@@ -1064,7 +1064,7 @@ pub(crate) fn solve_sparse_ipopt_nlp(
         };
         if nw >= 2 {
             let chunk = n_colors.div_ceil(nw);
-            std::thread::scope(|scope| {
+            crate::parallel::scope(|scope| {
                 for (t_idx, (act_chunk, rev_chunk)) in color_active
                     .chunks_mut(chunk)
                     .zip(color_rev_active.chunks_mut(chunk))
@@ -1332,7 +1332,7 @@ pub(crate) fn solve_sparse_ipopt_nlp(
             let otf_ref = &orig_to_free;
             let tbf_ref = &tb_families;
             let ctb_ref = &con_tb;
-            std::thread::scope(|scope| {
+            crate::parallel::scope(|scope| {
                 for (t_idx, (j_chunk, ladj)) in jac_rows
                     .chunks_mut(chunk)
                     .zip(worker_local_adjs.iter_mut())
@@ -1478,7 +1478,7 @@ pub(crate) fn solve_sparse_ipopt_nlp(
                     let tbf_ref = &tb_families;
                     let tbw_ref = &tb_weights;
                     let w_used = par_workers.min(n_colors);
-                    std::thread::scope(|scope| {
+                    crate::parallel::scope(|scope| {
                         for (wid, ws) in worker_hvp_bufs.iter_mut().take(w_used).enumerate() {
                             ws.out_diag.clear();
                             ws.out_off.clear();

@@ -2570,7 +2570,7 @@ fn lagrangian_block_dual_bound(
     let chunk_sz = n_comps.div_ceil(n_workers).max(1);
     let comp_ids: Vec<usize> = (0..n_comps).collect();
 
-    let block_bounds: Option<f64> = std::thread::scope(|scope| {
+    let block_bounds: Option<f64> = crate::parallel::scope(|scope| {
         let mut handles = Vec::new();
         for chunk in comp_ids.chunks(chunk_sz) {
             let cv = &comp_vars;
@@ -3446,7 +3446,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
             let fm_ref = &fm;
 
             let updates: Vec<(usize, Option<f64>, Option<f64>, bool)> =
-                std::thread::scope(|scope| {
+                crate::parallel::scope(|scope| {
                     let mut handles = Vec::new();
                     for chunk in cand_vars.chunks(chunk_sz) {
                         handles.push(scope.spawn(move || {
@@ -3713,7 +3713,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<(&'static str, bool)>> 
                 }
                 let cur_ub = best_ub;
                 let clauses_ref = &spatial_clauses;
-                let outcomes: Vec<SpatialEpochOut> = std::thread::scope(|scope| {
+                let outcomes: Vec<SpatialEpochOut> = crate::parallel::scope(|scope| {
                     let mut hs = Vec::with_capacity(batch.len());
                     for (my_n, mut node) in batch {
                         hs.push(scope.spawn(move || {

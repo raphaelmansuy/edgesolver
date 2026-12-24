@@ -1,7 +1,8 @@
 //! Integer carry-over models. Express rounding in *new* units and
 //! *consumed* units, both nonnegative, so stock cannot pay twice.
 use super::{LinearProgram, MipResult, Status, eval_primal, solve_sparse_dual_simplex};
-use std::{collections::BTreeMap, time::Instant};
+use crate::time::Instant;
+use std::collections::BTreeMap;
 
 struct Item {
     x: usize,

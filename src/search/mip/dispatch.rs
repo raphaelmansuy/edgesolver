@@ -2,7 +2,7 @@
 //! during construction and validate the full original model on return.
 use super::{LinearProgram, MipResult};
 use crate::Rng;
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Bin {
     gate: usize,

@@ -5,7 +5,7 @@
 //! Used automatically for small/medium and ill-conditioned LPs (`m <= 800, n <= 2000`)
 //! and warm-started Branch-and-Cut nodes (re-optimizing child nodes in ~5-20 pivots!).
 use super::lp::{LinearProgram, LinearRow, LpSolution, LpStatus};
-use std::time::Instant;
+use crate::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarStatus {

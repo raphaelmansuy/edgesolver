@@ -8,7 +8,7 @@
 //! amount cancel on consistent copies. Independent star minima therefore
 //! give a lower bound for any prices.
 use super::{LinearProgram, Network};
-use std::time::Instant;
+use crate::time::Instant;
 
 const SCALE: i64 = 1024;
 

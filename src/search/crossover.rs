@@ -13,7 +13,7 @@ use super::{
     simplex::{BasisState, SimplexResult, VarStatus},
     sparse_simplex::{SparseBasis, solve_sparse_dual_simplex},
 };
-use std::time::Instant;
+use crate::time::Instant;
 
 #[inline]
 fn nearest_bound_status(lo: f64, hi: f64, val: f64) -> VarStatus {

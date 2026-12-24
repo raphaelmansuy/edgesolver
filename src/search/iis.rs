@@ -17,8 +17,8 @@ use super::{
     simplex::solve_dual_simplex,
     sparse_simplex::solve_sparse_dual_simplex,
 };
+use crate::time::{Duration, Instant};
 use serde::Serialize;
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct IisResult {

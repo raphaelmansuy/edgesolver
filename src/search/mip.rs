@@ -4,6 +4,7 @@
 //!   (Luteberget & Sartor 2023; Lin et al. Local-MIP 2025)
 //! - Halpern-Reflected rPDHG relaxations + Neumaier-Shcherbina safe dual bounds
 //! - FBBT bound propagation + Reduced-Cost Fixing + Pseudocost Branch-and-Bound
+use crate::time::Instant;
 mod activation;
 mod async_bc;
 mod batches;
@@ -79,7 +80,6 @@ use crate::model::{Id, Op};
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap},
-    time::Instant,
 };
 
 #[derive(Clone, Debug)]
@@ -3354,7 +3354,7 @@ pub fn solve_mip_concurrent_portfolio(
     if w <= 1 {
         return solve_mip(orig_lp, integer_obj, seed, deadline, max_nodes);
     }
-    let results: Vec<MipResult> = std::thread::scope(|scope| {
+    let results: Vec<MipResult> = crate::parallel::scope(|scope| {
         let mut handles = Vec::with_capacity(w);
         for slot in 0..w {
             let s_seed = seed ^ (slot as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -3823,7 +3823,7 @@ fn solve_tree(
             } else {
                 45
             };
-            let (sx_res, ipm_res) = std::thread::scope(|s| {
+            let (sx_res, ipm_res) = crate::parallel::scope(|s| {
                 let h_ipm = s.spawn(|| {
                     let r = solve_ipm_cancellable(
                         cur_lp,
@@ -5883,7 +5883,8 @@ fn solve_tree(
         // Activates on medium/long budgets (`>= 2.4 s` remaining, `workers >= 4`) so NO slow child LP
         // can ever stall sibling cores or starve ALNS/FP2/Cutoff-FJ! Short `2 s` solves keep the
         // zero-overhead deterministic work-epoch loop below.
-        let use_async_bc = !is_restart
+        let use_async_bc = !cfg!(target_arch = "wasm32")
+            && !is_restart
             && allow_rins
             && workers >= 4
             && deadline.is_some_and(|d| {
@@ -5933,7 +5934,7 @@ fn solve_tree(
             let fj_atom_ref = &tot_fj_atomic;
             let bus_ref = &bus;
 
-            std::thread::scope(|scope| {
+            crate::parallel::scope(|scope| {
                 // Spawn `tree_w` Asynchronous Work-Stealing B&C Tree Workers!
                 for slot in 0..tree_w {
                     scope.spawn(move || {
@@ -6573,7 +6574,7 @@ fn solve_tree(
                 let gux_ref = &global_root_ux;
                 let gpool_ref = global_pool.as_slice();
 
-                let outcomes: Vec<EpochOut> = std::thread::scope(|scope| {
+                let outcomes: Vec<EpochOut> = crate::parallel::scope(|scope| {
                     let mut handles = Vec::with_capacity(batch.len());
                     for (my_node, dive_mode, mut node) in batch {
                         handles.push(scope.spawn(move || {

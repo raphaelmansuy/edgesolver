@@ -2,7 +2,7 @@
 //! LP proposes a normal. Its support is independently recomputed over
 //! all maximal patterns, with integer coefficients.
 use super::{BasisState, LinearProgram, LinearRow, LpStatus, solve_dual_simplex};
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) struct Hull {
     columns: Vec<usize>,

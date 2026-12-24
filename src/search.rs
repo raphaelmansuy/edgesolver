@@ -1,3 +1,4 @@
+use crate::time::{Duration, Instant};
 mod assignment;
 pub mod bbo;
 pub mod benders;
@@ -41,10 +42,7 @@ pub mod vrp_cg;
 use crate::{Model, Result, Rng, model::Op};
 use serde::Serialize;
 pub use shop::certify::{Certificate, Region, certify_job_shop};
-use std::{
-    collections::{BTreeMap, HashSet},
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -281,7 +279,7 @@ pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
     // Exchange bounds only on timed jobs. Fixed-work portfolios replay exactly.
     let exchange = shop::Exchange::new();
     let shared = opt.time_limit.map(|_| &exchange);
-    let mut result = std::thread::scope(|scope| -> Result<_> {
+    let mut result = crate::parallel::scope(|scope| -> Result<_> {
         let mut jobs = Vec::new();
 
         // Optional Concurrent Exact Dual-Bound Sidecar Thread!
@@ -297,10 +295,7 @@ pub(crate) fn solve_verified(m: &Model, opt: &Options) -> Result<Verified> {
             })
         });
         for (id, part) in options.iter().enumerate() {
-            let handle = std::thread::Builder::new()
-                .spawn_scoped(scope, move || search_one(m, part, clock, None, shared, id))
-                .map_err(|e| e.to_string())?;
-            jobs.push(handle);
+            jobs.push(scope.spawn(move || search_one(m, part, clock, None, shared, id)));
         }
         let mut winner = None;
         let (mut probes, mut starts, mut visits) = (0, 0, 0);

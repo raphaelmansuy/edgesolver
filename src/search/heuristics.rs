@@ -14,7 +14,7 @@ use super::{
     mip::{eval_primal_public, solve_mip_sub},
     presolve::{PresolveOutcome, presolve},
 };
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 /// Rothberg (2007) MILP Crossover Heuristic:
 /// Given two feasible (or near-feasible) points `x_a` and `x_b`, fixes all integer variables

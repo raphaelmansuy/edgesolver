@@ -2,10 +2,8 @@
 //! A path's signed duration and the direct arc's duration are congruent
 //! modulo the period. A forbidden residue forces payable deviations.
 use super::{LinearProgram, LpStatus, solve_dual_simplex};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Instant,
-};
+use crate::time::Instant;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Arc {

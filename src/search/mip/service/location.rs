@@ -2,7 +2,7 @@
 //! common upper envelope of service distances. Never assume site order.
 use super::{SCALE, binary, entries, expired};
 use crate::search::mip::{LinearProgram, construction::Proposal, eval_primal};
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 struct Arc {

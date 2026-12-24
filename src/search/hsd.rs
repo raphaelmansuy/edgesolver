@@ -10,7 +10,7 @@
 //! Simultaneously certifies **Optimal**, **Primal Infeasible (Farkas ray `y`)**, AND
 //! **Dual Infeasible / Unbounded (primal ray `x`)** in ONE barrier pass with ZERO artificial bounds!
 
-use std::time::Instant;
+use crate::time::Instant;
 
 use super::ipm::{cholesky_factor, cholesky_solve};
 

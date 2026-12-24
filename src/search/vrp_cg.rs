@@ -16,7 +16,7 @@ use super::{
     lp::{LinearProgram, LpStatus},
     simplex::{BasisState, VarStatus, solve_dual_simplex},
 };
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 const NG_NBRS: usize = 4; // |N_i| = 1 (self) + 4 nearest neighbors => 16 masks per (q, i)!
 const NG_MASKS: usize = 1 << NG_NBRS; // bit b in 0..4 tracks neighbor ng_nbr[i][b]; self i is implicit!
@@ -2990,7 +2990,7 @@ pub fn cvrp_bpc_with_hgs_triad(
     let bus = super::bound_bus::BoundBus::new(0.0);
     bus.publish_primal(ub0 as f64, Vec::new());
     let mut best_routes = hgs0.routes;
-    let (bpc_res, hgs_res) = std::thread::scope(|scope| {
+    let (bpc_res, hgs_res) = crate::parallel::scope(|scope| {
         let bus_ref = &bus;
         let cost_ref = &cost_mat;
         let seed_ref = &seed_zb;

@@ -855,7 +855,7 @@ impl SymbolicLdl {
                 let l_ptr_ref = &self.l_ptr;
                 let parent_ref = &self.parent;
 
-                let outcomes: Vec<Option<(usize, usize, bool)>> = std::thread::scope(|scope| {
+                let outcomes: Vec<Option<(usize, usize, bool)>> = crate::parallel::scope(|scope| {
                     let mut handles = Vec::with_capacity(jobs.len());
                     for job in jobs {
                         handles.push(scope.spawn(move || -> Option<(usize, usize, bool)> {

@@ -2,8 +2,8 @@
 //! route, shortest paths with marginal installation costs optimize one
 //! commodity for the unbounded equipment model.
 use super::{Design, LinearProgram, MipResult, Status, equipment_cost};
+use crate::time::Instant;
 use crate::{Rng, search::mip::eval_primal};
-use std::time::Instant;
 
 impl Design {
     pub(super) fn reconstruct(

@@ -1,7 +1,7 @@
 //! Feasibility certificates for a dominant continuous cost and
 //! disjunctions of linear inequalities. Omitted rows weaken the test.
 use super::{LinearProgram, MipResult};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Row {
     terms: Vec<(usize, f64)>,

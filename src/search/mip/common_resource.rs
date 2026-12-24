@@ -2,7 +2,7 @@
 //! x is a shared integer vector, b and y are private binary and integer
 //! decisions, t are continuous purchases. Split on x = 0 versus sum(x) >= 1.
 use super::{LinearProgram, MipResult, checked_optimum};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Row {
     b: usize,

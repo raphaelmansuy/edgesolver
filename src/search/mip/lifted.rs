@@ -1,7 +1,7 @@
 //! Small assignment models lifted to binary pair variables. Prove each
 //! product from its two marginal rows, then branch on choices alone.
 use super::{LinearProgram, MipResult, checked_optimum};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Search {
     groups: Vec<Vec<usize>>,

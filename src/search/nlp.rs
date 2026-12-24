@@ -931,7 +931,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<bool> {
             // KNITRO-Style Barrier-IPM -> Active-Set SQP Crossover for quadratic `1e-12` boundary polish!
             if m.vars.len() <= 256
                 && ip_sc[0] > 1e-8
-                && dl.is_none_or(|d| std::time::Instant::now() < d)
+                && dl.is_none_or(|d| crate::time::Instant::now() < d)
                 && let Ok(Some(sqp)) =
                     super::ipopt_nlp::solve_active_set_sqp(m, &ip_x, None, 25, dl)
                 && let Ok(vals) = m.full(&sqp.x)

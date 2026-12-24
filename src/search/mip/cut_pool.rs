@@ -3,7 +3,7 @@
 use super::{
     LinearProgram, LinearRow, LpStatus, MipResult, Status, filter_cuts, solve_dual_simplex,
 };
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) fn optimize(
     (rounds, batch): (usize, usize),

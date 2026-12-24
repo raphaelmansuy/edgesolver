@@ -188,14 +188,10 @@ pub fn certify_job_shop(
             }
             (count, failures, done)
         };
-        std::thread::scope(|scope| -> Result<()> {
+        crate::parallel::scope(|scope| -> Result<()> {
             let mut jobs = Vec::new();
             for _ in 0..workers {
-                jobs.push(
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, job)
-                        .map_err(|e| e.to_string())?,
-                )
+                jobs.push(scope.spawn(job));
             }
             for j in jobs {
                 let (n, c, e) = j.join().map_err(|_| "proof worker panicked")?;

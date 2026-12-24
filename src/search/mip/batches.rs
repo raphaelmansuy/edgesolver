@@ -1,7 +1,8 @@
 //! Finite fixed-charge quantities. Project private integer recipes onto
 //! their attainable amounts. Only shared resource rows enter the LP.
 use super::{LinearProgram, LpStatus, MipResult, Status, solve_dual_simplex};
-use std::{cmp::Reverse, collections::BinaryHeap, time::Instant};
+use crate::time::Instant;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 type Level = (f64, Vec<(usize, f64)>);
 type Domain = Vec<(u8, u8)>;

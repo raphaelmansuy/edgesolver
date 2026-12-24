@@ -13,7 +13,7 @@ use super::{
     presolve::Equilibration,
     sparse_ldl::{Refinement, SymbolicLdl},
 };
-use std::time::Instant;
+use crate::time::Instant;
 
 /// Solve a linear program (up to 120,000 constraints) via Ruiz-Equilibrated
 /// Sparse/Dense Mehrotra + Gondzio Predictor-Corrector Interior-Point Barrier Method!
@@ -497,7 +497,7 @@ pub fn solve_ipm_cancellable(
                 let mut aborted = false;
                 if workers >= 2 && n_woodbury >= 8 {
                     let aborted_flag = std::sync::atomic::AtomicBool::new(false);
-                    std::thread::scope(|scope| {
+                    crate::parallel::scope(|scope| {
                         for (ci, z_chunk) in woodbury_z.chunks_mut(chunk_sz).enumerate() {
                             let start_q = ci * chunk_sz;
                             let af = &aborted_flag;

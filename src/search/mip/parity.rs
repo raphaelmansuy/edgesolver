@@ -4,7 +4,7 @@
 //! then check every original row. The modular equations alone are necessary,
 //! never sufficient, for primal feasibility.
 use super::{LinearProgram, MipResult, checked_optimum, eval_primal};
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) fn solve(
     lp: &LinearProgram,

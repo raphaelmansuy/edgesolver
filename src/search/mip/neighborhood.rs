@@ -5,7 +5,8 @@ use super::{
     BasisState, LinearProgram, LpStatus, MipResult, Status, eval_primal, solve_dual_simplex,
     solve_sparse_dual_simplex,
 };
-use std::{cmp::Ordering, collections::BinaryHeap, time::Instant};
+use crate::time::Instant;
+use std::{cmp::Ordering, collections::BinaryHeap};
 
 pub(super) const MAX_NODES: u64 = 12000;
 

@@ -2,7 +2,7 @@
 //! Fix the small set of openings. Dropping side constraints separates
 //! inventory cycles. A matching original plan certifies the relaxation.
 use super::{LinearProgram, MipResult, Status, eval_primal};
-use std::time::Instant;
+use crate::time::Instant;
 
 // Quantities are half units. Round prices down on a binary grid, including
 // when the model uses decimal charges. The size limits below keep costs

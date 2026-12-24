@@ -2,7 +2,7 @@
 //! to separate the absolute deviations, then join small subsets by exact
 //! cover. The grid and subset limits affect primal discovery only.
 use super::{LinearProgram, MipResult};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Bin {
     columns: Vec<usize>,

@@ -149,7 +149,7 @@ pub(super) fn improve(
     lp: &LinearProgram,
     masks: &[u64],
     result: &mut super::MipResult,
-    end: Option<std::time::Instant>,
+    end: Option<crate::time::Instant>,
 ) {
     let y = super::cut_pool::optimize((11, 10), lp.clone(), result, end, |x| {
         triples(lp.num_cons, masks, x)
@@ -168,7 +168,7 @@ pub(super) fn improve(
         let mut best = f64::INFINITY;
         let mut chosen = None;
         for (i, &a) in masks.iter().enumerate() {
-            if pairs.len() >= 650_000 || end.is_some_and(|d| std::time::Instant::now() >= d) {
+            if pairs.len() >= 650_000 || end.is_some_and(|d| crate::time::Instant::now() >= d) {
                 break;
             }
             for (j, &b) in masks[..i].iter().enumerate() {
@@ -200,7 +200,7 @@ pub(super) fn improve(
     for _ in 0..lp.num_cons {
         let mut next = Vec::new();
         for (id, (covered, cost, _)) in beam.iter().enumerate() {
-            if end.is_some_and(|d| std::time::Instant::now() >= d) {
+            if end.is_some_and(|d| crate::time::Instant::now() >= d) {
                 return;
             }
             let i = covered.trailing_ones() as usize;

@@ -2,7 +2,7 @@
 //! slacks. Quadratic energy distinguishes ties on the objective plateau.
 use super::{LinearProgram, MipResult};
 use crate::Rng;
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) struct Residuals {
     bits: Vec<usize>,

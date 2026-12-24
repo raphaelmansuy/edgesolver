@@ -1,6 +1,6 @@
 //! Exchange assignments jointly when continuous totals couple packing rows.
 use super::{LinearProgram, MipResult};
-use std::time::Instant;
+use crate::time::Instant;
 pub(super) struct Totals {
     definitions: Vec<(usize, usize, f64)>,
     packing: Vec<usize>,

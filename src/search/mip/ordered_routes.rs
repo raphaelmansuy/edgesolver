@@ -1,7 +1,8 @@
 //! Aggregate interchangeable arc copies only after checking the assignment,
 //! flow and strict order implications that make connectivity cuts valid.
 use super::{LinearProgram, LinearRow, MipResult, Status};
-use std::{collections::BTreeMap, time::Instant};
+use crate::time::Instant;
+use std::collections::BTreeMap;
 
 mod cover;
 mod windows;

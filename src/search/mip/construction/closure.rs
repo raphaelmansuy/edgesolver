@@ -2,7 +2,7 @@
 //! lower bound uses separately validated implications.
 mod bound;
 use super::{LinearProgram, Proposal, incident, row, valid};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Coverage {
     choices: Vec<usize>,

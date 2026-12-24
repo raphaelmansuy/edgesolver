@@ -677,7 +677,7 @@ fn solve_fjsp_worker(
     fjsp: &Fjsp,
     seed: u64,
     max_iters: u64,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<crate::time::Instant>,
 ) -> (FjspSchedule, u64) {
     let n = fjsp.n;
     let m = fjsp.m;
@@ -707,7 +707,7 @@ fn solve_fjsp_worker(
         if best.makespan <= fjsp.lower_bound {
             break;
         }
-        if step & 31 == 0 && deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if step & 31 == 0 && deadline.is_some_and(|d| crate::time::Instant::now() >= d) {
             break;
         }
 
@@ -1090,7 +1090,7 @@ fn fjsp_assignment_lp_bound(
         None,
         1e-4,
         1_800,
-        Some(std::time::Instant::now() + std::time::Duration::from_millis(25)),
+        Some(crate::time::Instant::now() + std::time::Duration::from_millis(25)),
     );
     if sol.safe_dual_bound.is_finite() && sol.safe_dual_bound > base_lb as f64 {
         (sol.safe_dual_bound - 1e-6).ceil().max(base_lb as f64) as u32
@@ -1106,7 +1106,7 @@ fn prove_fjsp_impossible(
     fjsp: &Fjsp,
     cap: u32,
     node_budget: &mut u64,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<crate::time::Instant>,
 ) -> Option<bool> {
     if fjsp.m > 64 || fjsp.n > 256 {
         return None;
@@ -1273,10 +1273,10 @@ fn prove_fjsp_impossible(
         d: &mut [u32],
         mask: &mut [u64],
         budget: &mut u64,
-        deadline: Option<std::time::Instant>,
+        deadline: Option<crate::time::Instant>,
     ) -> Option<bool> {
         if *budget == 0
-            || ((*budget & 7) == 0 && deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
+            || ((*budget & 7) == 0 && deadline.is_some_and(|dl| crate::time::Instant::now() >= dl))
         {
             return None;
         }
@@ -1503,7 +1503,7 @@ pub fn solve_mega_fjsp_wave(
 ) -> MegaFjspSolution {
     let n = inst.num_ops;
     let m_cnt = inst.num_machines;
-    let deadline = std::time::Instant::now() + time_limit;
+    let deadline = crate::time::Instant::now() + time_limit;
 
     // 1. Compute minimum remaining job work & exact lower bound (max job min-work vs total min-work / M).
     let mut min_dur = vec![0u32; n];
@@ -1687,7 +1687,7 @@ pub fn solve_mega_fjsp_wave(
 
     let mut stall = 0usize;
     for pass in 0..400 {
-        if std::time::Instant::now() >= deadline || cur_mk <= lower_bound {
+        if crate::time::Instant::now() >= deadline || cur_mk <= lower_bound {
             break;
         }
         passes += 1;
@@ -2069,7 +2069,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
             alt_dur,
         };
         let dur_lim = deadline.map_or(std::time::Duration::from_secs(2), |dl| {
-            dl.saturating_duration_since(std::time::Instant::now())
+            dl.saturating_duration_since(crate::time::Instant::now())
         });
         let msol = solve_mega_fjsp_wave(&mega, dur_lim, run.opt.seed);
         if msol.verified && msol.makespan <= fjsp.horizon {
@@ -2111,7 +2111,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
     }
     // Reserve small slice for exact proof refutation when UB is close to LB.
     let search_deadline = deadline.map(|dl| {
-        let now = std::time::Instant::now();
+        let now = crate::time::Instant::now();
         if dl <= now {
             now
         } else {
@@ -2129,11 +2129,11 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
     // If best is close to lower_bound (within 4 units) and time remains, try exact refutation!
     if best.makespan > fjsp.lower_bound
         && best.makespan - fjsp.lower_bound <= 4
-        && deadline.is_none_or(|dl| std::time::Instant::now() < dl)
+        && deadline.is_none_or(|dl| crate::time::Instant::now() < dl)
     {
         let mut budget = 15_000u64;
         while fjsp.lower_bound < best.makespan && budget > 0 {
-            if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+            if deadline.is_some_and(|dl| crate::time::Instant::now() >= dl) {
                 break;
             }
             let cap = fjsp.lower_bound;

@@ -169,7 +169,7 @@ pub(super) fn bound(
     lp: &LinearProgram,
     network: &Network,
     result: &mut super::MipResult,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<crate::time::Instant>,
 ) {
     if let Some(lb) = stars::bound(lp, network, result, deadline) {
         result.retain_bound(lb);

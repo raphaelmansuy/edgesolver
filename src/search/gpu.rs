@@ -7,14 +7,17 @@ use super::{
     lp::{LinearProgram, LpSolution, LpStatus},
     mip::History,
 };
+use crate::time::Instant;
 use std::{
     io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    time::Instant,
 };
 
 pub(crate) fn gpu_enabled() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
     std::env::var("EDGESOLVER_GPU").is_ok_and(|v| v == "1")
         || std::env::var("ZZ_GPU").is_ok_and(|v| v == "1")
 }

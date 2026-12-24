@@ -3,7 +3,7 @@
 //! gives the exact conditional objective, including when the active row
 //! changes. No LP refactorization is needed for a swap.
 use super::{LinearProgram, MipResult, Status, eval_primal};
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) fn column(lp: &LinearProgram) -> Option<usize> {
     if !(3..=1024).contains(&lp.num_vars) || !(1..=128).contains(&lp.num_cons) {

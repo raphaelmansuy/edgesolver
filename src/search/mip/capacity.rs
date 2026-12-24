@@ -2,7 +2,8 @@
 //! routing-cost epigraph per commodity. Only the dual of this relaxation
 //! is used. All coefficients derived below are small exact integers.
 use super::{LinearProgram, LinearRow, MipResult, Status};
-use std::{collections::HashMap, time::Instant};
+use crate::time::Instant;
+use std::collections::HashMap;
 
 mod paths;
 

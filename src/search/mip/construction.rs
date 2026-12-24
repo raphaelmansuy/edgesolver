@@ -2,7 +2,7 @@
 //! A failed recognizer or an invalid reconstruction cannot prune any node.
 use super::LinearProgram;
 use crate::Rng;
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 pub(super) mod blocks;
 mod bundles;

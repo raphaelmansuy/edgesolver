@@ -3,7 +3,7 @@
 mod layout;
 use super::{LinearProgram, MipResult, Status};
 use crate::Rng;
-use std::time::Instant;
+use crate::time::Instant;
 
 struct League {
     n: usize,

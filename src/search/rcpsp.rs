@@ -577,7 +577,7 @@ impl Rcpsp {
         &self,
         cap: u32,
         budget: &mut u64,
-        deadline: Option<std::time::Instant>,
+        deadline: Option<crate::time::Instant>,
     ) -> Option<bool> {
         if self.n > 64 || cap > 512 {
             return None;
@@ -710,11 +710,11 @@ impl Rcpsp {
             lf: &mut [u32],
             cap: u32,
             budget: &mut u64,
-            deadline: Option<std::time::Instant>,
+            deadline: Option<crate::time::Instant>,
         ) -> Option<bool> {
             if *budget == 0
                 || ((*budget & 7) == 0
-                    && deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
+                    && deadline.is_some_and(|dl| crate::time::Instant::now() >= dl))
             {
                 return None;
             }
@@ -782,7 +782,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
 
     let deadline = run.opt.time_limit.map(|d| run.clock + d);
     let search_deadline = deadline.map(|dl| {
-        let now = std::time::Instant::now();
+        let now = crate::time::Instant::now();
         if dl <= now {
             now
         } else if dl.duration_since(now) > std::time::Duration::from_millis(250) {
@@ -872,7 +872,7 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
         if best_cmax <= rcpsp.lower_bound {
             break;
         }
-        if step & 15 == 0 && search_deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+        if step & 15 == 0 && search_deadline.is_some_and(|dl| crate::time::Instant::now() >= dl) {
             break;
         }
         let pick = |rng: &mut Rng, pop: &[(u32, bool, u64, Vec<usize>)]| -> usize {
@@ -973,11 +973,11 @@ pub(super) fn search(run: &mut Run<'_>) -> Result<Option<bool>> {
     // Exact Time-Tabling Branch-and-Bound refutation!
     if best_cmax > rcpsp.lower_bound
         && ((best_cmax - rcpsp.lower_bound <= 18 && n <= 40) || best_cmax - rcpsp.lower_bound <= 4)
-        && deadline.is_none_or(|dl| std::time::Instant::now() < dl)
+        && deadline.is_none_or(|dl| crate::time::Instant::now() < dl)
     {
         let mut budget = 25_000u64;
         while rcpsp.lower_bound < best_cmax && budget > 0 {
-            if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+            if deadline.is_some_and(|dl| crate::time::Instant::now() >= dl) {
                 break;
             }
             let cap = rcpsp.lower_bound;

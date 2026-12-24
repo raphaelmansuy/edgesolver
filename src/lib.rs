@@ -21,7 +21,9 @@ pub mod median;
 mod model;
 pub mod mps;
 pub mod nl_fmt;
+pub mod parallel;
 mod search;
+pub mod time;
 
 pub use model::Model;
 pub use search::{
@@ -35,6 +37,7 @@ pub use search::{
     policy::BanditSelector,
     presolve, solve, sparse_ldl, sparse_simplex, vrp, vrp_cg,
 };
+pub use time::Instant;
 pub type Result<T> = std::result::Result<T, String>;
 
 /// SplitMix64 for reproducible, independent local search trajectories.

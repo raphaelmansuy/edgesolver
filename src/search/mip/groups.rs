@@ -3,7 +3,7 @@
 //! Dropping the other rows relaxes the model.
 use super::{LinearProgram, MipResult};
 use crate::Rng;
-use std::time::Instant;
+use crate::time::Instant;
 
 pub(super) struct Groups {
     size: Vec<usize>,

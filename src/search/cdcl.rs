@@ -19,7 +19,8 @@ use super::{
     *,
 };
 use crate::model::{Id, Op, OpCode};
-use std::{collections::HashMap, time::Instant};
+use crate::time::Instant;
+use std::collections::HashMap;
 
 const UNDEF: i8 = 0;
 const TRUE: i8 = 1;
@@ -4586,7 +4587,7 @@ pub fn solve_cp_portfolio(
         }
         _ => false,
     };
-    if too_wide || wide_obj {
+    if cfg!(target_arch = "wasm32") || too_wide || wide_obj {
         return solve_cp_model(model, time_limit, false);
     }
     let bus = super::bound_bus::BoundBus::new(0.0);
@@ -4595,7 +4596,7 @@ pub fn solve_cp_portfolio(
     let total_conflicts = std::sync::atomic::AtomicU64::new(0);
     let total_sat = std::sync::atomic::AtomicUsize::new(0);
 
-    std::thread::scope(|scope| {
+    crate::parallel::scope(|scope| {
         // Worker 0: Exact Core CDCL + LCG (default polarity, exports/imports binary clauses via BoundBus!).
         let bus_ref = &bus;
         let exact_proven_ref = &exact_proven;

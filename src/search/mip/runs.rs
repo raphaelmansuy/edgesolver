@@ -3,7 +3,8 @@
 //! service arcs, then stop. Bypasses are omitted, so even a complete
 //! search here has no implications for the global dual.
 use super::LinearProgram;
-use std::{collections::HashMap, time::Instant};
+use crate::time::Instant;
+use std::collections::HashMap;
 
 const GROUPS: usize = 12;
 type State = [u8; GROUPS];

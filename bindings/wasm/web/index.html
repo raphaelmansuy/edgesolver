@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EdgeSolver WASM — Zero-Backend In-Browser Optimization Studio</title>
+  <style>
+    :root { --bg:#0b1020; --panel:#131a2e; --border:#253154; --fg:#e8eefc; --muted:#8fa2cb; --accent:#4ea1ff; --ok:#3ad29f; --warn:#f7b955; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--fg); }
+    header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--border); background:#0e1528; }
+    header h1 { margin:0; font-size:18px; letter-spacing:0.3px; }
+    .badge { font-size:12px; padding:4px 10px; border-radius:999px; background:#1b2a4a; color:var(--ok); border:1px solid #2b4a6e; }
+    main { display:grid; grid-template-columns: 1.15fr 0.85fr; gap:16px; padding:16px 24px; min-height:calc(100vh - 64px); }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    select, input, button { background:#0c1324; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:13px; }
+    button.primary { background:var(--accent); color:#051024; font-weight:600; border:none; cursor:pointer; }
+    button.primary:disabled { opacity:0.5; cursor:wait; }
+    textarea { width:100%; flex:1; min-height:380px; background:#090e1c; color:#dce6ff; border:1px solid var(--border); border-radius:8px; padding:12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; line-height:1.45; resize:vertical; }
+    .stats { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+    .stat { background:#0c1324; border:1px solid var(--border); border-radius:8px; padding:10px; }
+    .stat .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; }
+    .stat .val { font-size:16px; font-weight:700; margin-top:4px; }
+    pre { margin:0; flex:1; overflow:auto; background:#090e1c; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:12.5px; line-height:1.45; color:#cfe0ff; }
+    .dropzone { font-size:12px; color:var(--muted); border:1px dashed var(--border); border-radius:8px; padding:8px 12px; text-align:center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>EdgeSolver WASM &mdash; 100% Local In-Browser Solver</h1>
+    <span class="badge" id="statusBadge">Loading WebAssembly&hellip;</span>
+  </header>
+  <main>
+    <section class="card">
+      <div class="toolbar">
+        <label>Format:
+          <select id="format">
+            <option value="hxm">HXM (MILP / VRP / JSP / MINLP)</option>
+            <option value="lp">CPLEX .lp</option>
+            <option value="mps">Standard .mps (+INDICATORS)</option>
+            <option value="json-model">Structured JSON LP/MILP</option>
+            <option value="vrp-json">CVRP Routing JSON</option>
+            <option value="fzn">FlatZinc .fzn (CP-SAT)</option>
+          </select>
+        </label>
+        <label>Preset:
+          <select id="preset">
+            <option value="hxm_knapsack">HXM Knapsack MILP</option>
+            <option value="lp_prod">CPLEX .lp Production MILP</option>
+            <option value="mps_toy">Standard MPS MILP</option>
+            <option value="vrp_10">10-Stop CVRP Routing</option>
+            <option value="json_milp">JSON MILP + Bounds</option>
+          </select>
+        </label>
+        <label>Time Limit (ms): <input id="timeLimit" type="number" value="2000" min="50" max="60000" step="100" style="width:92px" /></label>
+        <button class="primary" id="solveBtn">Solve in WASM</button>
+      </div>
+      <div class="dropzone" id="dropzone">Drag &amp; drop any <code>.mps</code>, <code>.lp</code>, <code>.hxm</code>, <code>.fzn</code>, or <code>.json</code> file here (processed 100% locally &mdash; zero data leaves your browser)</div>
+      <textarea id="editor" spellcheck="false"></textarea>
+    </section>
+    <section class="card">
+      <div class="stats">
+        <div class="stat"><div class="lbl">Status</div><div class="val" id="stStatus">&mdash;</div></div>
+        <div class="stat"><div class="lbl">Objective</div><div class="val" id="stObj">&mdash;</div></div>
+        <div class="stat"><div class="lbl">Dual Bound</div><div class="val" id="stDual">&mdash;</div></div>
+        <div class="stat"><div class="lbl">Wall Time</div><div class="val" id="stWall">&mdash;</div></div>
+      </div>
+      <pre id="output">Click "Solve in WASM" to execute EdgeSolver locally in a Web Worker.</pre>
+    </section>
+  </main>
+
+  <script type="module">
+    const PRESETS = {
+      hxm_knapsack: {
+        format: "hxm",
+        source: `function input() {
+    weights = {13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59};
+    values  = {14, 19, 21, 26, 33, 35, 42, 47, 49, 54, 61, 68};
+}
+function model() {
+    for [i in 0...12] { x[i] <- bool(); }
+    constraint sum[i in 0...12](weights[i] * x[i]) <= 150;
+    maximize sum[i in 0...12](values[i] * x[i]);
+}`
+      },
+      lp_prod: {
+        format: "lp",
+        source: `Maximize
+ obj: 40 x1 + 55 x2 + 65 x3 + 80 x4
+Subject To
+ cap1: 2 x1 + 3 x2 + 4 x3 + 5 x4 <= 11
+ cap2: 1 x1 + 2 x2 + 1 x3 + 3 x4 <= 6
+Bounds
+ 0 <= x1 <= 3
+ 0 <= x2 <= 3
+General
+ x1 x2
+Binary
+ x3 x4
+End`
+      },
+      mps_toy: {
+        format: "mps",
+        source: `NAME          WEB_MILP
+ROWS
+ N  OBJ
+ L  R1
+ L  R2
+COLUMNS
+    MARK0     'MARKER'                 'INTORG'
+    X1        OBJ       -5.0   R1        2.0
+    X1        R2         1.0
+    X2        OBJ       -8.0   R1        3.0
+    X2        R2         2.0
+    X3        OBJ       -6.0   R1        2.0
+    X3        R2         1.0
+    MARK1     'MARKER'                 'INTEND'
+RHS
+    RHS1      R1         5.0   R2        3.0
+BOUNDS
+ BV BND1      X1
+ BV BND1      X2
+ BV BND1      X3
+ENDATA`
+      },
+      vrp_10: {
+        format: "vrp-json",
+        source: JSON.stringify({
+          capacity: 30,
+          coords: [
+            [50, 50],
+            [20, 75], [25, 80], [30, 70], [80, 80], [85, 72],
+            [78, 25], [82, 20], [22, 25], [18, 30], [50, 15]
+          ],
+          demands: [8, 9, 7, 10, 9, 8, 7, 9, 8, 6]
+        }, null, 2)
+      },
+      json_milp: {
+        format: "json-model",
+        source: JSON.stringify({
+          maximize: true,
+          names: ["a", "b", "c", "d"],
+          c: [12, 18, 25, 31],
+          lx: [0, 0, 0, 0],
+          ux: [1, 1, 1, 1],
+          is_int: [true, true, true, true],
+          lc: [-1e30, -1e30],
+          uc: [10, 2],
+          triplets: [
+            [0, 0, 3], [0, 1, 4], [0, 2, 6], [0, 3, 7],
+            [1, 0, 1], [1, 1, 1], [1, 2, 1], [1, 3, 1]
+          ]
+        }, null, 2)
+      }
+    };
+
+    const worker = new Worker("./worker.js", { type: "module" });
+    let nextId = 1;
+    const pending = new Map();
+    worker.onmessage = (ev) => {
+      const { id, ok, result, error } = ev.data;
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      ok ? entry.resolve(result) : entry.reject(new Error(error));
+    };
+    function rpc(action, payload = {}, options = {}) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        worker.postMessage({ id, action, payload, options });
+      });
+    }
+
+    const fmtEl = document.getElementById("format");
+    const presetEl = document.getElementById("preset");
+    const editorEl = document.getElementById("editor");
+    const btnEl = document.getElementById("solveBtn");
+    const badgeEl = document.getElementById("statusBadge");
+    const outEl = document.getElementById("output");
+
+    function loadPreset(key) {
+      const p = PRESETS[key];
+      fmtEl.value = p.format;
+      editorEl.value = p.source;
+    }
+    presetEl.addEventListener("change", () => loadPreset(presetEl.value));
+    loadPreset("hxm_knapsack");
+
+    rpc("version")
+      .then((v) => { badgeEl.textContent = `WASM Ready v${v.version} (${v.target})`; })
+      .catch((e) => { badgeEl.textContent = `WASM Load Error: ${e.message}`; });
+
+    btnEl.addEventListener("click", async () => {
+      btnEl.disabled = true;
+      outEl.textContent = "Solving locally in WebAssembly Web Worker...";
+      try {
+        const tl = Number(document.getElementById("timeLimit").value || 2000);
+        const res = await rpc(fmtEl.value, { source: editorEl.value }, { timeLimitMs: tl, seed: 0 });
+        document.getElementById("stStatus").textContent = res.status || (res.verified ? "Verified" : "Done");
+        const obj = res.objective ?? res.objectives?.[0] ?? res.total_distance;
+        document.getElementById("stObj").textContent = obj != null ? Number(obj).toFixed(4) : "—";
+        const dual = res.dual_bound ?? res.bounds?.[0];
+        document.getElementById("stDual").textContent = dual != null ? Number(dual).toFixed(4) : "—";
+        document.getElementById("stWall").textContent = res.wall_ms != null ? `${Number(res.wall_ms).toFixed(1)} ms` : "—";
+        outEl.textContent = JSON.stringify(res, null, 2);
+      } catch (e) {
+        outEl.textContent = `Error: ${e.message}`;
+      } finally {
+        btnEl.disabled = false;
+      }
+    });
+
+    const dz = document.getElementById("dropzone");
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.style.borderColor = "#4ea1ff"; });
+    dz.addEventListener("dragleave", () => { dz.style.borderColor = ""; });
+    dz.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dz.style.borderColor = "";
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      editorEl.value = await file.text();
+      if (file.name.endsWith(".mps")) fmtEl.value = "mps";
+      else if (file.name.endsWith(".lp")) fmtEl.value = "lp";
+      else if (file.name.endsWith(".fzn")) fmtEl.value = "fzn";
+      else if (file.name.endsWith(".hxm")) fmtEl.value = "hxm";
+      else if (file.name.endsWith(".json")) fmtEl.value = "json-model";
+    });
+  </script>
+</body>
+</html>

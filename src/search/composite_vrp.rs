@@ -17,7 +17,7 @@
 //!     on ALL continuous variables simultaneously + exact `Model::full` verification!
 use super::{kernels::call, nlp::ContinuousSubgraph, *};
 use crate::model::{Id, Op, OpCode};
-use std::time::Instant;
+use crate::time::Instant;
 
 #[derive(Clone, Copy)]
 struct TwSeg {

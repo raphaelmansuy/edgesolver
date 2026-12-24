@@ -3,7 +3,7 @@
 //! Eliminate these slacks and query the best compatible half-assignment in
 //! an orthogonal range tree. All arithmetic is integral and bounded by 2^53.
 use super::{LinearProgram, MipResult, checked_optimum};
-use std::time::Instant;
+use crate::time::Instant;
 
 const DIM: usize = 8;
 type Weights = [i32; DIM];

@@ -6,7 +6,8 @@
 //! networks use the forest recurrence below.
 mod cuts;
 use super::{LinearProgram, MipResult, checked_optimum};
-use std::{cmp::Reverse, collections::BinaryHeap, time::Instant};
+use crate::time::Instant;
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 #[derive(Clone, Copy)]
 enum Step {

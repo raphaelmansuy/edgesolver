@@ -9,7 +9,8 @@
 //! Separates exact Farkas feasibility cuts and exact Lagrangian optimality cuts for each block
 //! using `solve_sparse_dual_simplex`, with 100% sound outward-safe dual verification!
 
-use std::{collections::VecDeque, time::Instant};
+use crate::time::Instant;
+use std::collections::VecDeque;
 
 use super::{
     lp::{LinearProgram, LinearRow, LpStatus},

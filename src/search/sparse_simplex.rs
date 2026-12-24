@@ -10,7 +10,7 @@ use super::{
     simplex::{BasisState, SimplexResult, VarStatus, interrupted},
     sparse_ldl::{two_prod, two_sum},
 };
-use std::time::Instant;
+use crate::time::Instant;
 mod integer;
 
 pub(super) struct EtaVec {
@@ -1824,7 +1824,7 @@ pub fn solve_sparse_dual_simplex_full(
                 let st_r = &status;
                 let rc_r = &rc;
                 let chunk = nza.len().div_ceil(4);
-                std::thread::scope(|s| {
+                crate::parallel::scope(|s| {
                     let hs: Vec<_> = nza
                         .chunks(chunk)
                         .map(|ch| {

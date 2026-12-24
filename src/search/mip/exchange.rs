@@ -3,7 +3,7 @@
 //! row in the opposite direction. Explore short chains of those repairs.
 //! This is a primal heuristic. Failure never changes a dual or a domain.
 use super::{LinearProgram, eval_primal};
-use std::time::Instant;
+use crate::time::Instant;
 
 struct Exchange<'a> {
     lp: &'a LinearProgram,
