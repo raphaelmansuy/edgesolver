@@ -442,4 +442,20 @@ theorem benders_opt_cut_sound
     rw [Int.mul_add, Int.mul_assoc, Int.mul_assoc]
   omega
 
+/-- **Theorem 33 (`async_frontier_bound_sound`):**
+    Formalizes `src/search/mip/async_bc.rs::AsyncFrontier::global_dual_bound` (Engine 3):
+    If every unpruned integer optimum lies either in the open heap (`heap_lb <= opt`), in an
+    active in-flight worker subtree (`fly_lb <= opt`), or in a time-stopped node (`unres_lb <= opt`),
+    then `min(heap_lb, min(fly_lb, unres_lb)) <= opt` is 100% globally sound at every microsecond! -/
+theorem async_frontier_bound_sound
+    (heap_lb fly_lb unres_lb opt : Int)
+    (hcov : heap_lb ≤ opt ∨ fly_lb ≤ opt ∨ unres_lb ≤ opt) :
+    minInt heap_lb (minInt fly_lb unres_lb) ≤ opt := by
+  unfold minInt
+  by_cases hfu : fly_lb ≤ unres_lb
+  · simp only [hfu, ↓reduceIte]
+    split <;> rcases hcov with h1 | h2 | h3 <;> omega
+  · simp only [hfu, ↓reduceIte]
+    split <;> rcases hcov with h1 | h2 | h3 <;> omega
+
 end EdgeCert

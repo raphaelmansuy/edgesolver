@@ -6,8 +6,9 @@
 //! (m = 100 .. 8,000+, condition range 1e-6 .. 1e+8) solve cleanly in milliseconds!
 use super::{
     lp::{LinearProgram, LinearRow, LpSolution, LpStatus},
-    presolve::Equilibration,
+    presolve::{Equilibration, ImpliedBound},
     simplex::{BasisState, SimplexResult, VarStatus, interrupted},
+    sparse_ldl::{two_prod, two_sum},
 };
 use std::time::Instant;
 mod integer;
@@ -1139,6 +1140,37 @@ pub fn solve_sparse_dual_simplex_cancellable(
     deadline: Option<Instant>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<SimplexResult> {
+    solve_sparse_dual_simplex_full(
+        orig_lp,
+        pre_eq,
+        lx_override,
+        ux_override,
+        warm_basis,
+        max_pivots,
+        extract_gmi,
+        &[],
+        &[],
+        deadline,
+        cancel,
+    )
+}
+
+/// Engine 4A — Full Sparse Dual Simplex accepting presolve-certified `implied_bounds` and `implied_int`
+/// so Sparse BTRAN GMI cuts perform direct VUB/VLB substitution + implied-integer rounding!
+#[allow(clippy::too_many_arguments)]
+pub fn solve_sparse_dual_simplex_full(
+    orig_lp: &LinearProgram,
+    pre_eq: Option<Option<&Equilibration>>,
+    lx_override: Option<&[f64]>,
+    ux_override: Option<&[f64]>,
+    warm_basis: Option<&BasisState>,
+    max_pivots: usize,
+    extract_gmi: bool,
+    implied_bounds: &[ImpliedBound],
+    implied_int: &[bool],
+    deadline: Option<Instant>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<SimplexResult> {
     let n = orig_lp.num_vars;
     let m = orig_lp.num_cons;
     if m == 0 || n == 0 || m > 10_000 {
@@ -2139,6 +2171,49 @@ pub fn solve_sparse_dual_simplex_cancellable(
         };
     }
 
+    // Engine 1B — 106-Bit Double-Double Compensated Iterative Refinement of `B^T y = c_B`:
+    // On badly scaled LPs (`10^8` range like `ci-s4`, `gasprod1-3`, `drayage`), 1–2 double-double
+    // residual passes eliminate LU rounding drift before Neumaier–Shcherbina certification!
+    if lp_status == LpStatus::Optimal && m <= 8_000 {
+        let mut res_cb = vec![0.0; m];
+        let mut dy_ref = vec![0.0; m];
+        for _ref_pass in 0..2 {
+            let mut max_r = 0.0f64;
+            for r in 0..m {
+                let bv = basis[r];
+                let mut hi = cost_orig[bv];
+                let mut lo = 0.0;
+                if bv < n {
+                    for k in lp.col_ptr[bv]..lp.col_ptr[bv + 1] {
+                        let (p, pe) = two_prod(-lp.col_val[k], y[lp.row_idx[k]]);
+                        let (s, se) = two_sum(hi, p);
+                        hi = s;
+                        lo += se + pe;
+                    }
+                } else {
+                    let s_row = bv - n;
+                    let (s, se) = two_sum(hi, y[s_row]);
+                    hi = s;
+                    lo += se;
+                }
+                let rv = hi + lo;
+                res_cb[r] = rv;
+                max_r = max_r.max(rv.abs());
+            }
+            if !max_r.is_finite() || max_r <= 1e-13 {
+                break;
+            }
+            lu.btran(&res_cb, &mut work, &mut dy_ref);
+            if dy_ref.iter().all(|v| v.is_finite()) {
+                for (yi, &dyi) in y.iter_mut().zip(&dy_ref) {
+                    *yi += dyi;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
     let (mut x_orig, mut y_orig) = if let Some(eq) = eq_ref {
         (eq.unscale_x(&x_scaled), eq.unscale_y(&y))
     } else {
@@ -2235,7 +2310,19 @@ pub fn solve_sparse_dual_simplex_cancellable(
             gmi_cuts = integer::separate(orig_lp, eq, &basis, &lu, &x_orig, deadline);
         }
         gmi_cuts.extend(extract_sparse_gmi_cuts(
-            orig_lp, eq_ref, &basis, &status, &lu, &x_orig, lx_orig, ux_orig, &art_lo, &art_hi, 28,
+            orig_lp,
+            eq_ref,
+            &basis,
+            &status,
+            &lu,
+            &x_orig,
+            lx_orig,
+            ux_orig,
+            &art_lo,
+            &art_hi,
+            implied_bounds,
+            implied_int,
+            32,
         ));
     }
 
@@ -2283,23 +2370,55 @@ fn extract_sparse_gmi_cuts(
     ux_orig: &[f64],
     art_lo: &[bool],
     art_hi: &[bool],
+    implied_bounds: &[ImpliedBound],
+    implied_int: &[bool],
     max_cuts: usize,
 ) -> Vec<LinearRow> {
     let n = lp.num_vars;
     let m = lp.num_cons;
     let total = n + m;
     let mut cuts = Vec::new();
+    let is_eff_int =
+        |j: usize| -> bool { lp.is_int[j] || implied_int.get(j).copied().unwrap_or(false) };
+
+    // Index tight active `ImpliedBound`s per continuous variable for Engine 4A VUB/VLB GMI strengthening!
+    let mut best_vub: Vec<Option<(usize, f64, f64)>> = if implied_bounds.is_empty() {
+        Vec::new()
+    } else {
+        vec![None; n]
+    };
+    if !implied_bounds.is_empty() {
+        for ib in implied_bounds {
+            if ib.var < n
+                && ib.bin_var < n
+                && !is_eff_int(ib.var)
+                && lp.is_int[ib.bin_var]
+                && lx_orig[ib.bin_var] >= -1e-9
+                && ux_orig[ib.bin_var] <= 1.0 + 1e-9
+                && !matches!(status[ib.bin_var], VarStatus::Basic(_))
+                && ib.is_upper
+            {
+                let d = ib.val1 - ib.val0;
+                let rhs_at_x = ib.val0 + d * x_orig[ib.bin_var];
+                if (rhs_at_x - x_orig[ib.var]).abs() <= 1e-4 * (1.0 + x_orig[ib.var].abs())
+                    && best_vub[ib.var].is_none()
+                {
+                    best_vub[ib.var] = Some((ib.bin_var, ib.val0, d));
+                }
+            }
+        }
+    }
 
     let logical_int: Vec<bool> = (0..m)
         .map(|i| {
             (lp.row_ptr[i]..lp.row_ptr[i + 1])
-                .all(|k| lp.is_int[lp.col_idx[k]] && lp.row_val[k].fract() == 0.0)
+                .all(|k| is_eff_int(lp.col_idx[k]) && lp.row_val[k].fract() == 0.0)
         })
         .collect();
 
     let mut rows: Vec<(f64, usize)> = Vec::new();
     for (r, &bv) in basis.iter().enumerate().take(m) {
-        if bv >= n || !lp.is_int[bv] {
+        if bv >= n || !is_eff_int(bv) {
             continue;
         }
         let xv = x_orig[bv];
@@ -2322,55 +2441,40 @@ fn extract_sparse_gmi_cuts(
     let mut rho = vec![0.0; m];
     let mut alpha = vec![0.0; total];
     let mut cut_col = vec![0.0; n];
+    // Engine 4B: Store up to 10 normalized tableau rows for exact 2-row integer tableau GMI (`row_a ± row_b`)!
+    let mut saved_rows: Vec<(usize, Vec<(usize, f64)>)> = Vec::with_capacity(10);
 
-    for &(_, r) in rows.iter().take(max_cuts) {
-        let bv = basis[r];
-        e_r[r] = 1.0;
-        lu.btran(&e_r, &mut work, &mut rho);
-        e_r[r] = 0.0;
-
-        // Unscale BTRAN vector to exact original-space row multipliers:
-        //   rho_orig[i] = rho_scaled[i] / (row_scale[i] * col_scale[bv])
-        let inv_col_bv = eq_ref.map_or(1.0, |eq| 1.0 / eq.col_scale[bv]);
-        alpha.fill(0.0);
-        for (i, &ri_s) in rho.iter().enumerate().take(m) {
-            let ri = if let Some(eq) = eq_ref {
-                ri_s * inv_col_bv / eq.row_scale[i]
-            } else {
-                ri_s
-            };
-            if ri.abs() > 1e-14 && ri.is_finite() {
-                for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
-                    alpha[lp.col_idx[k]] += ri * lp.row_val[k];
-                }
-                alpha[n + i] = -ri;
-            }
-        }
-
-        // Exact identity holds: `sum_{j<n} alpha[j]*x_j + sum_{i<m} alpha[n+i]*s_i == 0`.
-        // Verify target basic variable has unit coefficient within `1e-6`, then normalize exactly!
-        let a_bv = alpha[bv];
-        if !a_bv.is_finite() || (a_bv - 1.0).abs() > 1e-6 {
-            continue;
-        }
-        let inv_bv = 1.0 / a_bv;
-
-        // Collect shifted nonnegative bound terms `(k, a_tilde, z_sign, bound)` and compute EXACT `beta`!
-        let mut shifted: Vec<(usize, f64, f64, f64)> = Vec::new();
+    // DRY helper: emit one sound GMI cut from an exact unscaled sparse identity `sum (k, a_k) v_k == 0`
+    // whose basic integer variables already carry exact integer coefficients (`±1`)!
+    let emit_gmi_from_sparse = |entries: &[(usize, f64)],
+                                skip_basic: &[usize],
+                                cut_col: &mut [f64],
+                                cuts: &mut Vec<LinearRow>| {
+        let mut shifted: Vec<(usize, f64, f64, f64)> = Vec::with_capacity(entries.len());
+        let mut vub_slacks: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
+        let mut bin_delta: Vec<(usize, f64)> = Vec::new();
         let mut beta = 0.0f64;
         let mut valid = true;
 
-        for (k, &ak_raw) in alpha.iter().enumerate().take(total) {
-            if k == bv {
-                continue;
-            }
-            let a_bar = ak_raw * inv_bv;
-            if a_bar.abs() < 1e-13 {
+        for &(k, a_bar) in entries {
+            if skip_basic.contains(&k) || a_bar.abs() < 1e-13 {
                 continue;
             }
             if !a_bar.is_finite() || a_bar.abs() > 1e8 {
                 valid = false;
                 break;
+            }
+            // Engine 4A: Direct tight `ImpliedBound` VUB substitution `x_k = u0 + d * y_b - w_k` (`w_k >= 0`)!
+            if k < n
+                && !best_vub.is_empty()
+                && matches!(status[k], VarStatus::AtHi)
+                && let Some((yb, u0, d)) = best_vub[k]
+                && !skip_basic.contains(&yb)
+            {
+                beta -= a_bar * u0;
+                bin_delta.push((yb, a_bar * d));
+                vub_slacks.push((k, yb, u0, d, -a_bar));
+                continue;
             }
             let (orig_lo, orig_hi, is_art_lo, is_art_hi, cur_val) = if k < n {
                 (lx_orig[k], ux_orig[k], art_lo[k], art_hi[k], x_orig[k])
@@ -2378,15 +2482,12 @@ fn extract_sparse_gmi_cuts(
                 let row_i = k - n;
                 (lp.lc[row_i], lp.uc[row_i], false, false, s_orig[row_i])
             };
-
             let picked = match status[k] {
                 VarStatus::AtLo if orig_lo.is_finite() && !is_art_lo => Some((a_bar, 1.0, orig_lo)),
                 VarStatus::AtHi if orig_hi.is_finite() && !is_art_hi => {
                     Some((-a_bar, -1.0, orig_hi))
                 }
                 VarStatus::Basic(_) if a_bar.abs() <= 1e-6 => {
-                    // Absorb tiny LU factorization residual SOUNDLY by shifting to the closest
-                    // true finite original bound (never silently zeroing out basic residuals!).
                     let d_lo = if orig_lo.is_finite() && !is_art_lo {
                         (cur_val - orig_lo).abs()
                     } else {
@@ -2414,22 +2515,45 @@ fn extract_sparse_gmi_cuts(
             beta -= a_bar * bound;
             shifted.push((k, a_tilde, z_sign, bound));
         }
-        if !valid || !beta.is_finite() {
-            continue;
+        // Merge any `bin_delta` contributions from VUB substitutions onto their nonbasic binaries!
+        for (yb, da) in bin_delta {
+            if let Some(slot) = shifted.iter_mut().find(|t| t.0 == yb) {
+                slot.1 += da * slot.2;
+                beta -= da * slot.3;
+            } else {
+                let (orig_lo, orig_hi) = (lx_orig[yb], ux_orig[yb]);
+                let picked = match status[yb] {
+                    VarStatus::AtLo if orig_lo.is_finite() && !art_lo[yb] => {
+                        Some((da, 1.0, orig_lo))
+                    }
+                    VarStatus::AtHi if orig_hi.is_finite() && !art_hi[yb] => {
+                        Some((-da, -1.0, orig_hi))
+                    }
+                    _ => None,
+                };
+                if let Some((a_t, zs, bnd)) = picked {
+                    beta -= da * bnd;
+                    shifted.push((yb, a_t, zs, bnd));
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
         }
-
+        if !valid || !beta.is_finite() {
+            return;
+        }
         let f0 = beta - beta.floor();
         if !(0.005..=0.995).contains(&f0) {
-            continue;
+            return;
         }
 
         cut_col.fill(0.0);
         let mut rhs = 1.0f64;
         for &(k, a_tilde, z_sign, bound) in &shifted {
-            // Shifted variable `z_k = |v_k - bound|` is integer ONLY if both `v_k` AND `bound` are integer!
             let is_k_int = (bound - bound.round()).abs() <= 1e-11
                 && if k < n {
-                    lp.is_int[k]
+                    is_eff_int(k)
                 } else {
                     logical_int[k - n]
                 };
@@ -2460,6 +2584,19 @@ fn extract_sparse_gmi_cuts(
                 rhs += coeff * bound;
             }
         }
+        // Substitute nonnegative VUB slacks `w_k = u0 + d * y_b - x_k >= 0` back into `cut_col`!
+        for &(k, yb, u0, d, a_w) in &vub_slacks {
+            let pi_w = if a_w >= 0.0 {
+                a_w / f0
+            } else {
+                -a_w / (1.0 - f0)
+            };
+            if pi_w >= 1e-12 && pi_w.is_finite() {
+                cut_col[k] -= pi_w;
+                cut_col[yb] += pi_w * d;
+                rhs -= pi_w * u0;
+            }
+        }
 
         let mut terms: Vec<(usize, f64)> = Vec::new();
         let mut max_abs = 0.0f64;
@@ -2472,21 +2609,92 @@ fn extract_sparse_gmi_cuts(
             }
         }
         if terms.is_empty() || terms.len() > 200 || max_abs > 1e7 || !rhs.is_finite() {
-            continue;
+            return;
         }
         let scale = 1.0 / max_abs.max(1.0);
-        // Reject ill-conditioned cuts with tiny trailing terms that cannot safely be rounded.
         let mut min_kept = f64::INFINITY;
         for (_, c) in &mut terms {
             *c *= scale;
             min_kept = min_kept.min(c.abs());
         }
         if min_kept < 1e-8 {
-            continue;
+            return;
         }
         let scaled_rhs = rhs * scale - 1e-6 * (1.0 + (rhs * scale).abs());
         if act * scale < scaled_rhs - 1e-5 {
             cuts.push((terms, scaled_rhs, f64::INFINITY));
+        }
+    };
+
+    for &(_, r) in rows.iter().take(max_cuts) {
+        let bv = basis[r];
+        e_r[r] = 1.0;
+        lu.btran(&e_r, &mut work, &mut rho);
+        e_r[r] = 0.0;
+
+        let inv_col_bv = eq_ref.map_or(1.0, |eq| 1.0 / eq.col_scale[bv]);
+        alpha.fill(0.0);
+        for (i, &ri_s) in rho.iter().enumerate().take(m) {
+            let ri = if let Some(eq) = eq_ref {
+                ri_s * inv_col_bv / eq.row_scale[i]
+            } else {
+                ri_s
+            };
+            if ri.abs() > 1e-14 && ri.is_finite() {
+                for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
+                    alpha[lp.col_idx[k]] += ri * lp.row_val[k];
+                }
+                alpha[n + i] = -ri;
+            }
+        }
+        let a_bv = alpha[bv];
+        if !a_bv.is_finite() || (a_bv - 1.0).abs() > 1e-6 {
+            continue;
+        }
+        let inv_bv = 1.0 / a_bv;
+        let sparse_row: Vec<(usize, f64)> = alpha
+            .iter()
+            .enumerate()
+            .filter(|&(k, &v)| k != bv && (v * inv_bv).abs() >= 1e-13)
+            .map(|(k, &v)| (k, v * inv_bv))
+            .collect();
+        emit_gmi_from_sparse(&sparse_row, &[bv], &mut cut_col, &mut cuts);
+        if saved_rows.len() < 10 && sparse_row.len() <= 96 {
+            saved_rows.push((bv, sparse_row));
+        }
+    }
+
+    // Engine 4B — 2-Row Tableau Multi-Row GMI / Balas–Perregaard Integer Combinations (`row_a ± row_b`):
+    // Combines pairs of fractional basic integer rows with exact integer weight `s in {+1, -1}`
+    // so `x_{bv_a} + s * x_{bv_b} in Z` while canceling opposing continuous nonbasics!
+    let mut combined: Vec<(usize, f64)> = Vec::new();
+    for a in 0..saved_rows.len() {
+        for b in (a + 1)..saved_rows.len() {
+            if cuts.len() >= max_cuts + 12 {
+                break;
+            }
+            let (bva, ref ra) = saved_rows[a];
+            let (bvb, ref rb) = saved_rows[b];
+            for &sgn in &[1.0f64, -1.0f64] {
+                combined.clear();
+                combined.extend_from_slice(ra);
+                let mut canceled_cont = false;
+                for &(k, vb) in rb {
+                    if let Some(slot) = combined.iter_mut().find(|(kk, _)| *kk == k) {
+                        let prev = slot.1;
+                        slot.1 += sgn * vb;
+                        if k < n && !is_eff_int(k) && slot.1.abs() < 0.35 * prev.abs() {
+                            canceled_cont = true;
+                        }
+                    } else {
+                        combined.push((k, sgn * vb));
+                    }
+                }
+                if canceled_cont {
+                    combined.retain(|&(_, v)| v.abs() >= 1e-13);
+                    emit_gmi_from_sparse(&combined, &[bva, bvb], &mut cut_col, &mut cuts);
+                }
+            }
         }
     }
     cuts
@@ -2980,6 +3188,8 @@ pub fn solve_sparse_primal_simplex(
             ux_orig,
             &art_lo,
             &art_hi,
+            &[],
+            &[],
             28,
         );
     }
