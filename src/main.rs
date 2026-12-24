@@ -13,7 +13,9 @@ kortral MODEL.mps [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
 kortral MODEL.lp [hxSeed=N] [hxTimeLimit=SECONDS] [--proof OUT.vipr] [--iis]
 kortral MODEL.nl [hxSeed=N] [hxTimeLimit=SECONDS]
 kortral MODEL.fzn [hxTimeLimit=SECONDS]
-kortral --solve-json [FILE|-] [--iis] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=SECONDS] [hxSeed=N]
+kortral --solve-json [FILE|-] [--iis] [--duals] [--slacks] [--lean4-cert] [--nonzero-only] [hxTimeLimit=SECONDS] [hxSeed=N]
+kortral --pareto-json [FILE|-] [hxTimeLimit=SECONDS] [hxSeed=N]
+kortral --solve-vrp [FILE|-] [hxTimeLimit=SECONDS]
 kortral --check-hxm [FILE|-]
 kortral --mcp
 kortral --capabilities
@@ -66,10 +68,59 @@ fn run() -> Result<()> {
         let src = read(&src_path)?;
         return json(kortral::agent::check_hxm_source(&src, None));
     }
+    if cmd == "--pareto-json" {
+        let mut src_path = "-".to_string();
+        let mut tl_ms: Option<f64> = None;
+        let mut seed_arg: Option<u64> = None;
+        for arg in args {
+            if let Some(rest) = arg.strip_prefix("hxTimeLimit=") {
+                let s: f64 = number(rest)?;
+                tl_ms = Some(s.max(0.0) * 1e3);
+            } else if let Some(rest) = arg.strip_prefix("hxSeed=") {
+                seed_arg = Some(number(rest)?);
+            } else if !arg.starts_with("--") {
+                src_path = arg;
+            } else {
+                return Err(format!("unknown argument {arg}"));
+            }
+        }
+        let raw = read(&src_path)?;
+        let mut req: kortral::agent::ParetoSweepRequest =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid Pareto JSON: {e}"))?;
+        if tl_ms.is_some() {
+            req.time_limit_ms = tl_ms;
+        }
+        if let Some(s) = seed_arg {
+            req.seed = s;
+        }
+        return json(kortral::agent::pareto_sweep_named(&req)?);
+    }
+    if cmd == "--solve-vrp" {
+        let mut src_path = "-".to_string();
+        let mut tl_ms: Option<f64> = None;
+        for arg in args {
+            if let Some(rest) = arg.strip_prefix("hxTimeLimit=") {
+                let s: f64 = number(rest)?;
+                tl_ms = Some(s.max(0.0) * 1e3);
+            } else if !arg.starts_with("--") {
+                src_path = arg;
+            } else {
+                return Err(format!("unknown argument {arg}"));
+            }
+        }
+        let raw = read(&src_path)?;
+        let mut req: kortral::agent::SolveVrpRequest =
+            serde_json::from_str(&raw).map_err(|e| format!("invalid VRP JSON: {e}"))?;
+        if tl_ms.is_some() {
+            req.time_limit_ms = tl_ms;
+        }
+        return json(kortral::agent::solve_vrp_named(&req)?);
+    }
     if cmd == "--solve-json" {
         let mut src_path = "-".to_string();
         let mut iis_flag = false;
         let mut duals_flag = false;
+        let mut slacks_flag = false;
         let mut lean4_flag = false;
         let mut nonzero_flag: Option<bool> = None;
         let mut tl_ms: Option<f64> = None;
@@ -78,6 +129,7 @@ fn run() -> Result<()> {
             match arg.as_str() {
                 "--iis" => iis_flag = true,
                 "--duals" => duals_flag = true,
+                "--slacks" => slacks_flag = true,
                 "--lean4-cert" => lean4_flag = true,
                 "--nonzero-only" => nonzero_flag = Some(true),
                 _ if arg.starts_with("hxTimeLimit=") => {
@@ -110,6 +162,9 @@ fn run() -> Result<()> {
         }
         if duals_flag {
             req.compute_duals = true;
+        }
+        if slacks_flag {
+            req.include_slacks = true;
         }
         if lean4_flag {
             req.emit_lean4_cert = true;

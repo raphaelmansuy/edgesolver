@@ -29,10 +29,10 @@ Never compute, guess, or round optimization solutions in prose. Always execute t
 
 | Problem Type | Preferred MCP Tool (`kortral --mcp`) | CLI Equivalent (No MCP) |
 |---|---|---|
-| **Allocation, blending, staffing, portfolio, supply chain, facility location, knapsack (LP / MILP)** | `kortral_solve_model` (set `compute_duals: true` on continuous LPs for shadow prices; `emit_lean4_cert: true` for Lean 4 proof) | `kortral --solve-json - [--duals] [--lean4-cert]` |
+| **Allocation, blending, staffing, portfolio, supply chain, facility location, knapsack (LP / MILP)** | `kortral_solve_model` (always returns `binding_constraints`; set `include_slacks: true` for slacks, `compute_duals: true` for LP shadow prices, `emit_lean4_cert: true` for Lean 4 proof) | `kortral --solve-json - [--slacks] [--duals] [--lean4-cert]` |
 | **Why is my model infeasible?** | `kortral_diagnose_iis` | `kortral --solve-json - --iis` |
-| **Two competing goals (Cost vs. Carbon, Profit vs. Risk)** | `kortral_pareto_sweep` (one bounded call, returns non-dominated frontier) | — (or sweep via `--solve-json`) |
-| **Delivery / fleet routing with vehicle capacities (CVRP)** | `kortral_solve_vrp` (named depot + customers -> verified routes & loads) | `kortral` via `.hxm` / WASM `solveVrp` |
+| **Two competing goals (Cost vs. Carbon, Profit vs. Risk)** | `kortral_pareto_sweep` (augmented ε-constraint: finds convex AND interior integer trade-offs in one call) | `kortral --pareto-json -` |
+| **Delivery / fleet routing with vehicle capacities (CVRP)** | `kortral_solve_vrp` (named depot + customers -> verified routes & loads; pass `300–500 ms` for `< 30` stops) | `kortral --solve-vrp -` |
 | **Nonlinear / quadratic / Global Nonconvex MINLP** | `kortral_check_hxm` → `kortral_solve_text(format="hxm")` | `kortral --check-hxm model.hxm && kortral model.hxm` |
 | **Scheduling, rostering, AllDifferent, DFA (`regular`), Cumulative (CP-SAT)** | `kortral_solve_text(format="fzn")` (or `"hxm"`) | `kortral model.fzn hxTimeLimit=5` |
 | **Existing `.mps`, `.lp`, or `.nl` file (+ optional VIPR proof)** | `kortral_solve_text(format="mps"\|"lp"\|"nl", emit_vipr=true)` | `kortral model.mps hxTimeLimit=5 [--proof out.vipr] [--iis]` |
@@ -84,6 +84,8 @@ EOF
 - **Keep Big-M values tight:** Never use `1e9` when a domain bound like `max_demand = 500` suffices—loose Big-M weakens LP relaxations and harms numerical conditioning.
 - **Control context-window tokens:** Set `"nonzero_only": true` for models with > 50 variables (automatic above 100 variables).
 - **Sensitivity / Shadow Prices:** Only continuous LPs have exact dual shadow prices (`compute_duals: true`). For MILPs, either fix integers or relax integer variables to `"continuous"` to inspect marginal values.
+- **Bottlenecks without mental math:** Read `binding_constraints` directly from `kortral_solve_model` (and pass `"include_slacks": true` for exact `activity` & `slack` per constraint).
+- **VRP latency:** `kortral_solve_vrp` refines routes for its full `time_limit_ms` budget (defaults to `500 ms` for `<= 30` stops, `1500 ms` for larger fleets). Pass `300–500 ms` for small fleets to keep tool calls snappy.
 - **HXM Syntax Gotcha:** Array literals use **braces** `{1, 2, 3}` inside `function input()`, and half-open loops use **three dots** `0...N`. Always run `kortral_check_hxm` first.
 
 ---

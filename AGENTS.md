@@ -8,7 +8,9 @@ This file gives coding and decision agents concise, exact guidance for **using K
   Run `./target/release/kortral --mcp` over stdio. Supports `server/discover` + stateless per-request `_meta` (`2026-07-28`) and legacy `initialize` (`2025-11-25`..`2024-11-05`).
 - **7 MCP Tools:** `kortral_solve_model`, `kortral_diagnose_iis`, `kortral_pareto_sweep`, `kortral_solve_vrp`, `kortral_solve_text`, `kortral_check_hxm`, `kortral_capabilities`.
 - **Direct CLI JSON Pipe (no MCP required):**
-  `./target/release/kortral --solve-json - [--iis] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]`
+  `./target/release/kortral --solve-json - [--iis] [--slacks] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]`
+  `./target/release/kortral --pareto-json - [hxTimeLimit=S]`
+  `./target/release/kortral --solve-vrp - [hxTimeLimit=S]`
   `./target/release/kortral --check-hxm -`
   `./target/release/kortral --capabilities`
 - **Full Agent Skill:** Read [`skills/kortral/SKILL.md`](skills/kortral/SKILL.md) for the decision tree, verification protocol, and schemas.

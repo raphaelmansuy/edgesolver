@@ -8,14 +8,12 @@
 //!     `UnsupportedProtocolVersionError` (`code: -32022`, `data: { supported, requested }`).
 //!   - Required `resultType: "complete"` on every result (SEP-2322) and `CacheableResult` fields
 //!     (`ttlMs`, `cacheScope: "public"`) on discovery/list/read results (SEP-2549).
-//!   - Deterministic tool ordering with `title`, JSON Schema 2020-12 `inputSchema` & `outputSchema`,
-//!     `structuredContent` + backwards-compatible text `content`, and spec-exact protocol vs. tool
-//!     execution error handling (`-32602` for unknown tool / unknown resource per SEP-2164;
-//!     `isError: true` for recoverable modeling/validation feedback).
-//! - **Legacy handshake compatibility (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`):**
-//!   - Supports `initialize`, `notifications/initialized`, and `ping` seamlessly on the same stdio process.
-//! - **Transport:** Auto-detects standard newline-delimited JSON-RPC 2.0 and `Content-Length` framing.
-//! - **Zero new Cargo dependencies & 100% `#![forbid(unsafe_code)]`.**
+//!   - Compact, deterministic `tools/list` (< 6.5 KB to protect agent context windows) with `title`,
+//!     JSON Schema 2020-12 `inputSchema` & `outputSchema`, `structuredContent` + text `content`, and
+//!     spec-exact protocol vs. execution error handling (`-32602` for unknown tool / resource;
+//!     `isError: true` without `structuredContent` for recoverable modeling feedback).
+//! - **Legacy handshake compatibility (`2025-11-25`..`2024-11-05`):**
+//!   - Supports `initialize`, `notifications/initialized`, and `ping` seamlessly on the same process.
 
 use crate::{Result, agent};
 use serde_json::{Value, json};
@@ -33,11 +31,11 @@ const LEGACY_LATEST_VERSION: &str = "2025-11-25";
 const CACHE_TTL_MS: u64 = 3_600_000;
 
 const SERVER_INSTRUCTIONS: &str = "\
-Kortral is an exact pure-safe-Rust multi-paradigm mathematical optimization engine. \
-Use `kortral_solve_model` for linear/mixed-integer optimization (LP/MILP) using named JSON variables and constraints. \
-If `kortral_solve_model` returns `Infeasible`, immediately call `kortral_diagnose_iis` with the same model to retrieve the exact minimal conflicting constraints and bounds. \
-Use `kortral_pareto_sweep` for two-objective trade-offs, `kortral_solve_vrp` for Capacitated Vehicle Routing, and `kortral_check_hxm` + `kortral_solve_text` for nonlinear/MINLP (`.hxm`), CP-SAT scheduling (`.fzn`), or `.lp`/`.mps`/`.nl` files. \
-Always report exact solver status, objective, dual bound, gap, and feasibility violation without rounding away infeasibilities.";
+Kortral is a pure-safe-Rust multi-paradigm mathematical optimization engine. \
+Use `kortral_solve_model` for LP/MILP with named JSON variables/constraints (returns `binding_constraints`; set `include_slacks` or `compute_duals` for slacks & LP shadow prices). \
+On `Infeasible`, immediately call `kortral_diagnose_iis` with the same model. \
+Use `kortral_pareto_sweep` (ε-constraint) for 2-objective trade-offs, `kortral_solve_vrp` for CVRP, and `kortral_check_hxm` + `kortral_solve_text` for `.hxm`/`.fzn`/`.lp`/`.mps`/`.nl`. \
+Always report exact status, objective, dual_bound, gap_pct, and violation.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Framing {
@@ -120,18 +118,18 @@ fn write_frame<W: Write>(writer: &mut W, msg: &Value, framing: Framing) -> io::R
     writer.flush()
 }
 
-fn model_schema_props() -> Value {
+/// Compact named-model JSON Schema properties shared across LP/MILP tools (token-efficient).
+fn compact_model_props() -> serde_json::Map<String, Value> {
     json!({
         "variables": {
             "type": "array",
             "minItems": 1,
-            "description": "Decision variables with unique names, type ('continuous', 'integer', or 'binary'), and optional lb/ub bounds (defaults: [0, +inf] for continuous/integer, [0, 1] for binary).",
             "items": {
                 "type": "object",
                 "required": ["name"],
                 "properties": {
-                    "name": { "type": "string", "minLength": 1 },
-                    "type": { "type": "string", "enum": ["continuous", "integer", "binary"], "default": "continuous" },
+                    "name": { "type": "string" },
+                    "type": { "type": "string", "enum": ["continuous", "integer", "binary"] },
                     "lb": { "type": "number" },
                     "ub": { "type": "number" }
                 }
@@ -139,17 +137,12 @@ fn model_schema_props() -> Value {
         },
         "constraints": {
             "type": "array",
-            "description": "Linear constraints. Specify either ('sense' + 'rhs') or ranged ('lb' and/or 'ub').",
             "items": {
                 "type": "object",
                 "required": ["terms"],
                 "properties": {
                     "name": { "type": "string" },
-                    "terms": {
-                        "type": "object",
-                        "additionalProperties": { "type": "number" },
-                        "description": "Map of variable name -> linear coefficient."
-                    },
+                    "terms": { "type": "object", "additionalProperties": { "type": "number" } },
                     "sense": { "type": "string", "enum": ["<=", ">=", "="] },
                     "rhs": { "type": "number" },
                     "lb": { "type": "number" },
@@ -162,19 +155,18 @@ fn model_schema_props() -> Value {
             "required": ["sense", "terms"],
             "properties": {
                 "sense": { "type": "string", "enum": ["min", "max"] },
-                "terms": {
-                    "type": "object",
-                    "additionalProperties": { "type": "number" }
-                },
-                "offset": { "type": "number", "default": 0 }
+                "terms": { "type": "object", "additionalProperties": { "type": "number" } },
+                "offset": { "type": "number" }
             }
         }
     })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
 }
 
-fn readonly_annotations(title: &str) -> Value {
+fn readonly_annotations() -> Value {
     json!({
-        "title": title,
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
@@ -183,61 +175,44 @@ fn readonly_annotations(title: &str) -> Value {
 }
 
 fn tools_list() -> Value {
-    let base_props = model_schema_props();
-    let mut solve_props = base_props.as_object().cloned().unwrap_or_default();
-    solve_props.insert(
-        "time_limit_ms".into(),
-        json!({ "type": "number", "default": 5000, "description": "Hard wall-clock time limit in milliseconds (10..300000)." }),
-    );
-    solve_props.insert(
-        "seed".into(),
-        json!({ "type": "integer", "default": 0, "description": "Deterministic solver seed." }),
-    );
-    solve_props.insert(
-        "nonzero_only".into(),
-        json!({ "type": "boolean", "description": "Omit near-zero variables in `values` to save tokens (defaults to true when >100 variables)." }),
-    );
-    solve_props.insert(
-        "compute_duals".into(),
-        json!({ "type": "boolean", "default": false, "description": "For continuous LPs, also return named constraint shadow_prices and variable reduced_costs." }),
-    );
-    solve_props.insert(
-        "emit_lean4_cert".into(),
-        json!({ "type": "boolean", "default": false, "description": "Also emit an independently replayed Lean 4 KortralCert interval soundness certificate." }),
-    );
+    let mut solve_props = compact_model_props();
+    solve_props.insert("time_limit_ms".into(), json!({ "type": "number" }));
+    solve_props.insert("seed".into(), json!({ "type": "integer" }));
+    solve_props.insert("nonzero_only".into(), json!({ "type": "boolean" }));
+    solve_props.insert("compute_duals".into(), json!({ "type": "boolean" }));
+    solve_props.insert("include_slacks".into(), json!({ "type": "boolean" }));
+    solve_props.insert("emit_lean4_cert".into(), json!({ "type": "boolean" }));
 
-    let mut iis_props = base_props.as_object().cloned().unwrap_or_default();
-    iis_props.insert(
-        "time_limit_ms".into(),
-        json!({ "type": "number", "default": 5000 }),
-    );
+    let mut iis_props = compact_model_props();
+    iis_props.insert("time_limit_ms".into(), json!({ "type": "number" }));
 
-    let mut pareto_props = base_props.as_object().cloned().unwrap_or_default();
+    let mut pareto_props = compact_model_props();
+    pareto_props.insert("objective".into(), json!({ "$ref": "#/$defs/obj" }));
     pareto_props.insert(
         "secondary_objective".into(),
-        json!({
-            "type": "object",
-            "required": ["sense", "terms"],
-            "description": "Second linear objective to trade off against `objective`.",
-            "properties": {
-                "sense": { "type": "string", "enum": ["min", "max"] },
-                "terms": { "type": "object", "additionalProperties": { "type": "number" } },
-                "offset": { "type": "number", "default": 0 }
-            }
-        }),
+        json!({ "$ref": "#/$defs/obj" }),
     );
     pareto_props.insert(
         "steps".into(),
-        json!({ "type": "integer", "minimum": 2, "maximum": 25, "default": 5, "description": "Number of scalarization weights across [0, 1]." }),
+        json!({ "type": "integer", "minimum": 2, "maximum": 25 }),
     );
-    pareto_props.insert(
-        "time_limit_ms".into(),
-        json!({ "type": "number", "default": 8000 }),
-    );
-    pareto_props.insert("seed".into(), json!({ "type": "integer", "default": 0 }));
+    pareto_props.insert("time_limit_ms".into(), json!({ "type": "number" }));
+    pareto_props.insert("seed".into(), json!({ "type": "integer" }));
     pareto_props.insert("nonzero_only".into(), json!({ "type": "boolean" }));
 
-    // Deterministic tool order maximizes client caching & LLM prompt-cache hit rates (MCP 2026-07-28).
+    let obj_def = json!({
+        "type": "object",
+        "required": ["sense", "terms"],
+        "properties": {
+            "sense": { "type": "string", "enum": ["min", "max"] },
+            "terms": { "type": "object", "additionalProperties": { "type": "number" } },
+            "offset": { "type": "number" }
+        }
+    });
+
+    let ro = readonly_annotations();
+
+    // Deterministic tool ordering maximizes client caching & LLM prompt-cache hits (MCP 2026-07-28).
     json!({
         "resultType": "complete",
         "ttlMs": CACHE_TTL_MS,
@@ -246,8 +221,8 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "kortral_solve_model",
-                "title": "Solve Named JSON LP / MILP",
-                "description": "Solve a structured named-variable Linear Program (LP) or Mixed-Integer Linear Program (MILP). Preferred primary tool for allocation, blending, staffing, portfolio, supply-chain, facility-location, and scheduling MILPs. Returns verified status, objective, dual bound, optimality gap, feasibility residual, variable values, and optional LP shadow prices or Lean 4 KortralCert certificate.",
+                "title": "Solve Named JSON LP/MILP",
+                "description": "Solve a named LP/MILP. Returns status, objective, dual_bound, gap_pct, violation, values, binding_constraints, plus optional constraint_slacks (`include_slacks`), LP duals (`compute_duals`), and Lean 4 cert (`emit_lean4_cert`).",
                 "inputSchema": {
                     "type": "object",
                     "required": ["variables", "objective"],
@@ -255,26 +230,14 @@ fn tools_list() -> Value {
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["status", "violation", "values", "wall_ms"],
-                    "properties": {
-                        "status": { "type": "string" },
-                        "objective": { "type": ["number", "null"] },
-                        "dual_bound": { "type": ["number", "null"] },
-                        "gap_pct": { "type": ["number", "null"] },
-                        "violation": { "type": "number" },
-                        "values": { "type": "object", "additionalProperties": { "type": "number" } },
-                        "values_truncated": { "type": "boolean" },
-                        "shadow_prices": { "type": "object", "additionalProperties": { "type": "number" } },
-                        "reduced_costs": { "type": "object", "additionalProperties": { "type": "number" } },
-                        "wall_ms": { "type": "number" }
-                    }
+                    "required": ["status", "violation", "values", "binding_constraints", "wall_ms"]
                 },
-                "annotations": readonly_annotations("Solve Named JSON LP / MILP")
+                "annotations": ro
             },
             {
                 "name": "kortral_diagnose_iis",
-                "title": "Diagnose Infeasible Model (Minimal IIS)",
-                "description": "Diagnose why a structured JSON LP/MILP is infeasible by computing a verified Minimal Irreducible Inconsistent Subsystem (IIS) mapped to human-readable constraint names and variable bounds. Always call this immediately when `kortral_solve_model` returns `Infeasible`.",
+                "title": "Diagnose Infeasible Model (IIS)",
+                "description": "Compute a verified Minimal IIS mapped to named conflicting_constraints and variable bounds. Call when `kortral_solve_model` returns `Infeasible`.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["variables", "objective"],
@@ -282,44 +245,30 @@ fn tools_list() -> Value {
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["status", "wall_ms"],
-                    "properties": {
-                        "status": { "type": "string" },
-                        "verified_infeasible": { "type": "boolean" },
-                        "verified_minimal": { "type": "boolean" },
-                        "conflicting_constraints": { "type": "array" },
-                        "conflicting_lower_bounds": { "type": "array" },
-                        "conflicting_upper_bounds": { "type": "array" },
-                        "wall_ms": { "type": "number" }
-                    }
+                    "required": ["status", "wall_ms"]
                 },
-                "annotations": readonly_annotations("Diagnose Infeasible Model (Minimal IIS)")
+                "annotations": ro
             },
             {
                 "name": "kortral_pareto_sweep",
-                "title": "Multi-Objective Pareto Frontier Sweep",
-                "description": "Compute a non-dominated two-objective Pareto frontier (e.g., Cost vs. Carbon, Latency vs. Budget, Profit vs. Risk) in a single tool call.",
+                "title": "Two-Objective Pareto Frontier",
+                "description": "Compute a non-dominated 2-objective Pareto frontier (including interior integer trade-offs) via augmented ε-constraint.",
                 "inputSchema": {
                     "type": "object",
+                    "$defs": { "obj": obj_def },
                     "required": ["variables", "objective", "secondary_objective"],
                     "properties": pareto_props
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["status", "num_pareto_points", "pareto_points", "wall_ms"],
-                    "properties": {
-                        "status": { "type": "string" },
-                        "num_pareto_points": { "type": "integer" },
-                        "pareto_points": { "type": "array" },
-                        "wall_ms": { "type": "number" }
-                    }
+                    "required": ["status", "num_pareto_points", "pareto_points", "wall_ms"]
                 },
-                "annotations": readonly_annotations("Multi-Objective Pareto Frontier Sweep")
+                "annotations": ro
             },
             {
                 "name": "kortral_solve_vrp",
-                "title": "Solve Capacitated Vehicle Routing (CVRP)",
-                "description": "Solve a Capacitated Vehicle Routing Problem (CVRP) from a depot and named customer coordinates/demands under vehicle capacity limits. Returns independently verified routes, loads, and distances.",
+                "title": "Solve CVRP Routing",
+                "description": "Solve Capacitated Vehicle Routing for a named depot and customers. Returns verified routes, loads, and distances. Use 300-500ms for <30 stops.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["depot", "customers", "capacity"],
@@ -327,11 +276,7 @@ fn tools_list() -> Value {
                         "depot": {
                             "type": "object",
                             "required": ["x", "y"],
-                            "properties": {
-                                "name": { "type": "string", "default": "Depot" },
-                                "x": { "type": "number" },
-                                "y": { "type": "number" }
-                            }
+                            "properties": { "name": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" } }
                         },
                         "customers": {
                             "type": "array",
@@ -339,61 +284,46 @@ fn tools_list() -> Value {
                             "items": {
                                 "type": "object",
                                 "required": ["name", "x", "y", "demand"],
-                                "properties": {
-                                    "name": { "type": "string" },
-                                    "x": { "type": "number" },
-                                    "y": { "type": "number" },
-                                    "demand": { "type": "integer", "minimum": 0 }
-                                }
+                                "properties": { "name": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "demand": { "type": "integer", "minimum": 0 } }
                             }
                         },
                         "capacity": { "type": "integer", "minimum": 1 },
-                        "time_limit_ms": { "type": "number", "default": 1500 }
+                        "time_limit_ms": { "type": "number" }
                     }
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["verified", "total_distance", "num_routes", "routes", "wall_ms"],
-                    "properties": {
-                        "verified": { "type": "boolean" },
-                        "total_distance": { "type": "number" },
-                        "num_routes": { "type": "integer" },
-                        "routes": { "type": "array" },
-                        "wall_ms": { "type": "number" }
-                    }
+                    "required": ["verified", "total_distance", "num_routes", "routes", "wall_ms"]
                 },
-                "annotations": readonly_annotations("Solve Capacitated Vehicle Routing (CVRP)")
+                "annotations": ro
             },
             {
                 "name": "kortral_solve_text",
-                "title": "Solve Text Model (.hxm/.lp/.mps/.nl/.fzn)",
-                "description": "Solve an optimization model in native text format: 'hxm' (nonlinear NLP, Global MINLP, scheduling, routing), 'fzn' (FlatZinc CP-SAT), 'lp' (CPLEX LP), 'mps' (standard MPS + INDICATORS), or 'nl' (AMPL). Supports optional IIS diagnosis and VIPR 1.0 optimality proof export on 'lp'/'mps'.",
+                "title": "Solve Text Model",
+                "description": "Solve 'hxm' (NLP/MINLP), 'fzn' (FlatZinc CP-SAT), 'lp', 'mps' (+INDICATORS), or 'nl'. Optional `diagnose_iis` and `emit_vipr` on lp/mps.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["format", "source"],
                     "properties": {
                         "format": { "type": "string", "enum": ["hxm", "lp", "mps", "nl", "fzn"] },
                         "source": { "type": "string", "minLength": 1 },
-                        "input_data": { "type": "string", "description": "Optional external input data text for .hxm models." },
-                        "time_limit_ms": { "type": "number", "default": 5000 },
-                        "seed": { "type": "integer", "default": 0 },
-                        "diagnose_iis": { "type": "boolean", "default": false, "description": "For 'lp'/'mps', compute Minimal IIS instead of solving." },
-                        "emit_vipr": { "type": "boolean", "default": false, "description": "For 'lp'/'mps', attempt to export a VIPR 1.0 branch-and-bound certificate." }
+                        "input_data": { "type": "string" },
+                        "time_limit_ms": { "type": "number" },
+                        "seed": { "type": "integer" },
+                        "diagnose_iis": { "type": "boolean" },
+                        "emit_vipr": { "type": "boolean" }
                     }
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["wall_ms"],
-                    "properties": {
-                        "wall_ms": { "type": "number" }
-                    }
+                    "required": ["wall_ms"]
                 },
-                "annotations": readonly_annotations("Solve Text Model (.hxm/.lp/.mps/.nl/.fzn)")
+                "annotations": ro
             },
             {
                 "name": "kortral_check_hxm",
-                "title": "Validate .hxm Model Syntax & Semantics",
-                "description": "Fast syntax and semantic validator for `.hxm` models before solving. Returns structured variable/constraint counts or exact line/column error diagnostics with repair hints.",
+                "title": "Validate .hxm Model",
+                "description": "Pre-flight `.hxm` validator returning variable/constraint counts or exact line/column diagnostics and repair hints.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["source"],
@@ -404,39 +334,23 @@ fn tools_list() -> Value {
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["ok"],
-                    "properties": {
-                        "ok": { "type": "boolean" },
-                        "num_vars": { "type": "integer" },
-                        "num_constraints": { "type": "integer" },
-                        "error": { "type": "string" },
-                        "line": { "type": ["integer", "null"] },
-                        "column": { "type": ["integer", "null"] }
-                    }
+                    "required": ["ok"]
                 },
-                "annotations": readonly_annotations("Validate .hxm Model Syntax & Semantics")
+                "annotations": ro
             },
             {
                 "name": "kortral_capabilities",
-                "title": "Inspect Kortral Capabilities",
-                "description": "Return Kortral version, supported optimization paradigms, input formats, time limits, and Lean 4 KortralCert metadata.",
+                "title": "Inspect Capabilities",
+                "description": "Return Kortral version, paradigms, formats, limits, and Lean 4 KortralCert metadata.",
                 "inputSchema": {
                     "type": "object",
                     "additionalProperties": false
                 },
                 "outputSchema": {
                     "type": "object",
-                    "required": ["name", "version", "safe_rust", "formats", "mcp_tools"],
-                    "properties": {
-                        "name": { "type": "string" },
-                        "version": { "type": "string" },
-                        "safe_rust": { "type": "boolean" },
-                        "wasm_supported": { "type": "boolean" },
-                        "formats": { "type": "array", "items": { "type": "string" } },
-                        "mcp_tools": { "type": "array", "items": { "type": "string" } }
-                    }
+                    "required": ["name", "version", "safe_rust", "formats", "mcp_tools"]
                 },
-                "annotations": readonly_annotations("Inspect Kortral Capabilities")
+                "annotations": ro
             }
         ]
     })
@@ -482,10 +396,10 @@ fn read_resource(uri: &str) -> Result<Value> {
         "kortral://guide/modeling" => (
             "text/markdown",
             "# Kortral AI Agent Modeling Guide\n\n\
-             1. **Linear / Integer Optimization (LP/MILP):** Prefer `kortral_solve_model` (named JSON variables & constraints). Set `compute_duals: true` on continuous LPs for shadow prices.\n\
-             2. **Infeasible Models:** Never guess why a model is infeasible—immediately call `kortral_diagnose_iis` with the exact same JSON payload and explain the returned `conflicting_constraints` and bounds to the user.\n\
-             3. **Two-Objective Trade-offs:** Use `kortral_pareto_sweep` (e.g., Cost vs. Carbon or Profit vs. Risk) instead of running manual loops.\n\
-             4. **Vehicle Routing (CVRP):** Use `kortral_solve_vrp` with named depot & customers.\n\
+             1. **Linear / Integer Optimization (LP/MILP):** Prefer `kortral_solve_model` (named JSON variables & constraints). Check `binding_constraints` and set `include_slacks: true` / `compute_duals: true` for capacity slacks & shadow prices.\n\
+             2. **Infeasible Models:** Never guess why a model is infeasible—immediately call `kortral_diagnose_iis` with the exact same JSON payload and explain the returned `conflicting_constraints` and bounds.\n\
+             3. **Two-Objective Trade-offs:** Use `kortral_pareto_sweep` (augmented ε-constraint finds interior integer trade-offs too).\n\
+             4. **Vehicle Routing (CVRP):** Use `kortral_solve_vrp` (pass `time_limit_ms: 300-500` for `< 30` stops).\n\
              5. **Nonlinear / MINLP / Scheduling / CP-SAT:** Use `kortral_check_hxm` then `kortral_solve_text(format=\"hxm\" | \"fzn\")`.\n\
              6. **Always Verify:** Report `status`, `objective`, `dual_bound`, `gap_pct`, and `violation` (`<= 1e-6`).\n",
         ),
@@ -511,6 +425,7 @@ fn read_resource(uri: &str) -> Result<Value> {
     { "name": "wood",  "terms": { "tables": 1, "chairs": 1 }, "sense": "<=", "rhs": 80 }
   ],
   "objective": { "sense": "max", "terms": { "tables": 40, "chairs": 30 } },
+  "include_slacks": true,
   "time_limit_ms": 2000
 }"#,
         ),
@@ -525,7 +440,7 @@ fn read_resource(uri: &str) -> Result<Value> {
     { "name": "SouthA", "x": 48, "y": 20, "demand": 10 },
     { "name": "SouthB", "x": 56, "y": 18, "demand": 7 }
   ],
-  "time_limit_ms": 1000
+  "time_limit_ms": 400
 }"#,
         ),
         other => return Err(format!("unknown resource URI '{other}'")),
@@ -565,7 +480,7 @@ fn prompts_list() -> Value {
             {
                 "name": "pareto-tradeoff",
                 "title": "Two-Objective Pareto Trade-off Analysis",
-                "description": "Run a two-objective Pareto frontier sweep and summarize the decision trade-off curve for stakeholders.",
+                "description": "Run an augmented ε-constraint two-objective Pareto frontier sweep and summarize the decision trade-off curve.",
                 "arguments": [
                     { "name": "problem", "description": "Problem description including both competing objectives.", "required": true }
                 ]
@@ -584,8 +499,8 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value> {
             format!(
                 "Formulate and solve the following optimization problem using Kortral MCP tools.\n\
                  1. List decision variables, bounds, constraints, and objective explicitly.\n\
-                 2. Solve with `kortral_solve_model` (or `kortral_solve_vrp` / `kortral_solve_text` if routing/nonlinear/scheduling).\n\
-                 3. Verify `status`, `violation <= 1e-6`, `objective`, `dual_bound`, and `gap_pct`.\n\
+                 2. Solve with `kortral_solve_model` (with `include_slacks: true`, or `kortral_solve_vrp` / `kortral_solve_text` if routing/nonlinear/scheduling).\n\
+                 3. Verify `status`, `violation <= 1e-6`, `objective`, `dual_bound`, `gap_pct`, and `binding_constraints`.\n\
                  4. If `Infeasible`, immediately call `kortral_diagnose_iis` and report the minimal conflicting constraints.\n\n\
                  Problem:\n{problem}"
             )
@@ -609,7 +524,7 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value> {
                 .unwrap_or("(provide competing objectives)");
             format!(
                 "Model both competing objectives and call `kortral_pareto_sweep` (steps=7) to generate the \
-                 non-dominated Pareto frontier. Present a concise decision table highlighting knee points and trade-offs.\n\n\
+                 non-dominated Pareto frontier (including interior integer trade-offs). Present a concise decision table highlighting knee points.\n\n\
                  Problem:\n{problem}"
             )
         }
@@ -637,7 +552,6 @@ fn tool_ok(payload: Value) -> Value {
 }
 
 fn tool_exec_error(msg: impl std::fmt::Display) -> Value {
-    // Per MCP 2026-07-28, omit structuredContent on tool execution errors so outputSchema validation succeeds.
     json!({
         "resultType": "complete",
         "_meta": server_info_meta(),
@@ -714,7 +628,6 @@ fn dispatch_tool(name: &str, args: Value) -> std::result::Result<Value, String> 
 }
 
 /// Process a single incoming JSON-RPC 2.0 MCP message (Dual-Era: `2026-07-28` + legacy `initialize`).
-/// Returns `None` for notifications (messages without an `id`), or `Some(response)` for requests.
 pub fn handle_message(msg: &Value) -> Option<Value> {
     let req_id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -731,7 +644,6 @@ pub fn handle_message(msg: &Value) -> Option<Value> {
         Some(json!({ "jsonrpc": "2.0", "id": req_id, "error": err }))
     };
 
-    // MCP 2026-07-28 per-request protocol version validation (SEP-2575, error code -32022).
     if let Some(req_ver) = params
         .get("_meta")
         .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
@@ -749,7 +661,6 @@ pub fn handle_message(msg: &Value) -> Option<Value> {
     }
 
     match method {
-        // MCP 2026-07-28 mandatory discovery RPC (SEP-2575 + SEP-2549 caching).
         "server/discover" => ok_resp(json!({
             "resultType": "complete",
             "supportedVersions": SUPPORTED_VERSIONS,
@@ -759,7 +670,6 @@ pub fn handle_message(msg: &Value) -> Option<Value> {
             "ttlMs": CACHE_TTL_MS,
             "cacheScope": "public"
         })),
-        // Legacy handshake compatibility (`2025-11-25` and earlier).
         "initialize" => {
             let requested = params
                 .get("protocolVersion")

@@ -87,6 +87,11 @@ fn mcp_2026_07_28_tools_resources_prompts_and_error_semantics() {
     .expect("tools/list");
     assert_eq!(tl["result"]["resultType"], "complete");
     assert_eq!(tl["result"]["cacheScope"], "public");
+    let tl_bytes = serde_json::to_string(&tl).unwrap().len();
+    assert!(
+        tl_bytes < 7_500,
+        "tools/list too bloated for LLM context windows: {tl_bytes} bytes"
+    );
     let tools = tl["result"]["tools"].as_array().expect("tools array");
     assert_eq!(tools.len(), 7);
     for t in tools {
@@ -197,6 +202,7 @@ fn mcp_all_seven_optimization_tools_end_to_end() {
                 { "name": "wood",  "terms": { "tables": 1, "chairs": 1 }, "sense": "<=", "rhs": 80 }
             ],
             "objective": { "sense": "max", "terms": { "tables": 40, "chairs": 30 } },
+            "include_slacks": true,
             "emit_lean4_cert": true,
             "time_limit_ms": 2000
         }),
@@ -207,6 +213,11 @@ fn mcp_all_seven_optimization_tools_end_to_end() {
     assert!((sc["objective"].as_f64().unwrap() - 2600.0).abs() < 1e-4);
     assert_eq!(sc["values"]["tables"], 20.0);
     assert_eq!(sc["values"]["chairs"], 60.0);
+    let binding = sc["binding_constraints"].as_array().expect("binding");
+    assert!(binding.iter().any(|b| b == "labor"));
+    assert!(binding.iter().any(|b| b == "wood"));
+    assert_eq!(sc["constraint_slacks"]["labor"]["slack"], 0.0);
+    assert_eq!(sc["constraint_slacks"]["wood"]["binding"], true);
     assert!(
         sc["lean4_certificate"]["lean4"]
             .as_str()
@@ -259,27 +270,37 @@ fn mcp_all_seven_optimization_tools_end_to_end() {
     assert_eq!(isc["verified_minimal"], true);
     assert_eq!(isc["conflicting_constraints"][0]["name"], "min_demand");
 
-    // 4. Two-objective Pareto frontier sweep (Cost vs. Carbon)
+    // 4. Two-objective augmented ε-constraint Pareto frontier sweep (finds interior integer points & zero `-0.0`!)
     let pareto = call(
         13,
         "kortral_pareto_sweep",
         json!({
             "variables": [
-                { "name": "coal",  "type": "integer", "lb": 0, "ub": 10 },
-                { "name": "solar", "type": "integer", "lb": 0, "ub": 10 }
+                { "name": "spot",      "type": "integer", "lb": 0, "ub": 20 },
+                { "name": "ondemand",  "type": "integer", "lb": 0, "ub": 20 },
+                { "name": "dedicated", "type": "integer", "lb": 0, "ub": 20 }
             ],
             "constraints": [
-                { "name": "power_need", "terms": { "coal": 1, "solar": 1 }, "sense": ">=", "rhs": 6 }
+                { "name": "min_qps",   "terms": { "spot": 100, "ondemand": 100, "dedicated": 120 }, "sense": ">=", "rhs": 1000 },
+                { "name": "max_nodes", "terms": { "spot": 1, "ondemand": 1, "dedicated": 1 }, "sense": "<=", "rhs": 12 }
             ],
-            "objective": { "sense": "min", "terms": { "coal": 10, "solar": 25 } },
-            "secondary_objective": { "sense": "min", "terms": { "coal": 50, "solar": 2 } },
-            "steps": 5,
-            "time_limit_ms": 3000
+            "objective": { "sense": "min", "terms": { "spot": 10, "ondemand": 25, "dedicated": 45 } },
+            "secondary_objective": { "sense": "max", "terms": { "spot": 70, "ondemand": 95, "dedicated": 99 } },
+            "steps": 9,
+            "time_limit_ms": 4000
         }),
     );
     let psc = &pareto["structuredContent"];
     assert_eq!(psc["status"], "Ok");
-    assert!(psc["num_pareto_points"].as_u64().unwrap() >= 2);
+    assert_eq!(psc["method"], "augmented_epsilon_constraint");
+    assert!(
+        psc["num_pareto_points"].as_u64().unwrap() >= 6,
+        "expected interior integer Pareto points, got: {psc}"
+    );
+    assert!(
+        !serde_json::to_string(psc).unwrap().contains("-0.0"),
+        "unexpected -0.0 in Pareto JSON: {psc}"
+    );
 
     // 5. Capacitated Vehicle Routing (CVRP)
     let vrp = call(
@@ -336,7 +357,9 @@ fn mcp_all_seven_optimization_tools_end_to_end() {
         }),
     );
     assert_eq!(fzn["structuredContent"]["status"], "Optimal");
+    assert_eq!(fzn["structuredContent"]["objective"], 5.0);
     assert_eq!(fzn["structuredContent"]["objectives"][0], 5.0);
+    assert_eq!(fzn["structuredContent"]["values"]["x"], 5.0);
 
     // 7. Capabilities + actionable tool execution error on unknown variable
     let caps = call(18, "kortral_capabilities", json!({}));
@@ -441,7 +464,61 @@ fn real_binary_mcp_stdio_and_cli_json_pipe() {
     assert_eq!(cli_json["status"], "Optimal");
     assert!((cli_json["objective"].as_f64().unwrap() - 45.0).abs() < 1e-6);
 
-    // 3. Live `kortral --capabilities`
+    // 3. Live `kortral --pareto-json -` & `kortral --solve-vrp -` CLI parity
+    let mut par = Command::new(bin)
+        .args(["--pareto-json", "-", "hxTimeLimit=2"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn --pareto-json");
+    par.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            br#"{
+                "variables": [
+                    {"name": "coal", "type": "integer", "lb": 0, "ub": 10},
+                    {"name": "solar", "type": "integer", "lb": 0, "ub": 10}
+                ],
+                "constraints": [{"name": "need", "terms": {"coal": 1, "solar": 1}, "sense": ">=", "rhs": 6}],
+                "objective": {"sense": "min", "terms": {"coal": 10, "solar": 25}},
+                "secondary_objective": {"sense": "min", "terms": {"coal": 50, "solar": 2}},
+                "steps": 5
+            }"#,
+        )
+        .unwrap();
+    let par_out = par.wait_with_output().unwrap();
+    assert!(par_out.status.success());
+    let par_json: Value = serde_json::from_slice(&par_out.stdout).unwrap();
+    assert!(par_json["num_pareto_points"].as_u64().unwrap() >= 4);
+
+    let mut vrp_cli = Command::new(bin)
+        .args(["--solve-vrp", "-", "hxTimeLimit=0.3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn --solve-vrp");
+    vrp_cli
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            br#"{
+                "depot": {"name": "Hub", "x": 0, "y": 0},
+                "capacity": 10,
+                "customers": [
+                    {"name": "A", "x": 5, "y": 0, "demand": 4},
+                    {"name": "B", "x": 0, "y": 5, "demand": 5}
+                ]
+            }"#,
+        )
+        .unwrap();
+    let vrp_out = vrp_cli.wait_with_output().unwrap();
+    assert!(vrp_out.status.success());
+    let vrp_json: Value = serde_json::from_slice(&vrp_out.stdout).unwrap();
+    assert_eq!(vrp_json["verified"], true);
+
+    // 4. Live `kortral --capabilities`
     let cap_out = Command::new(bin).arg("--capabilities").output().unwrap();
     assert!(cap_out.status.success());
     let cap_json: Value = serde_json::from_slice(&cap_out.stdout).unwrap();

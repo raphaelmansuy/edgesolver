@@ -19,12 +19,14 @@ All tools are read-only, deterministic (given `seed`), and enforce strict millis
   - `sense`: `"min"` or `"max"`
   - `terms`: object mapping `var_name -> finite_number`
   - `offset`: optional constant (default `0`)
-- Optional flags: `time_limit_ms`, `seed`, `nonzero_only`, `max_values`, `compute_duals` (continuous LP shadow prices & reduced costs), `emit_lean4_cert` (emits independently replayed `KortralCert` Lean 4 certificate).
+- Optional flags: `time_limit_ms`, `seed`, `nonzero_only`, `max_values`, `include_slacks` (exact per-constraint `activity`, `slack`, `binding`), `compute_duals` (continuous LP shadow prices, reduced costs & slacks), `emit_lean4_cert` (emits independently replayed `KortralCert` Lean 4 certificate).
 
 ### Key Output Fields
 - `status`: `"Optimal" | "Feasible" | "Infeasible" | "Unbounded" | "Unknown"`
 - `objective`, `dual_bound`, `gap_pct`, `violation`
 - `values`: `{ var_name: value }`, `values_truncated`
+- `binding_constraints`: compact list of active/bottleneck constraint names
+- `constraint_slacks`: `{ con_name: { activity, lb?, ub?, slack, binding } }` (when `include_slacks` or `compute_duals` is true)
 - `shadow_prices` & `reduced_costs` (when `compute_duals: true` on continuous LP)
 - `lean4_certificate`: `{ verified_independent, lean4 }` (when `emit_lean4_cert: true`)
 - `hint`: automatic recovery hint when `status == "Infeasible"`

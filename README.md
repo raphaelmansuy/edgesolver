@@ -113,8 +113,10 @@ kortral MODEL.mps [hxTimeLimit=S] [hxSeed=N] [--proof OUT.vipr] [--iis]
 kortral MODEL.lp  [hxTimeLimit=S] [hxSeed=N]
 kortral MODEL.nl  [hxTimeLimit=S] [hxSeed=N]
 kortral MODEL.fzn [hxTimeLimit=S]
-kortral --solve-json [FILE|-] [--iis] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]
-kortral --check-hxm  [FILE|-]
+kortral --solve-json  [FILE|-] [--iis] [--slacks] [--duals] [--lean4-cert] [--nonzero-only] [hxTimeLimit=S]
+kortral --pareto-json [FILE|-] [hxTimeLimit=S] [hxSeed=N]
+kortral --solve-vrp   [FILE|-] [hxTimeLimit=S]
+kortral --check-hxm   [FILE|-]
 kortral --mcp
 kortral --capabilities
 kortral pmedian GRAPH [--seed N] [--starts N]

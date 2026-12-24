@@ -1,17 +1,17 @@
 //! AI-Agent Structured Optimization Core (`crate::agent`).
 //!
-//! Single Source of Truth shared by Kortral's built-in MCP server (`kortral --mcp`),
-//! agent-friendly JSON CLI (`kortral --solve-json`, `kortral --check-hxm`, `kortral --capabilities`),
-//! and embedded library callers.
+//! Single Source of Truth shared by Kortral's built-in MCP `2026-07-28` server (`kortral --mcp`),
+//! agent-friendly JSON CLI (`kortral --solve-json`, `--pareto-json`, `--solve-vrp`, `--check-hxm`,
+//! `--capabilities`), and embedded library callers.
 //!
 //! Design principles (2026 AI Agent Engineering best practices):
 //! - **Named-variable JSON schema** (eliminates CSR index & fixed-column MPS hallucination).
 //! - **Strict validation with actionable error messages** (names the exact offending field/variable).
-//! - **Bounded, self-verified structured outputs** (`status`, `objective`, `dual_bound`, `gap_pct`,
-//!   `violation`, optional `nonzero_only`, optional `shadow_prices`, optional `lean4_certificate`).
-//! - **Closed-loop infeasibility diagnosis** (maps Minimal IIS indices back to human-readable
-//!   constraint & variable names).
-//! - **Hard millisecond deadlines** (capped to prevent runaway agent tool calls).
+//! - **Zero-mental-math bottleneck reporting** (`binding_constraints` + optional `constraint_slacks`
+//!   + finite-difference-verified `shadow_prices` & `reduced_costs`).
+//! - **Augmented ε-constraint Pareto sweeps** (finds convex AND non-convex interior integer trade-offs).
+//! - **Closed-loop infeasibility diagnosis** (maps Minimal IIS indices back to named constraints/bounds).
+//! - **Clean JSON numerics** (eliminates IEEE-754 `-0.0`, automatic `nonzero_only` on large models).
 
 use crate::{
     Result, Status,
@@ -32,6 +32,7 @@ use std::{
 const DEFAULT_TIME_LIMIT_MS: f64 = 5_000.0;
 const MAX_TIME_LIMIT_MS: f64 = 300_000.0;
 const DEFAULT_MAX_VALUES: usize = 500;
+const MAX_BINDING_REPORT: usize = 50;
 
 fn clamp_duration(time_limit_ms: Option<f64>) -> Duration {
     let ms = time_limit_ms
@@ -39,6 +40,11 @@ fn clamp_duration(time_limit_ms: Option<f64>) -> Duration {
         .unwrap_or(DEFAULT_TIME_LIMIT_MS)
         .clamp(10.0, MAX_TIME_LIMIT_MS);
     Duration::from_secs_f64(ms * 1e-3)
+}
+
+#[inline]
+fn clean_zero(v: f64) -> f64 {
+    if v.abs() < 1e-12 || v == 0.0 { 0.0 } else { v }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -107,6 +113,8 @@ pub struct SolveModelRequest {
     pub max_values: Option<usize>,
     #[serde(default)]
     pub compute_duals: bool,
+    #[serde(default)]
+    pub include_slacks: bool,
     #[serde(default)]
     pub emit_lean4_cert: bool,
 }
@@ -185,6 +193,7 @@ struct CompiledNamedModel {
     maximize: bool,
     var_names: Vec<String>,
     con_names: Vec<String>,
+    triplets: Vec<(usize, usize, f64)>,
     has_integers: bool,
     integer_obj: bool,
 }
@@ -347,13 +356,14 @@ fn compile_named_model(model: &NamedModel) -> Result<CompiledNamedModel> {
         uc,
         is_int,
         var_names.clone(),
-        triplets,
+        triplets.clone(),
     );
     Ok(CompiledNamedModel {
         lp,
         maximize,
         var_names,
         con_names,
+        triplets,
         has_integers,
         integer_obj,
     })
@@ -371,11 +381,9 @@ fn format_values(
     for (j, name) in var_names.iter().enumerate() {
         let Some(&raw) = x.get(j) else { continue };
         let val = if is_int.get(j).copied().unwrap_or(false) && (raw - raw.round()).abs() < 1e-7 {
-            raw.round()
-        } else if raw.abs() < 1e-12 {
-            0.0
+            clean_zero(raw.round())
         } else {
-            raw
+            clean_zero(raw)
         };
         if nonzero_only && val.abs() < 1e-9 {
             continue;
@@ -389,16 +397,74 @@ fn format_values(
     (out, truncated)
 }
 
+fn compute_binding_and_slacks(
+    lp: &LinearProgram,
+    con_names: &[String],
+    x: &[f64],
+    include_slacks: bool,
+) -> (Vec<String>, Option<Map<String, Value>>) {
+    let mut binding = Vec::new();
+    let mut slacks = include_slacks.then(Map::new);
+    if x.len() != lp.num_vars {
+        return (binding, slacks);
+    }
+    for (i, cname) in con_names.iter().enumerate().take(lp.num_cons) {
+        let mut act = 0.0;
+        for k in lp.row_ptr[i]..lp.row_ptr[i + 1] {
+            act += lp.row_val[k] * x[lp.col_idx[k]];
+        }
+        let act = clean_zero(act);
+        let lo = lp.lc[i];
+        let hi = lp.uc[i];
+        let s_lo = if lo.is_finite() {
+            act - lo
+        } else {
+            f64::INFINITY
+        };
+        let s_hi = if hi.is_finite() {
+            hi - act
+        } else {
+            f64::INFINITY
+        };
+        let min_slack = s_lo.min(s_hi);
+        let scale = 1.0
+            + if lo.is_finite() { lo.abs() } else { 0.0 }
+            + if hi.is_finite() { hi.abs() } else { 0.0 };
+        let is_binding = min_slack.is_finite() && min_slack.abs() <= 1e-6 * scale;
+        if is_binding && binding.len() < MAX_BINDING_REPORT {
+            binding.push(cname.clone());
+        }
+        if let Some(ref mut map) = slacks {
+            let mut row_obj = json!({
+                "activity": act,
+                "slack": if min_slack.is_finite() { json!(clean_zero(min_slack)) } else { Value::Null },
+                "binding": is_binding,
+            });
+            if let Some(m) = row_obj.as_object_mut() {
+                if lo.is_finite() {
+                    m.insert("lb".into(), json!(clean_zero(lo)));
+                }
+                if hi.is_finite() {
+                    m.insert("ub".into(), json!(clean_zero(hi)));
+                }
+            }
+            map.insert(cname.clone(), row_obj);
+        }
+    }
+    (binding, slacks)
+}
+
 fn relative_gap_pct(obj: Option<f64>, dual: Option<f64>) -> Option<f64> {
     let (o, d) = (obj?, dual?);
     if !o.is_finite() || !d.is_finite() {
         return None;
     }
     let denom = o.abs().max(d.abs()).max(1.0);
-    Some(((o - d).abs() / denom) * 100.0)
+    Some(clean_zero(((o - d).abs() / denom) * 100.0))
 }
 
-/// Solve a structured named-variable JSON LP or MILP with verified bounds and optional duals / Lean 4 proof.
+/// Solve a structured named-variable JSON LP or MILP with verified bounds, bottleneck summary,
+/// and optional LP shadow prices / constraint slacks / Lean 4 `KortralCert` certificate.
 pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
     let t0 = Instant::now();
     let compiled = compile_named_model(&req.model)?;
@@ -407,12 +473,9 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
     let sign = if compiled.maximize { -1.0 } else { 1.0 };
     let nonzero_only = req.nonzero_only.unwrap_or(compiled.var_names.len() > 100);
     let max_values = req.max_values.unwrap_or(DEFAULT_MAX_VALUES).max(1);
+    let want_slacks = req.include_slacks || req.compute_duals;
 
-    // If continuous LP and dual sensitivity or Lean 4 root dual cert is requested, solve LP directly for exact duals.
-    let mut shadow_prices: Option<Map<String, Value>> = None;
-    let mut reduced_costs: Option<Map<String, Value>> = None;
-    let mut root_dual_y: Option<Vec<f64>> = None;
-
+    // Continuous LP with duals or Lean 4 root dual cert: solve LP directly for exact dual multipliers.
     if !compiled.has_integers && (req.compute_duals || req.emit_lean4_cert) {
         let lp = &compiled.lp;
         let lp_sol =
@@ -439,11 +502,11 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
                 lp_sol.status,
                 LpStatus::Optimal | LpStatus::TimeLimit | LpStatus::IterationLimit
             );
-        let obj = feasible.then_some(sign * lp_sol.primal_obj);
+        let obj = feasible.then_some(clean_zero(sign * lp_sol.primal_obj));
         let dual = lp_sol
             .safe_dual_bound
             .is_finite()
-            .then_some(sign * lp_sol.safe_dual_bound);
+            .then_some(clean_zero(sign * lp_sol.safe_dual_bound));
         let (values, truncated) = format_values(
             &compiled.var_names,
             &lp_sol.x,
@@ -451,14 +514,21 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
             nonzero_only,
             max_values,
         );
+        let (binding, slacks) = if feasible {
+            compute_binding_and_slacks(lp, &compiled.con_names, &lp_sol.x, want_slacks)
+        } else {
+            (Vec::new(), None)
+        };
+
+        let mut shadow_prices: Option<Map<String, Value>> = None;
+        let mut reduced_costs: Option<Map<String, Value>> = None;
         if req.compute_duals && lp_sol.y.len() == compiled.con_names.len() {
             let mut sp = Map::new();
             for (i, cname) in compiled.con_names.iter().enumerate() {
-                sp.insert(cname.clone(), json!(sign * lp_sol.y[i]));
+                sp.insert(cname.clone(), json!(clean_zero(sign * lp_sol.y[i])));
             }
             shadow_prices = Some(sp);
 
-            // Compute reduced costs rc = c - A^T y (in user objective sign convention).
             let mut aty = vec![0.0; lp.num_vars];
             for (i, &yi) in lp_sol.y.iter().enumerate().take(lp.num_cons) {
                 if yi != 0.0 {
@@ -469,11 +539,11 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
             }
             let mut rc = Map::new();
             for (j, vname) in compiled.var_names.iter().enumerate() {
-                let r = sign * (lp.c[j] - aty[j]);
-                rc.insert(vname.clone(), json!(if r.abs() < 1e-12 { 0.0 } else { r }));
+                rc.insert(vname.clone(), json!(clean_zero(sign * (lp.c[j] - aty[j]))));
             }
             reduced_costs = Some(rc);
         }
+
         let lean4_cert = if req.emit_lean4_cert && lp_sol.y.len() == lp.num_cons {
             let mut tape = ProofTape::new(lp);
             tape.record_root_dual(lp, feasible.then(|| lp_sol.x.clone()), lp_sol.y.clone());
@@ -485,20 +555,25 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
         } else {
             None
         };
+
         let mut out = json!({
             "status": status_str,
             "objective": obj,
             "dual_bound": dual,
             "gap_pct": relative_gap_pct(obj, dual),
-            "violation": lp_sol.primal_res,
+            "violation": clean_zero(lp_sol.primal_res),
             "values": values,
             "values_truncated": truncated,
+            "binding_constraints": binding,
             "num_vars": lp.num_vars,
             "num_constraints": lp.num_cons,
             "lp_iters": lp_sol.iterations,
             "wall_ms": wall_ms,
         });
         if let Some(obj_map) = out.as_object_mut() {
+            if let Some(sl) = slacks {
+                obj_map.insert("constraint_slacks".into(), Value::Object(sl));
+            }
             if let Some(sp) = shadow_prices {
                 obj_map.insert("shadow_prices".into(), Value::Object(sp));
             }
@@ -523,8 +598,11 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
     let feasible = res.violation <= 1e-5
         && res.primal_obj.is_finite()
         && matches!(res.status, Status::Optimal | Status::Feasible);
-    let obj = feasible.then_some(sign * res.primal_obj);
-    let dual = res.dual_bound.is_finite().then_some(sign * res.dual_bound);
+    let obj = feasible.then_some(clean_zero(sign * res.primal_obj));
+    let dual = res
+        .dual_bound
+        .is_finite()
+        .then_some(clean_zero(sign * res.dual_bound));
     let (values, truncated) = format_values(
         &compiled.var_names,
         &res.x,
@@ -532,7 +610,13 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
         nonzero_only,
         max_values,
     );
+    let (binding, slacks) = if feasible {
+        compute_binding_and_slacks(&compiled.lp, &compiled.con_names, &res.x, want_slacks)
+    } else {
+        (Vec::new(), None)
+    };
 
+    let mut root_dual_y: Option<Vec<f64>> = None;
     if req.emit_lean4_cert
         && let Some(sr) = sparse_simplex::solve_sparse_dual_simplex(
             &compiled.lp,
@@ -552,9 +636,10 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
         "objective": obj,
         "dual_bound": dual,
         "gap_pct": relative_gap_pct(obj, dual),
-        "violation": res.violation,
+        "violation": clean_zero(res.violation),
         "values": values,
         "values_truncated": truncated,
+        "binding_constraints": binding,
         "num_vars": compiled.lp.num_vars,
         "num_constraints": compiled.lp.num_cons,
         "nodes": res.nodes,
@@ -562,6 +647,9 @@ pub fn solve_named_model(req: &SolveModelRequest) -> Result<Value> {
         "wall_ms": wall_ms,
     });
     if let Some(obj_map) = out.as_object_mut() {
+        if let Some(sl) = slacks {
+            obj_map.insert("constraint_slacks".into(), Value::Object(sl));
+        }
         if req.compute_duals && compiled.has_integers {
             obj_map.insert(
                 "duals_note".into(),
@@ -617,8 +705,8 @@ pub fn diagnose_named_iis(req: &DiagnoseIisRequest) -> Result<Value> {
             json!({
                 "index": r,
                 "name": compiled.con_names.get(r).cloned().unwrap_or_else(|| format!("c{r}")),
-                "lb": compiled.lp.lc.get(r).copied().filter(|v| v.is_finite()),
-                "ub": compiled.lp.uc.get(r).copied().filter(|v| v.is_finite()),
+                "lb": compiled.lp.lc.get(r).copied().filter(|v| v.is_finite()).map(clean_zero),
+                "ub": compiled.lp.uc.get(r).copied().filter(|v| v.is_finite()).map(clean_zero),
             })
         })
         .collect();
@@ -629,7 +717,7 @@ pub fn diagnose_named_iis(req: &DiagnoseIisRequest) -> Result<Value> {
             json!({
                 "index": j,
                 "name": compiled.var_names.get(j).cloned().unwrap_or_else(|| format!("x{j}")),
-                "lb": compiled.lp.lx.get(j).copied().filter(|v| v.is_finite()),
+                "lb": compiled.lp.lx.get(j).copied().filter(|v| v.is_finite()).map(clean_zero),
             })
         })
         .collect();
@@ -640,7 +728,7 @@ pub fn diagnose_named_iis(req: &DiagnoseIisRequest) -> Result<Value> {
             json!({
                 "index": j,
                 "name": compiled.var_names.get(j).cloned().unwrap_or_else(|| format!("x{j}")),
-                "ub": compiled.lp.ux.get(j).copied().filter(|v| v.is_finite()),
+                "ub": compiled.lp.ux.get(j).copied().filter(|v| v.is_finite()).map(clean_zero),
             })
         })
         .collect();
@@ -656,11 +744,13 @@ pub fn diagnose_named_iis(req: &DiagnoseIisRequest) -> Result<Value> {
     }))
 }
 
-/// Sweep a 2-objective Pareto frontier in a single bounded call.
+/// Sweep a 2-objective Pareto frontier using the **Augmented ε-Constraint method** (AUGMECON),
+/// discovering **both convex and non-convex interior integer Pareto trade-offs** in one bounded call.
 pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
     let t0 = Instant::now();
     let compiled = compile_named_model(&req.model)?;
     let n = compiled.lp.num_vars;
+    let m = compiled.lp.num_cons;
     let sec_max = parse_sense(&req.secondary_objective.sense)?;
     if !req.secondary_objective.offset.is_finite() {
         return Err("secondary_objective.offset must be finite".into());
@@ -692,12 +782,11 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
     let prim_sign = if compiled.maximize { -1.0 } else { 1.0 };
     let nonzero_only = req.nonzero_only.unwrap_or(compiled.var_names.len() > 100);
 
-    // Scale normalization based on L1 norm of each objective vector so weights are well-conditioned.
     let norm1 = compiled.lp.c.iter().map(|v| v.abs()).sum::<f64>().max(1.0);
     let norm2 = c2.iter().map(|v| v.abs()).sum::<f64>().max(1.0);
+    let tie_eps = 1e-6;
 
     struct RawParetoPoint {
-        weight: f64,
         p_min: f64,
         s_min: f64,
         status: String,
@@ -705,26 +794,8 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
         vals: Map<String, Value>,
     }
 
-    let mut raw_points: Vec<RawParetoPoint> = Vec::new();
-    for s in 0..steps {
-        if t0.elapsed() >= total_tl {
-            break;
-        }
-        let w = 1.0 - (s as f64) / ((steps - 1) as f64);
-        let blended_updates: Vec<(usize, f64)> = (0..n)
-            .map(|j| {
-                (
-                    j,
-                    (w / norm1) * compiled.lp.c[j] + ((1.0 - w) / norm2) * c2[j],
-                )
-            })
-            .collect();
-        let blended_lp = compiled.lp.with_updated_objective(0.0, &blended_updates);
-        let rem = total_tl.saturating_sub(t0.elapsed()).min(per_step);
-        let dl = make_deadline(Some(rem));
-        let res = mip::solve_mip(&blended_lp, false, req.seed, dl, 100_000);
+    let eval_and_record = |raw_points: &mut Vec<RawParetoPoint>, res: &mip::MipResult| {
         if res.violation <= 1e-5 && matches!(res.status, Status::Optimal | Status::Feasible) {
-            // Evaluate both original objectives in minimization space (for dominance) and user sign space.
             let p_min = compiled.lp.c0
                 + compiled
                     .lp
@@ -750,7 +821,6 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
                     res.dual_bound.is_finite().then_some(res.dual_bound),
                 );
                 raw_points.push(RawParetoPoint {
-                    weight: w,
                     p_min,
                     s_min,
                     status: format!("{:?}", res.status),
@@ -758,10 +828,93 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
                     vals,
                 });
             }
+            Some((p_min, s_min))
+        } else {
+            None
+        }
+    };
+
+    let mut raw_points: Vec<RawParetoPoint> = Vec::new();
+
+    // Anchor A: lexicographic best primary (tie-broken by secondary).
+    let c_prim_aug: Vec<(usize, f64)> = (0..n)
+        .map(|j| (j, compiled.lp.c[j] + tie_eps * (norm1 / norm2) * c2[j]))
+        .collect();
+    let lp_a = compiled.lp.with_updated_objective(0.0, &c_prim_aug);
+    let res_a = mip::solve_mip(
+        &lp_a,
+        false,
+        req.seed,
+        make_deadline(Some(total_tl.saturating_sub(t0.elapsed()).min(per_step))),
+        100_000,
+    );
+    let anchor_a = eval_and_record(&mut raw_points, &res_a);
+
+    // Anchor B: lexicographic best secondary (tie-broken by primary).
+    let c_sec_aug: Vec<(usize, f64)> = (0..n)
+        .map(|j| (j, c2[j] + tie_eps * (norm2 / norm1) * compiled.lp.c[j]))
+        .collect();
+    let lp_b = compiled.lp.with_updated_objective(0.0, &c_sec_aug);
+    let res_b = mip::solve_mip(
+        &lp_b,
+        false,
+        req.seed,
+        make_deadline(Some(total_tl.saturating_sub(t0.elapsed()).min(per_step))),
+        100_000,
+    );
+    let anchor_b = eval_and_record(&mut raw_points, &res_b);
+
+    // Augmented ε-constraint sweep across interior secondary-objective thresholds.
+    if let (Some((_, s_worst)), Some((_, s_best))) = (anchor_a, anchor_b)
+        && s_worst > s_best + 1e-6
+        && steps > 2
+    {
+        let mut base_triplets = compiled.triplets.clone();
+        for (j, &cj) in c2.iter().enumerate() {
+            if cj != 0.0 {
+                base_triplets.push((m, j, cj));
+            }
+        }
+        let mut lc_ext = compiled.lp.lc.clone();
+        lc_ext.push(f64::NEG_INFINITY);
+        let mut uc_ext = compiled.lp.uc.clone();
+        uc_ext.push(0.0);
+        let c_aug_vec: Vec<f64> = (0..n)
+            .map(|j| compiled.lp.c[j] + tie_eps * (norm1 / norm2) * c2[j])
+            .collect();
+
+        for k in 1..(steps - 1) {
+            if t0.elapsed() >= total_tl {
+                break;
+            }
+            let frac = (k as f64) / ((steps - 1) as f64);
+            let s_target = s_best + frac * (s_worst - s_best);
+            uc_ext[m] = s_target - c2_0;
+            let eps_lp = LinearProgram::from_triplets(
+                n,
+                m + 1,
+                0.0,
+                c_aug_vec.clone(),
+                compiled.lp.lx.clone(),
+                compiled.lp.ux.clone(),
+                lc_ext.clone(),
+                uc_ext.clone(),
+                compiled.lp.is_int.clone(),
+                compiled.var_names.clone(),
+                base_triplets.clone(),
+            );
+            let rem = total_tl.saturating_sub(t0.elapsed()).min(per_step);
+            let res = mip::solve_mip(&eps_lp, false, req.seed, make_deadline(Some(rem)), 100_000);
+            eval_and_record(&mut raw_points, &res);
         }
     }
 
-    // Keep strictly non-dominated points in minimization space `(p_min, s_min)`.
+    // Keep strictly non-dominated points and sort monotonically from best primary -> best secondary.
+    raw_points.sort_by(|a, b| {
+        a.p_min
+            .total_cmp(&b.p_min)
+            .then(a.s_min.total_cmp(&b.s_min))
+    });
     let mut pareto = Vec::new();
     for (idx, pt) in raw_points.iter().enumerate() {
         let dominated = raw_points.iter().enumerate().any(|(j, other)| {
@@ -772,9 +925,8 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
         });
         if !dominated {
             pareto.push(json!({
-                "weight_primary": (pt.weight * 1000.0).round() / 1000.0,
-                "primary_objective": prim_sign * pt.p_min,
-                "secondary_objective": sec_sign * pt.s_min,
+                "primary_objective": clean_zero(prim_sign * pt.p_min),
+                "secondary_objective": clean_zero(sec_sign * pt.s_min),
                 "status": pt.status,
                 "gap_pct": pt.gap,
                 "values": pt.vals,
@@ -784,6 +936,7 @@ pub fn pareto_sweep_named(req: &ParetoSweepRequest) -> Result<Value> {
 
     Ok(json!({
         "status": if pareto.is_empty() { "NoFeasiblePoints" } else { "Ok" },
+        "method": "augmented_epsilon_constraint",
         "steps_requested": steps,
         "num_pareto_points": pareto.len(),
         "pareto_points": pareto,
@@ -835,7 +988,12 @@ pub fn solve_vrp_named(req: &SolveVrpRequest) -> Result<Value> {
         demands.push(c.demand);
     }
 
-    let tl = clamp_duration(req.time_limit_ms.or(Some(1_500.0)));
+    let default_ms = if req.customers.len() <= 30 {
+        500.0
+    } else {
+        1_500.0
+    };
+    let tl = clamp_duration(req.time_limit_ms.or(Some(default_ms)));
     let sol = vrp::solve_mega_cvrp_kd(&coords, &demands, req.capacity, tl);
     let wall_ms = t0.elapsed().as_secs_f64() * 1e3;
 
@@ -865,15 +1023,15 @@ pub fn solve_vrp_named(req: &SolveVrpRequest) -> Result<Value> {
                 "stops": stops,
                 "load": load,
                 "capacity": req.capacity,
-                "distance": dist,
+                "distance": clean_zero(dist),
             })
         })
         .collect();
 
     Ok(json!({
         "verified": sol.verified,
-        "total_distance": sol.total_distance,
-        "initial_distance": sol.initial_distance,
+        "total_distance": clean_zero(sol.total_distance),
+        "initial_distance": clean_zero(sol.initial_distance),
         "num_routes": sol.num_routes,
         "num_customers": req.customers.len(),
         "moves_accepted": sol.moves_accepted,
@@ -915,6 +1073,28 @@ fn parse_line_col(err: &str) -> (Option<usize>, Option<usize>) {
     (line, col)
 }
 
+/// Add uniform top-level `objective` and `values` keys across all text formats while preserving native fields.
+fn normalize_solution_keys(val: &mut Value, wall_ms: f64) {
+    let Some(obj) = val.as_object_mut() else {
+        return;
+    };
+    obj.insert("wall_ms".into(), json!(wall_ms));
+    if !obj.contains_key("objective")
+        && let Some(first) = obj
+            .get("objectives")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .cloned()
+    {
+        obj.insert("objective".into(), first);
+    }
+    if !obj.contains_key("values")
+        && let Some(decs) = obj.get("decisions").cloned()
+    {
+        obj.insert("values".into(), decs);
+    }
+}
+
 /// Universal multi-paradigm text solver (`hxm`, `lp`, `mps`, `nl`, `fzn`).
 pub fn solve_text_model(req: &SolveTextRequest) -> Result<Value> {
     let t0 = Instant::now();
@@ -933,11 +1113,9 @@ pub fn solve_text_model(req: &SolveTextRequest) -> Result<Value> {
             opt.seed = req.seed;
             let exec = script.execute(&opt)?;
             let mut val = serde_json::to_value(&exec.solution).map_err(|e| e.to_string())?;
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
-                if let Some(out) = exec.output {
-                    obj.insert("console".into(), json!(out.console));
-                }
+            normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
+            if let (Some(obj), Some(out)) = (val.as_object_mut(), exec.output) {
+                obj.insert("console".into(), json!(out.console));
             }
             Ok(val)
         }
@@ -965,26 +1143,22 @@ pub fn solve_text_model(req: &SolveTextRequest) -> Result<Value> {
                     .map(|c| c.export_vipr(&parsed.lp, parsed.maximize))
                     .transpose()?;
                 let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
+                normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("vipr_proof".into(), json!(vipr));
-                    obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
                 }
                 return Ok(val);
             }
             let sol = mps::solve(&parsed, req.seed, Some(tl));
             let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
-            }
+            normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
             Ok(val)
         }
         "nl" => match nl_fmt::parse_program(&req.source)? {
             nl_fmt::NlProgram::Linear(parsed) => {
                 let sol = mps::solve(&parsed, req.seed, Some(tl));
                 let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
-                if let Some(obj) = val.as_object_mut() {
-                    obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
-                }
+                normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
                 Ok(val)
             }
             nl_fmt::NlProgram::Nonlinear(model) => {
@@ -995,9 +1169,7 @@ pub fn solve_text_model(req: &SolveTextRequest) -> Result<Value> {
                 };
                 let sol = crate::solve(&model, &opt)?;
                 let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
-                if let Some(obj) = val.as_object_mut() {
-                    obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
-                }
+                normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
                 Ok(val)
             }
         },
@@ -1005,9 +1177,7 @@ pub fn solve_text_model(req: &SolveTextRequest) -> Result<Value> {
             let model = fzn_fmt::parse(&req.source)?;
             let sol = fzn_fmt::solve(&model, Some(tl));
             let mut val = serde_json::to_value(&sol).map_err(|e| e.to_string())?;
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("wall_ms".into(), json!(t0.elapsed().as_secs_f64() * 1e3));
-            }
+            normalize_solution_keys(&mut val, t0.elapsed().as_secs_f64() * 1e3);
             Ok(val)
         }
         other => Err(format!(
@@ -1045,6 +1215,14 @@ pub fn capabilities_json() -> Value {
             "kortral_solve_text",
             "kortral_check_hxm",
             "kortral_capabilities"
+        ],
+        "cli_agent_flags": [
+            "--mcp",
+            "--solve-json",
+            "--pareto-json",
+            "--solve-vrp",
+            "--check-hxm",
+            "--capabilities"
         ],
         "default_time_limit_ms": DEFAULT_TIME_LIMIT_MS,
         "max_time_limit_ms": MAX_TIME_LIMIT_MS
